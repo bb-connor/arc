@@ -3,7 +3,7 @@
 //! The exchange mints an anchored root in one immediate transaction behind the
 //! serving fence: the revocation check, the replay binding, the root row with
 //! its authorization projection, the context openings, the bearer mapping, the
-//! retained policy, provider identity and key snapshot, and one event covered
+//! retained policy and provider identity, and one event covered
 //! by the global authority commit chain. A root is returned only from a
 //! transaction that began on an anchor equal to the chain head, so a root the
 //! anchor does not yet cover is never handed out.
@@ -12,8 +12,7 @@ use std::sync::Arc;
 
 use chio_core::capability::token::CapabilityToken;
 use chio_core::root_authority::{
-    DelegationContext, EnterpriseProviderIdentity, IdpKeySnapshot, LoadedRootPolicy, SaltRef,
-    Sha256Digest,
+    DelegationContext, EnterpriseProviderIdentity, LoadedRootPolicy, SaltRef, Sha256Digest,
 };
 use chio_core::tenant_index::KeyedIndexValue;
 use chio_core::{sha256_hex, StoreMutationFence};
@@ -144,10 +143,6 @@ pub enum MintRequestRefusal {
     ProviderIdentityMismatch,
     #[error("provider identity presence differs from the anchor kind")]
     ProviderIdentityPresence,
-    #[error("key snapshot does not canonicalize")]
-    KeySnapshotNotCanonical,
-    #[error("key snapshot differs from the context")]
-    KeySnapshotMismatch,
     #[error("artifact digest differs from the context")]
     ArtifactMismatch,
     #[error("context artifact digest presence differs from the anchor kind")]
@@ -173,7 +168,6 @@ pub enum MintRequestRefusal {
 pub enum RetainedArtifact {
     RootPolicy,
     ProviderIdentity,
-    KeySnapshot,
 }
 
 impl std::fmt::Display for RetainedArtifact {
@@ -181,7 +175,6 @@ impl std::fmt::Display for RetainedArtifact {
         formatter.write_str(match self {
             Self::RootPolicy => "root policy",
             Self::ProviderIdentity => "provider identity",
-            Self::KeySnapshot => "key snapshot",
         })
     }
 }
@@ -329,7 +322,6 @@ pub struct MintRequest<'a> {
     pub root_policy: &'a LoadedRootPolicy,
     /// The provider record's identity for provider-backed kinds.
     pub provider_identity: Option<&'a EnterpriseProviderIdentity>,
-    pub key_snapshot: Option<&'a IdpKeySnapshot>,
     pub tags: RootTags,
     pub tag_candidates: &'a [RootTags],
     /// The authenticated client, or `bearer_intake` for bearer tokens.
@@ -385,7 +377,6 @@ enum Mutation {
     Mint,
     ClientAssertion,
     EraseOpenings,
-    KeySnapshot,
     Prune,
 }
 
@@ -395,7 +386,6 @@ impl Mutation {
             Self::Mint => "mint",
             Self::ClientAssertion => "client_assertion",
             Self::EraseOpenings => "erase_openings",
-            Self::KeySnapshot => "key_snapshot",
             Self::Prune => "prune",
         }
     }

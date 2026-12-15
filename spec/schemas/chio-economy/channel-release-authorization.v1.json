@@ -54,20 +54,20 @@
         "escrowId": { "$ref": "#/$defs/text" }
       }
     },
-    "frost": {
+    "quorum": {
       "type": "object",
       "additionalProperties": false,
       "required": [
         "authorizationSlotId",
         "authorizationId",
         "actionDigest",
-        "signedEnvelopeDigest"
+        "signerSetDigest"
       ],
       "properties": {
         "authorizationSlotId": { "$ref": "#/$defs/digest" },
         "authorizationId": { "$ref": "#/$defs/digest" },
         "actionDigest": { "$ref": "#/$defs/digest" },
-        "signedEnvelopeDigest": { "$ref": "#/$defs/digest" }
+        "signerSetDigest": { "$ref": "#/$defs/digest" }
       }
     },
     "authority": {
@@ -100,14 +100,14 @@
         "escrowDeadlineUnixMs",
         "publisherFence",
         "authorizedAtUnixMs",
-        "frost",
-        "frostScopeId",
-        "frostResourceId",
-        "frostResourceVersion",
-        "frostResourceFence",
-        "frostRosterDigest",
-        "frostKeyEpoch",
-        "frostIssuedAtUnixMs"
+        "quorum",
+        "quorumScopeId",
+        "quorumResourceId",
+        "quorumResourceVersion",
+        "quorumResourceFence",
+        "quorumRosterDigest",
+        "quorumKeyEpoch",
+        "quorumIssuedAtUnixMs"
       ],
       "properties": {
         "channelId": { "$ref": "#/$defs/digest" },
@@ -136,14 +136,14 @@
         "escrowDeadlineUnixMs": { "$ref": "#/$defs/positiveInteger" },
         "publisherFence": { "$ref": "#/$defs/positiveInteger" },
         "authorizedAtUnixMs": { "$ref": "#/$defs/positiveInteger" },
-        "frost": { "$ref": "#/$defs/frost" },
-        "frostScopeId": { "$ref": "#/$defs/text" },
-        "frostResourceId": { "$ref": "#/$defs/text" },
-        "frostResourceVersion": { "$ref": "#/$defs/positiveInteger" },
-        "frostResourceFence": { "$ref": "#/$defs/positiveInteger" },
-        "frostRosterDigest": { "$ref": "#/$defs/digest" },
-        "frostKeyEpoch": { "$ref": "#/$defs/positiveInteger" },
-        "frostIssuedAtUnixMs": { "$ref": "#/$defs/positiveInteger" }
+        "quorum": { "$ref": "#/$defs/quorum" },
+        "quorumScopeId": { "$ref": "#/$defs/text" },
+        "quorumResourceId": { "$ref": "#/$defs/text" },
+        "quorumResourceVersion": { "$ref": "#/$defs/positiveInteger" },
+        "quorumResourceFence": { "$ref": "#/$defs/positiveInteger" },
+        "quorumRosterDigest": { "$ref": "#/$defs/digest" },
+        "quorumKeyEpoch": { "$ref": "#/$defs/positiveInteger" },
+        "quorumIssuedAtUnixMs": { "$ref": "#/$defs/positiveInteger" }
       }
     },
     "rootPublication": {

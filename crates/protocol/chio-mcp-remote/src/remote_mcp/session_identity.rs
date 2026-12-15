@@ -6,60 +6,17 @@ fn canonicalize_federated_issuer(issuer: &str) -> String {
     }
 }
 
-impl JwtSignatureAlgorithm {
-    fn from_header(
-        header: &JwtHeader,
-        protected_resource_metadata: Option<&ProtectedResourceMetadata>,
-    ) -> Result<Self, Response> {
-        match header.alg.as_str() {
-            "EdDSA" => Ok(Self::EdDsa),
-            "RS256" => Ok(Self::Rs256),
-            "RS384" => Ok(Self::Rs384),
-            "RS512" => Ok(Self::Rs512),
-            "PS256" => Ok(Self::Ps256),
-            "PS384" => Ok(Self::Ps384),
-            "PS512" => Ok(Self::Ps512),
-            "ES256" => Ok(Self::Es256),
-            "ES384" => Ok(Self::Es384),
-            _ => Err(unauthorized_bearer_response(
-                "JWT bearer token uses unsupported alg",
-                protected_resource_metadata,
-            )),
-        }
-    }
-
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::EdDsa => "EdDSA",
-            Self::Rs256 => "RS256",
-            Self::Rs384 => "RS384",
-            Self::Rs512 => "RS512",
-            Self::Ps256 => "PS256",
-            Self::Ps384 => "PS384",
-            Self::Ps512 => "PS512",
-            Self::Es256 => "ES256",
-            Self::Es384 => "ES384",
-        }
-    }
-}
-
-fn verify_ed25519_jwt_signature(
-    public_key: &PublicKey,
-    signed_input: &[u8],
-    signature_bytes: &[u8],
-) -> bool {
-    if signature_bytes.len() != 64 {
-        return false;
-    }
-    let mut signature = [0u8; 64];
-    signature.copy_from_slice(signature_bytes);
-    chio_core::crypto::verify_exempt(
-        public_key,
-        chio_core::crypto::ExemptFormat::JwsSigningInput,
-        signed_input,
-        &Ed25519Signature::from_bytes(&signature),
-    )
-    .is_ok()
+/// Parse a bearer token header `alg` through the boundary's admitted set.
+fn bearer_jws_algorithm(
+    header: &JwtHeader,
+    protected_resource_metadata: Option<&ProtectedResourceMetadata>,
+) -> Result<JwsAlgorithm, Response> {
+    JwsAlgorithm::parse(header.alg.as_str()).map_err(|_| {
+        unauthorized_bearer_response(
+            "JWT bearer token uses unsupported alg",
+            protected_resource_metadata,
+        )
+    })
 }
 
 fn validate_identity_provider_url(url: &Url, field_name: &str) -> Result<(), CliError> {
@@ -184,14 +141,18 @@ async fn resolve_jwks_key_set(
     let mut anonymous_keys = Vec::new();
     for key in document.keys {
         let kid = key.kid.clone();
-        let alg_hint = key.alg.clone();
+        // A key whose own `alg` this boundary refuses is never usable.
+        let alg_hint = match key.alg.as_deref().map(JwsAlgorithm::parse) {
+            Some(Ok(alg)) => Some(alg),
+            Some(Err(_)) => continue,
+            None => None,
+        };
         if let Some(key_use) = key.key_use.as_deref() {
             if key_use != "sig" {
                 continue;
             }
         }
-        let Some(resolved_key) =
-            resolve_jwk_public_key(key, jwks_uri, field_name, alg_hint.clone())?
+        let Some(resolved_key) = resolve_jwk_public_key(key, jwks_uri, field_name, alg_hint)?
         else {
             continue;
         };
@@ -247,38 +208,26 @@ fn decode_fixed_jwk_component<const N: usize>(
     Ok(out)
 }
 
+/// Decode one JWKS key. Only RSA at or above the default floor, P-384 and
+/// `AKP` ML-DSA-87 keys qualify. OKP, P-256 and P-521 keys are skipped.
 fn resolve_jwk_public_key(
     key: JwkDocumentKey,
     jwks_uri: &Url,
     field_name: &str,
-    alg_hint: Option<String>,
+    alg_hint: Option<JwsAlgorithm>,
 ) -> Result<Option<JwtResolvedJwkPublicKey>, CliError> {
     let resolved = match key.kty.as_str() {
-        "OKP" if key.crv.as_deref() == Some("Ed25519") => {
-            let Some(x) = key.x.as_deref() else {
+        "AKP" => {
+            if alg_hint != Some(JwsAlgorithm::MlDsa87) {
+                return Ok(None);
+            }
+            let Some(public) = key.akp_public.as_deref() else {
                 return Ok(None);
             };
-            let x = decode_fixed_jwk_component::<32>(x, "x", jwks_uri, field_name)?;
-            JwtResolvedPublicKey::Ed25519(PublicKey::from_bytes(&x)?)
-        }
-        "EC" if key.crv.as_deref() == Some("P-256") => {
-            let (Some(x), Some(y)) = (key.x.as_deref(), key.y.as_deref()) else {
-                return Ok(None);
-            };
-            let x = decode_fixed_jwk_component::<32>(x, "x", jwks_uri, field_name)?;
-            let y = decode_fixed_jwk_component::<32>(y, "y", jwks_uri, field_name)?;
-            let mut encoded = [0u8; 65];
-            encoded[0] = 0x04;
-            encoded[1..33].copy_from_slice(&x);
-            encoded[33..65].copy_from_slice(&y);
-            JwtResolvedPublicKey::P256(P256VerifyingKey::from_sec1_bytes(&encoded).map_err(
-                |error| {
-                    CliError::cli_other_error(format!(
-                        "failed to parse P-256 JWK from {field_name} `{}`: {error}",
-                        jwks_uri
-                    ))
-                },
-            )?)
+            let bytes = decode_fixed_jwk_component::<{ chio_core::crypto::PUBLIC_KEY_LEN }>(
+                public, "pub", jwks_uri, field_name,
+            )?;
+            JwsVerifyingKey::ml_dsa_87(PublicKey::from_bytes(&bytes)?)
         }
         "EC" if key.crv.as_deref() == Some("P-384") => {
             let (Some(x), Some(y)) = (key.x.as_deref(), key.y.as_deref()) else {
@@ -290,14 +239,14 @@ fn resolve_jwk_public_key(
             encoded[0] = 0x04;
             encoded[1..49].copy_from_slice(&x);
             encoded[49..97].copy_from_slice(&y);
-            JwtResolvedPublicKey::P384(P384VerifyingKey::from_sec1_bytes(&encoded).map_err(
-                |error| {
+            JwsVerifyingKey::p384(
+                P384VerifyingKey::from_sec1_bytes(&encoded).map_err(|error| {
                     CliError::cli_other_error(format!(
                         "failed to parse P-384 JWK from {field_name} `{}`: {error}",
                         jwks_uri
                     ))
-                },
-            )?)
+                })?,
+            )
         }
         "RSA" => {
             let (Some(n), Some(e)) = (key.n.as_deref(), key.e.as_deref()) else {
@@ -307,15 +256,22 @@ fn resolve_jwk_public_key(
                 BigUint::from_bytes_be(&decode_jwk_component(n, "n", jwks_uri, field_name)?);
             let exponent =
                 BigUint::from_bytes_be(&decode_jwk_component(e, "e", jwks_uri, field_name)?);
-            JwtResolvedPublicKey::Rsa(JwtRsaPublicKey::new(modulus, exponent).map_err(|error| {
+            let public_key = JwtRsaPublicKey::new(modulus, exponent).map_err(|error| {
                 CliError::cli_other_error(format!(
                     "failed to parse RSA JWK from {field_name} `{}`: {error}",
                     jwks_uri
                 ))
-            })?)
+            })?;
+            let Some(key) = JwsVerifyingKey::rsa(public_key) else {
+                return Ok(None);
+            };
+            key
         }
         _ => return Ok(None),
     };
+    if alg_hint.is_some_and(|alg| !resolved.admits(alg)) {
+        return Ok(None);
+    }
     Ok(Some(JwtResolvedJwkPublicKey {
         key: resolved,
         alg_hint,

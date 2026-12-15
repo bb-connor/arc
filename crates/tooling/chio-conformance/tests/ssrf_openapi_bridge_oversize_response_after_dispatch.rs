@@ -49,7 +49,7 @@ fn bridge_rejects_oversize_dispatcher_response_via_enforce_attempt() {
         server_id: "svc".to_string(),
         server_name: "svc".to_string(),
         server_version: "1.0".to_string(),
-        public_key: Keypair::from_seed(&[43u8; 32]).public_key().to_hex(),
+        signer_public_key: Keypair::from_seed(&[43u8; 32]).public_key(),
         base_url: "http://127.0.0.1:18080".to_string(),
         egress_contract: Some(tight_response_size_contract()),
     };
