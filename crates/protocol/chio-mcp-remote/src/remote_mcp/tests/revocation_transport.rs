@@ -11,6 +11,7 @@ async fn state(directory: &FsPath, remote: Option<String>) -> TestResult<RemoteA
     config.wrapped_args.clear();
     config.test_transport = Some(Arc::new(TestSessionTransport));
     configure_signed_manifest(&mut config, directory);
+    configure_kernel_roles(&mut config, directory);
     // The test owns a terminal diagnostic record, without launching an upstream.
     let mut factory = RemoteSessionFactory::new(config.clone())?;
     factory.config.control_url = remote;

@@ -32,8 +32,8 @@ use chio_core::root_authority::{
     LoadedRootPolicy, RootConsistencyInput, RootPolicy, Sha256Digest,
 };
 use chio_core::{canonical_json_bytes, sha256};
-use p256::ecdsa::signature::Signer as _;
-use p256::ecdsa::{Signature as P256Signature, SigningKey as P256SigningKey};
+use p384::ecdsa::signature::Signer as _;
+use p384::ecdsa::{Signature as P384Signature, SigningKey as P384SigningKey};
 use serde_json::{json, Map, Value};
 
 const NOW: u64 = 1_792_234_800;
@@ -55,8 +55,8 @@ fn idp_keypair() -> Keypair {
     Keypair::from_seed(&[11; 32])
 }
 
-fn client_key() -> P256SigningKey {
-    P256SigningKey::from_slice(&[7; 32]).unwrap()
+fn client_key() -> P384SigningKey {
+    P384SigningKey::from_slice(&[7; 48]).unwrap()
 }
 
 fn exchange_keypair() -> Keypair {
@@ -82,7 +82,7 @@ fn idp_jwk(kid: &str) -> Value {
 
 fn client_jwk() -> Value {
     let point = client_key().verifying_key().to_encoded_point(false);
-    json!({ "kid": CLIENT_KID, "kty": "EC", "crv": "P-256", "alg": "ES256",
+    json!({ "kid": CLIENT_KID, "kty": "EC", "crv": "P-384", "alg": "ES384",
             "x": b64(point.x().unwrap()), "y": b64(point.y().unwrap()) })
 }
 
@@ -105,7 +105,7 @@ fn idp_sign(input: &[u8]) -> Vec<u8> {
 }
 
 fn client_sign(input: &[u8]) -> Vec<u8> {
-    let signature: P256Signature = client_key().sign(input);
+    let signature: P384Signature = client_key().sign(input);
     signature.to_bytes().to_vec()
 }
 
@@ -128,7 +128,7 @@ fn client_assertion_claims() -> Value {
 
 fn client_assertion(claims: &Value) -> String {
     compact(
-        &json!({ "alg": "ES256", "kid": CLIENT_KID }),
+        &json!({ "alg": "ES384", "kid": CLIENT_KID }),
         claims,
         client_sign,
     )
@@ -871,11 +871,11 @@ async fn client_assertion_rules_are_enforced() {
     );
 
     let forged = compact(
-        &json!({ "alg": "ES256", "kid": CLIENT_KID }),
+        &json!({ "alg": "ES384", "kid": CLIENT_KID }),
         &client_assertion_claims(),
         |input| {
-            let other = P256SigningKey::from_slice(&[8; 32]).unwrap();
-            let signature: P256Signature = other.sign(input);
+            let other = P384SigningKey::from_slice(&[8; 48]).unwrap();
+            let signature: P384Signature = other.sign(input);
             signature.to_bytes().to_vec()
         },
     );
@@ -1747,7 +1747,7 @@ async fn proof_required_ceiling_grant_outside_the_projection_refuses_an_edge_ses
 #[tokio::test]
 async fn client_assertion_header_refusals_keep_their_reason() {
     let with_crit = compact(
-        &json!({ "alg": "ES256", "kid": CLIENT_KID, "crit": ["exp"] }),
+        &json!({ "alg": "ES384", "kid": CLIENT_KID, "crit": ["exp"] }),
         &client_assertion_claims(),
         client_sign,
     );

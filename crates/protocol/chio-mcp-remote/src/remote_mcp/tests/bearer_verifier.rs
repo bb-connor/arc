@@ -627,7 +627,7 @@ fn inbound_authority_dpop_bound_jwt_is_refused_and_never_a_bearer() {
     let now = verifier.clock.seconds().unwrap();
     let token = sign_jwt(
         &issuer,
-        &json!({"iss":"https://issuer.example","aud":"chio-mcp","sub":"sender","exp":now+300,"jti":"subject-bootstrap","cnf":{"chioSenderKey":sender.public_key().to_text()}}),
+        &json!({"iss":"https://issuer.example","aud":"chio-mcp","sub":"sender","exp":now+300,"jti":"subject-bootstrap","cnf":{"chioSenderKey":sender.public_key().id().to_hex()}}),
     );
     let presented = HeaderMap::from_iter([(
         HeaderName::from_static(DPOP_HEADER),

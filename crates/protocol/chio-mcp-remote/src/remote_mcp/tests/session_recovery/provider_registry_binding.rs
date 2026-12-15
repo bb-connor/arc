@@ -34,6 +34,7 @@ async fn registry_scope_case(enterprise: bool) -> Result<(), Box<dyn std::error:
     config.resume_hmac_keyring_path = Some(write_test_resume_hmac_keyring(directory));
     config.enterprise_providers_file = Some(registry_path.clone());
     configure_signed_manifest(&mut config, directory);
+    configure_kernel_roles(&mut config, directory);
     let auth = if enterprise {
         let keypair = Keypair::generate();
         config.auth_token = None;
@@ -199,6 +200,7 @@ async fn provider_selection_change(
     config.auth_jwt_issuer = Some(ISSUER.to_string());
     config.auth_jwt_audience = Some("chio-mcp".to_string());
     configure_signed_manifest(&mut config, directory);
+    configure_kernel_roles(&mut config, directory);
     let verifier = jwt_verifier(&config);
     let token = signed_token(&keypair);
     let auth = authenticate(&verifier, &token)

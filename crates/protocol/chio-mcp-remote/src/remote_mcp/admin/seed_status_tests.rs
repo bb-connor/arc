@@ -5,11 +5,11 @@ async fn seed_rotation_refuses_without_opening_custody() -> Result<(), axum::Err
     for (configured, expected) in [
         (
             true,
-            "seed-file authority rotates through the key log: chio key rotate",
+            "the kernel's Capability role key rotates through the key log: chio key rotate",
         ),
         (
             false,
-            "remote authority admin requires --authority-seed-file or --authority-db",
+            "remote authority admin requires --kernel-capability-key",
         ),
     ] {
         let response = seed_rotation_refusal(configured);

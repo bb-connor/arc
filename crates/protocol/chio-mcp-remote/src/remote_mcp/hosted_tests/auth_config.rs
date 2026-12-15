@@ -5,6 +5,7 @@ use super::support::{
     reserve_listen_addr, unique_test_dir,
 };
 use crate::RemoteServeHttpConfig;
+use chio_test_support::ctx::TestUnwrap as _;
 
 fn local_oauth_config() -> RemoteServeHttpConfig {
     let dir = unique_test_dir();
@@ -12,7 +13,13 @@ fn local_oauth_config() -> RemoteServeHttpConfig {
     let listen = reserve_listen_addr();
     let mut config = base_remote_config(&dir, listen);
     let public_base_url = format!("http://{listen}");
-    config.auth_server_seed_path = Some(dir.join("auth-server.seed"));
+    let auth_server_seed_path = dir.join("auth-server.seed");
+    chio_keyring::write_new_seed_file(
+        &auth_server_seed_path,
+        chio_keyring::seed_file::SeedBinding::Role(chio_core::crypto::AuthorityRole::ExemptJws),
+    )
+    .test_unwrap("write the local authorization server exempt_jws seed");
+    config.auth_server_seed_path = Some(auth_server_seed_path);
     config.auth_jwt_audience = Some(format!("{public_base_url}/mcp"));
     config.admin_token = Some("admin-token".to_string());
     config.public_base_url = Some(public_base_url);

@@ -1,5 +1,6 @@
 use super::clock_custody::{reading, TestClock};
 use super::*;
+use chio_test_support::ctx::TestUnwrap as _;
 
 /// The first `len` of 32 OS CSPRNG bytes as lowercase hex.
 fn random_hex(len: usize) -> String {
@@ -84,7 +85,13 @@ fn local_authorization_server_redirect_carries_iss() {
     }
     let mut config = test_remote_config();
     config.auth_token = None;
-    config.auth_server_seed_path = Some(directory.join("auth-server.seed"));
+    let auth_server_seed_path = directory.join("auth-server.seed");
+    chio_keyring::write_new_seed_file(
+        &auth_server_seed_path,
+        chio_keyring::seed_file::SeedBinding::Role(chio_core::crypto::AuthorityRole::ExemptJws),
+    )
+    .test_unwrap("write the local authorization server exempt_jws seed");
+    config.auth_server_seed_path = Some(auth_server_seed_path);
     config.admin_token = Some("admin-token".to_string());
     let metadata = build_authorization_server_metadata(
         &config,
@@ -230,7 +237,13 @@ fn local_authorization_server_rejects_missing_or_plain_code_challenge() {
     }
     let mut config = test_remote_config();
     config.auth_token = None;
-    config.auth_server_seed_path = Some(directory.join("auth-server.seed"));
+    let auth_server_seed_path = directory.join("auth-server.seed");
+    chio_keyring::write_new_seed_file(
+        &auth_server_seed_path,
+        chio_keyring::seed_file::SeedBinding::Role(chio_core::crypto::AuthorityRole::ExemptJws),
+    )
+    .test_unwrap("write the local authorization server exempt_jws seed");
+    config.auth_server_seed_path = Some(auth_server_seed_path);
     let metadata = build_authorization_server_metadata(
         &config,
         "127.0.0.1:8080".parse().expect("listen address"),

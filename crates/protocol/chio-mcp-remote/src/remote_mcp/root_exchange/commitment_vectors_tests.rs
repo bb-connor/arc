@@ -62,7 +62,10 @@ fn prepared() -> PreparedAnchoredRoot {
         "disclosure": {"default": "committed"},
         "valid_from": NOW - 1_000,
         "valid_until": NOW + 1_000,
-        "signature": "00".repeat(64)
+        // Placeholder of the right length; the real signature replaces it below.
+        "signature": chio_core::crypto::Signature::from_bytes(&[0; chio_core::crypto::SIGNATURE_LEN])
+            .test_expect("placeholder signature")
+            .to_text()
     }))
     .test_expect("policy shape");
     let signature = policy_key

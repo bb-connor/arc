@@ -32,6 +32,7 @@ impl Fixture {
         config.session_db_path = Some(directory.path().join("sessions.sqlite3"));
         config.resume_hmac_keyring_path = Some(write_test_resume_hmac_keyring(directory.path()));
         configure_signed_manifest(&mut config, directory.path());
+        configure_kernel_roles(&mut config, directory.path());
         Self {
             directory,
             registry_path,

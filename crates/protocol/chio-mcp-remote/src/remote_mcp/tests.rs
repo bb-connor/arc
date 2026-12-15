@@ -1,4 +1,5 @@
 use super::*;
+use chio_test_support::ctx::TestUnwrap as _;
 
 #[path = "tests/durable_bounds.rs"]
 mod durable_bounds;
@@ -378,6 +379,29 @@ fn control_url_requires_a_control_token() {
     let error = session_core_authority_mode::validate_control_plane_config(&config)
         .expect_err("a control URL must require the control credential");
     assert!(error.to_string().contains("requires --control-token"));
+}
+
+/// Write fresh Receipt, Dispatch and Capability role seed files for the
+/// hosted kernel and enroll their keys, as an operator does with
+/// `chio key generate`.
+fn configure_kernel_roles(config: &mut RemoteServeHttpConfig, directory: &std::path::Path) {
+    use chio_core::crypto::AuthorityRole;
+    use chio_keyring::seed_file::SeedBinding;
+    let write = |role: AuthorityRole| {
+        let path = directory.join(format!("kernel-{}.seed", role.as_str()));
+        let seed = chio_keyring::write_new_seed_file(&path, SeedBinding::Role(role))
+            .test_unwrap("write hosted kernel role seed");
+        (path, seed.public_key())
+    };
+    let (path, key) = write(AuthorityRole::Receipt);
+    config.kernel_receipt_seed_file = Some(path);
+    config.kernel_receipt_key = Some(key);
+    let (path, key) = write(AuthorityRole::Dispatch);
+    config.kernel_dispatch_seed_file = Some(path);
+    config.kernel_dispatch_key = Some(key);
+    let (path, key) = write(AuthorityRole::Capability);
+    config.kernel_capability_seed_file = Some(path);
+    config.kernel_capability_key = Some(key);
 }
 
 fn configure_signed_manifest(
