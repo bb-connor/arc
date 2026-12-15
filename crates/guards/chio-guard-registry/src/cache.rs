@@ -8,8 +8,8 @@ use crate::oci::{
     GuardRegistryError, Result, Sha256Digest, GUARD_ARTIFACT_MEDIA_TYPE, GUARD_CONFIG_MEDIA_TYPE,
     GUARD_MANIFEST_LAYER_MEDIA_TYPE, GUARD_MODULE_LAYER_MEDIA_TYPE, GUARD_WIT_LAYER_MEDIA_TYPE,
 };
-use crate::publish::GUARD_OCI_MANIFEST_MEDIA_TYPE;
-use oci_distribution::manifest::{OciDescriptor, OciImageManifest};
+use crate::publish::{GuardArtifactConfig, GUARD_OCI_MANIFEST_MEDIA_TYPE};
+use crate::wire::{OciDescriptor, OciImageManifest};
 use sha2::{Digest, Sha256};
 
 /// OCI image manifest cache file name.
@@ -22,21 +22,10 @@ pub const CACHE_WIT_BIN_FILE: &str = "wit.bin";
 pub const CACHE_MODULE_WASM_FILE: &str = "module.wasm";
 /// Guard manifest layer cache file name.
 pub const CACHE_GUARD_MANIFEST_JSON_FILE: &str = "guard-manifest.json";
-/// Sigstore bundle cache file name.
-pub const CACHE_SIGSTORE_BUNDLE_JSON_FILE: &str = "sigstore-bundle.json";
 
-/// Ordered cache file names required for every cached guard artifact.
-pub const CACHE_FILE_NAMES: [&str; 6] = [
-    CACHE_MANIFEST_JSON_FILE,
-    CACHE_CONFIG_JSON_FILE,
-    CACHE_WIT_BIN_FILE,
-    CACHE_MODULE_WASM_FILE,
-    CACHE_GUARD_MANIFEST_JSON_FILE,
-    CACHE_SIGSTORE_BUNDLE_JSON_FILE,
-];
-
-/// Ordered cache file names required before any guard artifact can be loaded.
-pub const CACHE_ARTIFACT_FILE_NAMES: [&str; 5] = [
+/// The closed, ordered set of cache file names for one cached guard
+/// artifact. A cache directory holding any other entry fails validation.
+pub const CACHE_FILE_NAMES: [&str; 5] = [
     CACHE_MANIFEST_JSON_FILE,
     CACHE_CONFIG_JSON_FILE,
     CACHE_WIT_BIN_FILE,
@@ -85,6 +74,8 @@ impl GuardCache {
         validate_cache_admission(digest, &artifact)?;
         let layout = self.layout(digest);
         create_dir_all(layout.directory())?;
+        // A directory left by a retired layout is refused, never adopted.
+        ensure_closed_layout(&layout)?;
         write_cache_file(&layout.manifest_json_path(), artifact.manifest_json)?;
         write_cache_file(&layout.config_json_path(), artifact.config_json)?;
         write_cache_file(&layout.wit_bin_path(), artifact.wit)?;
@@ -93,11 +84,6 @@ impl GuardCache {
             &layout.guard_manifest_json_path(),
             artifact.guard_manifest_json,
         )?;
-        if let Some(sigstore_bundle_json) = artifact.sigstore_bundle_json {
-            write_cache_file(&layout.sigstore_bundle_json_path(), sigstore_bundle_json)?;
-        } else {
-            remove_cache_file_if_exists(&layout.sigstore_bundle_json_path())?;
-        }
 
         Ok(CachedGuardArtifact {
             digest: digest.clone(),
@@ -106,18 +92,44 @@ impl GuardCache {
     }
 }
 
-/// Re-read a cache entry and validate that every cached artifact file still
-/// matches the pinned OCI manifest digest and descriptor metadata.
+/// Re-read a cache entry and validate that the directory holds exactly the
+/// closed file set and that every cached file still matches the pinned OCI
+/// manifest digest, descriptor metadata and closed config.
+///
+/// A leftover file from a retired layout fails validation. This checks shape only; it does not verify the module
+/// signature.
 pub fn validate_cached_artifact_layout(
     digest: &Sha256Digest,
     layout: &GuardCacheLayout,
 ) -> Result<()> {
+    read_validated_cache_entry(digest, layout).map(|_| ())
+}
+
+/// Bytes of one cache entry, read once and validated together.
+pub(crate) struct ValidatedCacheEntry {
+    /// Decoded closed config.
+    pub(crate) config: GuardArtifactConfig,
+    /// Module bytes, the exact snapshot later passed to the verifier.
+    pub(crate) module: Vec<u8>,
+    /// Guard manifest layer bytes.
+    pub(crate) guard_manifest: Vec<u8>,
+    /// Module layer descriptor digest (`sha256:<hex>`).
+    pub(crate) module_descriptor_digest: String,
+}
+
+/// Read every cache file once, refuse a non-closed layout and validate the
+/// bytes. Callers verify the returned bytes and never reread the paths.
+pub(crate) fn read_validated_cache_entry(
+    digest: &Sha256Digest,
+    layout: &GuardCacheLayout,
+) -> Result<ValidatedCacheEntry> {
+    ensure_closed_layout(layout)?;
     let manifest_json = read_cache_file(&layout.manifest_json_path())?;
     let config_json = read_cache_file(&layout.config_json_path())?;
     let wit = read_cache_file(&layout.wit_bin_path())?;
     let module = read_cache_file(&layout.module_wasm_path())?;
     let guard_manifest_json = read_cache_file(&layout.guard_manifest_json_path())?;
-    validate_cache_admission(
+    let admitted = validate_cache_admission(
         digest,
         &GuardCacheArtifact {
             manifest_json: &manifest_json,
@@ -125,9 +137,14 @@ pub fn validate_cached_artifact_layout(
             wit: &wit,
             module: &module,
             guard_manifest_json: &guard_manifest_json,
-            sigstore_bundle_json: None,
         },
-    )
+    )?;
+    Ok(ValidatedCacheEntry {
+        config: admitted.config,
+        module,
+        guard_manifest: guard_manifest_json,
+        module_descriptor_digest: admitted.module_descriptor_digest,
+    })
 }
 
 /// File layout for one content-addressed guard artifact.
@@ -174,26 +191,8 @@ impl GuardCacheLayout {
         self.directory.join(CACHE_GUARD_MANIFEST_JSON_FILE)
     }
 
-    /// Sigstore bundle path.
-    pub fn sigstore_bundle_json_path(&self) -> PathBuf {
-        self.directory.join(CACHE_SIGSTORE_BUNDLE_JSON_FILE)
-    }
-
     /// Return the complete ordered file path list for the layout.
-    pub fn file_paths(&self) -> [PathBuf; 6] {
-        [
-            self.manifest_json_path(),
-            self.config_json_path(),
-            self.wit_bin_path(),
-            self.module_wasm_path(),
-            self.guard_manifest_json_path(),
-            self.sigstore_bundle_json_path(),
-        ]
-    }
-
-    /// Return files required for the pulled artifact independent of
-    /// verification material.
-    pub fn artifact_file_paths(&self) -> [PathBuf; 5] {
+    pub fn file_paths(&self) -> [PathBuf; 5] {
         [
             self.manifest_json_path(),
             self.config_json_path(),
@@ -217,10 +216,6 @@ pub struct GuardCacheArtifact<'a> {
     pub module: &'a [u8],
     /// Guard manifest layer bytes.
     pub guard_manifest_json: &'a [u8],
-    /// Optional Sigstore bundle bytes. `None` means the artifact was cached
-    /// without Sigstore verification material; Sigstore load modes will deny
-    /// until the bundle file is supplied.
-    pub sigstore_bundle_json: Option<&'a [u8]>,
 }
 
 /// Cache write result for a pulled guard artifact.
@@ -268,10 +263,20 @@ fn ensure_manifest_digest_matches(digest: &Sha256Digest, manifest_json: &[u8]) -
     Ok(())
 }
 
-fn validate_cache_admission(
+/// Result of structural cache admission.
+pub(crate) struct AdmittedCacheShape {
+    /// Decoded closed config.
+    pub(crate) config: GuardArtifactConfig,
+    /// Module layer descriptor digest (`sha256:<hex>`).
+    pub(crate) module_descriptor_digest: String,
+}
+
+/// Check the OCI manifest digest, top-level shape, every descriptor and the
+/// closed config. Does not verify the module signature.
+pub(crate) fn validate_cache_admission(
     digest: &Sha256Digest,
     artifact: &GuardCacheArtifact<'_>,
-) -> Result<()> {
+) -> Result<AdmittedCacheShape> {
     ensure_manifest_digest_matches(digest, artifact.manifest_json)?;
     let manifest: OciImageManifest = crate::input::external(artifact.manifest_json)?;
     validate_top_level_manifest_shape(&manifest)?;
@@ -292,13 +297,14 @@ fn validate_cache_admission(
         GUARD_WIT_LAYER_MEDIA_TYPE,
         artifact.wit,
     )?;
+    let module_descriptor = descriptor_for_layer(
+        &manifest.layers,
+        "module.wasm",
+        GUARD_MODULE_LAYER_MEDIA_TYPE,
+    )?;
     validate_descriptor(
         "module.wasm",
-        descriptor_for_layer(
-            &manifest.layers,
-            "module.wasm",
-            GUARD_MODULE_LAYER_MEDIA_TYPE,
-        )?,
+        module_descriptor,
         GUARD_MODULE_LAYER_MEDIA_TYPE,
         artifact.module,
     )?;
@@ -312,6 +318,37 @@ fn validate_cache_admission(
         GUARD_MANIFEST_LAYER_MEDIA_TYPE,
         artifact.guard_manifest_json,
     )?;
+    // The config descriptor digest and size were checked above, before the
+    // closed config is decoded.
+    let config = GuardArtifactConfig::decode(artifact.config_json)?;
+    config.ensure_names_module(artifact.module)?;
+    Ok(AdmittedCacheShape {
+        config,
+        module_descriptor_digest: module_descriptor.digest.clone(),
+    })
+}
+
+/// Refuse a cache directory holding any entry outside [`CACHE_FILE_NAMES`].
+fn ensure_closed_layout(layout: &GuardCacheLayout) -> Result<()> {
+    let entries = fs::read_dir(layout.directory()).map_err(|source| GuardRegistryError::CacheIo {
+        operation: "list",
+        path: layout.directory().to_path_buf(),
+        source,
+    })?;
+    for entry in entries {
+        let entry = entry.map_err(|source| GuardRegistryError::CacheIo {
+            operation: "list",
+            path: layout.directory().to_path_buf(),
+            source,
+        })?;
+        let name = entry.file_name();
+        let known = name
+            .to_str()
+            .is_some_and(|name| CACHE_FILE_NAMES.contains(&name));
+        if !known {
+            return Err(GuardRegistryError::CacheStrayFile { path: entry.path() });
+        }
+    }
     Ok(())
 }
 
@@ -429,16 +466,4 @@ fn read_cache_file(path: &Path) -> Result<Vec<u8>> {
             source,
         }
     })
-}
-
-fn remove_cache_file_if_exists(path: &Path) -> Result<()> {
-    match fs::remove_file(path) {
-        Ok(()) => Ok(()),
-        Err(source) if source.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(source) => Err(GuardRegistryError::CacheIo {
-            operation: "remove",
-            path: path.to_path_buf(),
-            source,
-        }),
-    }
 }
