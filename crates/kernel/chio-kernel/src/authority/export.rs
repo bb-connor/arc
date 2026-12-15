@@ -60,6 +60,34 @@ pub fn sign_capability_export_with(
         .map_err(|error| KernelError::CapabilityIssuanceFailed(error.to_string()))
 }
 
+/// The one reputation credential schema. It is a Capability-role issuance
+/// artifact, never an export, so it is signed only through
+/// [`super::CapabilityAuthority::sign_reputation_credential`].
+pub const REPUTATION_CREDENTIAL_SCHEMA: &str = "chio.reputation-credential.v1";
+
+/// Sign `canonical` as a reputation credential body with an enrolled
+/// Capability head. The schema is fixed; its role comes from the one
+/// schema-to-role table and must be Capability, as must the signer's.
+///
+/// # Errors
+/// Refuse when the table does not bind the schema to Capability, a signer of
+/// another role, and a signer that refuses or does not produce a signature.
+pub fn sign_reputation_credential_with(
+    signer: &RoleSigner,
+    canonical: &CanonicalBytes<CanonicalJsonWitness>,
+) -> Result<SigningOutcome, KernelError> {
+    if registered_wrapper_schema_role(REPUTATION_CREDENTIAL_SCHEMA)
+        != Some(AuthorityRole::Capability)
+        || signer.role() != AuthorityRole::Capability
+    {
+        return Err(KernelError::CapabilityIssuanceDenied(format!(
+            "{REPUTATION_CREDENTIAL_SCHEMA} requires a Capability signer"
+        )));
+    }
+    sign_wrapped_bytes(signer, REPUTATION_CREDENTIAL_SCHEMA, canonical)
+        .map_err(|error| KernelError::CapabilityIssuanceFailed(error.to_string()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -131,6 +159,64 @@ mod tests {
                 "{schema}"
             );
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_reputation_credential_verifies_only_under_its_own_schema() -> TestResult {
+        let signer = capability_signer();
+        let canonical = body()?;
+        let outcome = sign_reputation_credential_with(&signer, &canonical)?;
+        verify_wrapped_bytes(
+            &outcome.public_key,
+            REPUTATION_CREDENTIAL_SCHEMA,
+            &canonical,
+            &outcome.signature,
+        )?;
+        for other in [
+            "chio.underwriting.decision.v1",
+            CHIO_CAPABILITY_SCHEMA,
+            "chio.authority-lifecycle.v1",
+        ] {
+            assert!(
+                matches!(
+                    verify_wrapped_bytes(&outcome.public_key, other, &canonical, &outcome.signature),
+                    Err(chio_core::Error::SignatureRejected)
+                ),
+                "{other}"
+            );
+        }
+        assert!(!CAPABILITY_EXPORT_SCHEMAS.contains(&REPUTATION_CREDENTIAL_SCHEMA));
+        assert!(matches!(
+            sign_capability_export_with(&signer, REPUTATION_CREDENTIAL_SCHEMA, &canonical),
+            Err(KernelError::CapabilityIssuanceDenied(_))
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn a_reputation_credential_requires_a_capability_signer() -> TestResult {
+        let receipt = RoleSigner::new(
+            AuthorityRole::Receipt,
+            Arc::new(Keypair::from_seed(&[61; 32])),
+        );
+        assert!(matches!(
+            sign_reputation_credential_with(&receipt, &body()?),
+            Err(KernelError::CapabilityIssuanceDenied(reason))
+                if reason == "chio.reputation-credential.v1 requires a Capability signer"
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn authorities_refuse_reputation_credentials_unless_they_opt_in() -> TestResult {
+        let authority =
+            GovernedCapabilityAuthority::new(capability_signer(), Arc::new(SystemClock));
+        assert!(matches!(
+            authority.sign_reputation_credential(&body()?),
+            Err(KernelError::CapabilityIssuanceDenied(reason))
+                if reason == "this authority does not sign reputation credentials"
+        ));
         Ok(())
     }
 

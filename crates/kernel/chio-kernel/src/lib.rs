@@ -255,6 +255,7 @@ pub use approval::{
 pub use authority::{
     capability_security_binding, ensure_capability_export_schema,
     ensure_capability_issuance_supported, sign_capability_export_with,
+    sign_reputation_credential_with, REPUTATION_CREDENTIAL_SCHEMA,
     validate_issued_capability_response, validate_issued_capability_response_at,
     validate_issued_capability_response_with_binding,
     validate_issued_capability_response_with_binding_at, AuthoritySnapshot, AuthorityStatus,

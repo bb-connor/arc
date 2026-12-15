@@ -26,7 +26,8 @@ pub use aggregate::validate_issued_aggregate_family_root_response;
 
 mod export;
 pub use export::{
-    ensure_capability_export_schema, sign_capability_export_with, CAPABILITY_EXPORT_SCHEMAS,
+    ensure_capability_export_schema, sign_capability_export_with, sign_reputation_credential_with,
+    CAPABILITY_EXPORT_SCHEMAS, REPUTATION_CREDENTIAL_SCHEMA,
 };
 
 #[cfg(test)]
@@ -456,6 +457,19 @@ pub trait CapabilityAuthority: Send + Sync {
     ) -> Result<SigningOutcome, KernelError> {
         Err(KernelError::CapabilityIssuanceDenied(
             "this authority does not sign Capability exports".into(),
+        ))
+    }
+
+    /// Sign a reputation credential body under the selected head, as
+    /// [`REPUTATION_CREDENTIAL_SCHEMA`] and nothing else. Only an authority
+    /// that signs locally with its enrolled head opts in, through
+    /// [`sign_reputation_credential_with`]. The default refuses.
+    fn sign_reputation_credential(
+        &self,
+        _canonical: &CanonicalBytes<CanonicalJsonWitness>,
+    ) -> Result<SigningOutcome, KernelError> {
+        Err(KernelError::CapabilityIssuanceDenied(
+            "this authority does not sign reputation credentials".into(),
         ))
     }
 }
