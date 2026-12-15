@@ -1,4 +1,5 @@
 use super::*;
+use crate::proxy::test_custody::VerifiesUnderCustody as _;
 
 fn default_policy_hash(domain: &str) -> Result<String, Box<dyn std::error::Error>> {
     Ok(chio_core_types::sha256_hex(
@@ -113,7 +114,7 @@ async fn admission_reopened_under_v1_default_refuses_v2_default_operation() -> T
         admitted.reason
     );
     assert_eq!(admitted.receipt.policy_hash, current);
-    assert!(admitted.receipt.verify_integrity_embedded_key()?);
+    assert!(admitted.receipt.verifies_under_custody());
     let (operations, _) = durable_rows(&fixture)?;
     assert_eq!(operations.len(), 2);
     let store = fixture.authority.admission_operation_store();

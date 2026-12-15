@@ -9,9 +9,6 @@ use crate::error::{Error, Result};
 /// Capability-negotiation schema exchanged during federation handshakes.
 pub const CHIO_CAPABILITIES_SCHEMA: &str = "chio.capabilities.v1";
 
-/// Peers can process anchor-batch v1 signed artifacts.
-pub const ACCEPTS_ANCHOR_BATCH_V1: &str = "accepts_anchor_batch_v1";
-
 /// Peers enforce delegation-chain binding for attenuated capability tokens.
 pub const DELEGATION_CHAIN_BINDING: &str = "delegation_chain_binding";
 
@@ -68,7 +65,7 @@ impl CapabilityNegotiation {
         }
     }
 
-    /// T1 peer profile: current capability semantics and anchor batches.
+    /// T1 peer profile: current capability semantics.
     ///
     /// The [`DELEGATION_CHAIN_BINDING`] flag is
     /// advertised as `true` so production peers exercise the
@@ -79,7 +76,6 @@ impl CapabilityNegotiation {
     #[must_use]
     pub fn t1_default() -> Self {
         let mut features = BTreeMap::new();
-        features.insert(ACCEPTS_ANCHOR_BATCH_V1.to_string(), true);
         features.insert(DELEGATION_CHAIN_BINDING.to_string(), true);
         features.insert(THRESHOLD_GOVERNED_APPROVALS.to_string(), true);
         features.insert(GOVERNED_ACTIVE_RESPONSE_PLAN.to_string(), true);

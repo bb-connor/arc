@@ -703,18 +703,10 @@ END;
 
 -- The root intent is liability-scoped before the anchor proof exists. Its
 -- immutable base refinement is installed before publication and binds that
--- intent to the exact Merkle root and evidence leaf the vault call will carry.
+-- intent to the exact evidence leaf the vault call will carry.
 CREATE TABLE IF NOT EXISTS effect_root_bindings (
     intent_key TEXT NOT NULL PRIMARY KEY REFERENCES effect_intents(intent_key),
     liability_key TEXT NOT NULL REFERENCES liability_heads(liability_key),
-    merkle_root TEXT NOT NULL CHECK (
-        typeof(merkle_root) = 'text'
-        AND length(merkle_root) = 66
-        AND instr(merkle_root, char(0)) = 0
-        AND octet_length(merkle_root) <= 264
-        AND substr(merkle_root, 1, 2) = '0x'
-        AND substr(merkle_root, 3) NOT GLOB '*[^0-9a-f]*'
-    ),
     evidence_hash TEXT NOT NULL CHECK (
         typeof(evidence_hash) = 'text'
         AND length(evidence_hash) = 66
@@ -778,14 +770,6 @@ CREATE TABLE IF NOT EXISTS effect_root_bindings_refreshes (
     intent_key TEXT NOT NULL REFERENCES effect_root_bindings(intent_key),
     refresh_ordinal INTEGER NOT NULL CHECK (refresh_ordinal > 0),
     liability_key TEXT NOT NULL REFERENCES liability_heads(liability_key),
-    previous_merkle_root TEXT NOT NULL CHECK (
-        typeof(previous_merkle_root) = 'text'
-        AND length(previous_merkle_root) = 66
-        AND instr(previous_merkle_root, char(0)) = 0
-        AND octet_length(previous_merkle_root) <= 264
-        AND substr(previous_merkle_root, 1, 2) = '0x'
-        AND substr(previous_merkle_root, 3) NOT GLOB '*[^0-9a-f]*'
-    ),
     previous_evidence_hash TEXT NOT NULL CHECK (
         typeof(previous_evidence_hash) = 'text'
         AND length(previous_evidence_hash) = 66
@@ -795,14 +779,6 @@ CREATE TABLE IF NOT EXISTS effect_root_bindings_refreshes (
         AND substr(previous_evidence_hash, 3) NOT GLOB '*[^0-9a-f]*'
     ),
     previous_bound_at INTEGER NOT NULL CHECK (previous_bound_at > 0),
-    merkle_root TEXT NOT NULL CHECK (
-        typeof(merkle_root) = 'text'
-        AND length(merkle_root) = 66
-        AND instr(merkle_root, char(0)) = 0
-        AND octet_length(merkle_root) <= 264
-        AND substr(merkle_root, 1, 2) = '0x'
-        AND substr(merkle_root, 3) NOT GLOB '*[^0-9a-f]*'
-    ),
     evidence_hash TEXT NOT NULL CHECK (
         typeof(evidence_hash) = 'text'
         AND length(evidence_hash) = 66
@@ -837,7 +813,6 @@ WHEN NOT EXISTS (
         SELECT 1 FROM effect_root_bindings AS base
         WHERE base.intent_key = NEW.intent_key
           AND base.liability_key = NEW.liability_key
-          AND base.merkle_root = NEW.previous_merkle_root
           AND base.evidence_hash = NEW.previous_evidence_hash
           AND base.bound_at = NEW.previous_bound_at
     )
@@ -847,7 +822,6 @@ WHEN NOT EXISTS (
         WHERE previous.intent_key = NEW.intent_key
           AND previous.refresh_ordinal = NEW.refresh_ordinal - 1
           AND previous.liability_key = NEW.liability_key
-          AND previous.merkle_root = NEW.previous_merkle_root
           AND previous.evidence_hash = NEW.previous_evidence_hash
           AND previous.bound_at = NEW.previous_bound_at
     )

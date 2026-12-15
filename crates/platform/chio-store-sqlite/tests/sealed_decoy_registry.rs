@@ -3,14 +3,11 @@ use std::sync::{Arc, Barrier};
 
 use chio_core::hashing::sha256;
 use chio_security_types::ports::{
-    Digest32, PortErrorKind, RecordId, SealedDecoyRegistryStore, TenantId,
-    WatermarkObservationStore, WatermarkSequenceStore,
+    Digest32, PortErrorKind, SealedDecoyRegistryStore, TenantId,
 };
 use chio_security_types::{
     DecoyAeadNonce, DecoyArtifactLookup, DecoyScan, DecoySurface, EncryptedDecoyEnvelope,
     SealedDecoyCasRequest, SealedDecoyRecord, SealedMarkerLookup,
-    WatermarkObservation, WatermarkObservationResult, WatermarkSequenceKey,
-    WatermarkSequenceReservation, WatermarkSequenceReservationResult,
 };
 use chio_store_sqlite::SqliteSealedDecoyRegistryStore;
 use chio_test_support::prelude::*;
@@ -23,16 +20,9 @@ use tempfile::TempDir;
 const RECORDS_TABLE: &str = "sealed_decoy_records_v1";
 const OPERATIONS_TABLE: &str = "sealed_decoy_operation_owners_v1";
 const TRANSITIONS_TABLE: &str = "sealed_decoy_transitions_v1";
-const SEQUENCE_HEADS_TABLE: &str = "watermark_sequence_heads_v1";
-const SEQUENCE_OPERATIONS_TABLE: &str = "watermark_sequence_operations_v1";
-const OBSERVATIONS_TABLE: &str = "watermark_observations_v1";
 
 fn tenant(value: &str) -> TenantId {
     TenantId::new(value).test_expect("valid tenant")
-}
-
-fn record_id(value: impl Into<String>) -> RecordId {
-    RecordId::new(value).test_expect("valid record id")
 }
 
 const fn token(fill: u8) -> Digest32 {
@@ -83,44 +73,6 @@ fn request(
         expected_generation,
         operation_token: token(operation),
         transition_token: token(transition),
-    }
-}
-
-fn sequence_reservation(
-    tenant_id: &TenantId,
-    key_suffix: &str,
-    public_ref: u8,
-    sequence: u64,
-    operation_id: &str,
-) -> WatermarkSequenceReservation {
-    WatermarkSequenceReservation {
-        key: WatermarkSequenceKey {
-            tenant_id: tenant_id.clone(),
-            application_id: record_id(format!("application-{key_suffix}")),
-            session_id: record_id(format!("session-{key_suffix}")),
-            tool_id: record_id(format!("tool-{key_suffix}")),
-            public_ref_token: token(public_ref),
-        },
-        sequence,
-        operation_id: record_id(operation_id),
-    }
-}
-
-fn observation(
-    source_tenant_id: &TenantId,
-    observing_tenant_id: &TenantId,
-    public_ref: u8,
-    observation_id: &str,
-) -> WatermarkObservation {
-    WatermarkObservation {
-        source_tenant_id: source_tenant_id.clone(),
-        observing_tenant_id: observing_tenant_id.clone(),
-        public_ref_token: token(public_ref),
-        observation_id: record_id(observation_id),
-        payload_digest: token(40),
-        token_digest: token(41),
-        evidence_ref: record_id("evidence-a"),
-        observed_at_unix_ms: 1_000,
     }
 }
 
@@ -686,564 +638,6 @@ fn scan_uses_byte_ordered_opaque_cursor_without_duplicates() {
 }
 
 #[test]
-fn watermark_sequence_reservation_is_durable_monotonic_and_exactly_idempotent() {
-    let temp = tempfile::tempdir().test_expect("temporary directory");
-    let path = database(&temp, "watermark-sequence-durable");
-    let tenant_id = tenant("tenant-a");
-    let first = sequence_reservation(&tenant_id, "a", 90, 1, "sequence-operation-a");
-    {
-        let store = open(&path);
-        assert_eq!(
-            store.reserve(&first).test_unwrap(),
-            WatermarkSequenceReservationResult::Reserved
-        );
-    }
-
-    let reopened = open(&path);
-    assert_eq!(
-        reopened.reserve(&first).test_unwrap(),
-        WatermarkSequenceReservationResult::ExactRetry
-    );
-
-    let mut reused_operation = first.clone();
-    reused_operation.sequence = 2;
-    assert_error_kind(reopened.reserve(&reused_operation), PortErrorKind::Conflict);
-    assert_error_kind(
-        reopened.reserve(&sequence_reservation(
-            &tenant_id,
-            "a",
-            90,
-            1,
-            "sequence-operation-b",
-        )),
-        PortErrorKind::Conflict,
-    );
-    assert_error_kind(
-        reopened.reserve(&sequence_reservation(
-            &tenant_id,
-            "a",
-            90,
-            0,
-            "sequence-operation-zero",
-        )),
-        PortErrorKind::InvalidData,
-    );
-    assert_eq!(
-        reopened
-            .reserve(&sequence_reservation(
-                &tenant_id,
-                "a",
-                90,
-                2,
-                "sequence-operation-c",
-            ))
-            .test_unwrap(),
-        WatermarkSequenceReservationResult::Reserved
-    );
-    assert_error_kind(
-        reopened.reserve(&sequence_reservation(
-            &tenant_id,
-            "a",
-            90,
-            1,
-            "sequence-operation-d",
-        )),
-        PortErrorKind::Conflict,
-    );
-    drop(reopened);
-
-    assert_eq!(
-        open(&path)
-            .reserve(&sequence_reservation(
-                &tenant_id,
-                "a",
-                90,
-                3,
-                "sequence-operation-e",
-            ))
-            .test_unwrap(),
-        WatermarkSequenceReservationResult::Reserved
-    );
-    assert_eq!(
-        open(&path).reserve(&first).test_unwrap(),
-        WatermarkSequenceReservationResult::ExactRetry
-    );
-}
-
-#[test]
-fn watermark_sequence_operation_ids_are_tenant_wide() {
-    let temp = tempfile::tempdir().test_expect("temporary directory");
-    let path = database(&temp, "watermark-sequence-operation-scope");
-    let store = open(&path);
-    let tenant_a = tenant("tenant-a");
-    let tenant_b = tenant("tenant-b");
-    let first = sequence_reservation(&tenant_a, "a", 90, 1, "shared-operation");
-    assert_eq!(
-        store.reserve(&first).test_unwrap(),
-        WatermarkSequenceReservationResult::Reserved
-    );
-    assert_error_kind(
-        store.reserve(&sequence_reservation(
-            &tenant_a,
-            "different-key",
-            91,
-            1,
-            "shared-operation",
-        )),
-        PortErrorKind::Conflict,
-    );
-    let foreign = sequence_reservation(&tenant_b, "a", 90, 1, "shared-operation");
-    assert_eq!(
-        store.reserve(&foreign).test_unwrap(),
-        WatermarkSequenceReservationResult::Reserved
-    );
-    drop(store);
-    let reopened = open(&path);
-    for request in [&first, &foreign] {
-        assert_eq!(
-            reopened.reserve(request).test_unwrap(),
-            WatermarkSequenceReservationResult::ExactRetry
-        );
-    }
-}
-
-#[test]
-fn concurrent_watermark_sequence_writers_have_one_winner() {
-    const WRITERS: usize = 8;
-
-    let temp = tempfile::tempdir().test_expect("temporary directory");
-    let path = database(&temp, "watermark-sequence-concurrent");
-    open(&path);
-    let barrier = Arc::new(Barrier::new(WRITERS));
-    let mut threads = Vec::with_capacity(WRITERS);
-    for writer in 0..WRITERS {
-        let path = path.clone();
-        let barrier = Arc::clone(&barrier);
-        threads.push(std::thread::spawn(move || {
-            let store = open(&path);
-            let request = sequence_reservation(
-                &tenant("tenant-a"),
-                "shared",
-                90,
-                1,
-                &format!("writer-{writer}"),
-            );
-            barrier.wait();
-            let result = store.reserve(&request);
-            (request, result)
-        }));
-    }
-
-    let mut results = Vec::with_capacity(WRITERS);
-    for thread in threads {
-        match thread.join() {
-            Ok(result) => results.push(result),
-            Err(_) => panic!("watermark sequence writer panicked"),
-        }
-    }
-    assert_eq!(
-        results
-            .iter()
-            .filter(|(_, result)| matches!(
-                result,
-                Ok(WatermarkSequenceReservationResult::Reserved)
-            ))
-            .count(),
-        1
-    );
-    assert_eq!(
-        results
-            .iter()
-            .filter(|(_, result)| result
-                .as_ref()
-                .is_err_and(|error| error.kind() == PortErrorKind::Conflict))
-            .count(),
-        WRITERS - 1
-    );
-    let winner = results
-        .into_iter()
-        .find_map(|(request, result)| {
-            matches!(result, Ok(WatermarkSequenceReservationResult::Reserved)).then_some(request)
-        })
-        .test_expect("one winning reservation");
-    let store = open(&path);
-    assert_eq!(
-        store.reserve(&winner).test_unwrap(),
-        WatermarkSequenceReservationResult::ExactRetry
-    );
-    assert_eq!(
-        store
-            .reserve(&sequence_reservation(
-                &tenant("tenant-a"),
-                "shared",
-                90,
-                2,
-                "next-writer",
-            ))
-            .test_unwrap(),
-        WatermarkSequenceReservationResult::Reserved
-    );
-}
-
-#[test]
-fn concurrent_identical_sequence_retries_are_exactly_idempotent() {
-    const WRITERS: usize = 8;
-
-    let temp = tempfile::tempdir().test_expect("temporary directory");
-    let path = database(&temp, "watermark-sequence-identical-concurrent");
-    open(&path);
-    let barrier = Arc::new(Barrier::new(WRITERS));
-    let request = Arc::new(sequence_reservation(
-        &tenant("tenant-a"),
-        "shared",
-        90,
-        1,
-        "shared-operation",
-    ));
-    let mut threads = Vec::with_capacity(WRITERS);
-    for _ in 0..WRITERS {
-        let path = path.clone();
-        let barrier = Arc::clone(&barrier);
-        let request = Arc::clone(&request);
-        threads.push(std::thread::spawn(move || {
-            let store = open(&path);
-            barrier.wait();
-            store.reserve(request.as_ref())
-        }));
-    }
-
-    let mut results = Vec::with_capacity(WRITERS);
-    for thread in threads {
-        match thread.join() {
-            Ok(result) => results.push(result),
-            Err(_) => panic!("identical sequence retry writer panicked"),
-        }
-    }
-    assert_eq!(
-        results
-            .iter()
-            .filter(|result| matches!(result, Ok(WatermarkSequenceReservationResult::Reserved)))
-            .count(),
-        1
-    );
-    assert_eq!(
-        results
-            .iter()
-            .filter(|result| matches!(result, Ok(WatermarkSequenceReservationResult::ExactRetry)))
-            .count(),
-        WRITERS - 1
-    );
-}
-
-#[test]
-fn watermark_observation_retry_preserves_first_attribution_and_rejects_mutation() {
-    let temp = tempfile::tempdir().test_expect("temporary directory");
-    let path = database(&temp, "watermark-observation-durable");
-    let first = observation(
-        &tenant("source-tenant"),
-        &tenant("observing-tenant"),
-        90,
-        "observation-a",
-    );
-    {
-        let store = open(&path);
-        assert_eq!(
-            store.record_first(&first).test_unwrap(),
-            WatermarkObservationResult::Recorded
-        );
-    }
-
-    let reopened = open(&path);
-    assert_eq!(
-        reopened.record_first(&first).test_unwrap(),
-        WatermarkObservationResult::Duplicate {
-            first_payload_digest: first.payload_digest,
-            first_token_digest: first.token_digest,
-            first_evidence_ref: first.evidence_ref.clone(),
-            first_observed_at_unix_ms: first.observed_at_unix_ms,
-        }
-    );
-
-    let mutations = [
-        {
-            let mut value = first.clone();
-            value.observing_tenant_id = tenant("other-observer");
-            value
-        },
-        {
-            let mut value = first.clone();
-            value.payload_digest = token(50);
-            value
-        },
-        {
-            let mut value = first.clone();
-            value.token_digest = token(51);
-            value
-        },
-        {
-            let mut value = first.clone();
-            value.evidence_ref = record_id("evidence-b");
-            value
-        },
-    ];
-    for mutation in mutations {
-        assert_error_kind(reopened.record_first(&mutation), PortErrorKind::Conflict);
-    }
-}
-
-#[test]
-fn watermark_observation_retry_at_a_later_time_keeps_the_first_time() {
-    let temp = tempfile::tempdir().test_expect("temporary directory");
-    let path = database(&temp, "watermark-observation-later-retry");
-    let first = observation(
-        &tenant("source-tenant"),
-        &tenant("observing-tenant"),
-        90,
-        "observation-a",
-    );
-    let first_duplicate = WatermarkObservationResult::Duplicate {
-        first_payload_digest: first.payload_digest,
-        first_token_digest: first.token_digest,
-        first_evidence_ref: first.evidence_ref.clone(),
-        first_observed_at_unix_ms: 1_000,
-    };
-    let mut later = first.clone();
-    later.observed_at_unix_ms = 2_000;
-    {
-        let store = open(&path);
-        assert_eq!(
-            store.record_first(&first).test_unwrap(),
-            WatermarkObservationResult::Recorded
-        );
-        assert_eq!(store.record_first(&later).test_unwrap(), first_duplicate);
-    }
-
-    let reopened = open(&path);
-    assert_eq!(reopened.record_first(&later).test_unwrap(), first_duplicate);
-    assert_eq!(reopened.record_first(&first).test_unwrap(), first_duplicate);
-    let mut mismatched = later;
-    mismatched.evidence_ref = record_id("evidence-b");
-    assert_error_kind(reopened.record_first(&mismatched), PortErrorKind::Conflict);
-}
-
-#[test]
-fn concurrent_distinct_watermark_observations_never_misreport_duplicates() {
-    const WRITERS: usize = 8;
-
-    let temp = tempfile::tempdir().test_expect("temporary directory");
-    let path = database(&temp, "watermark-observation-concurrent");
-    open(&path);
-    let barrier = Arc::new(Barrier::new(WRITERS));
-    let mut threads = Vec::with_capacity(WRITERS);
-    for writer in 0..WRITERS {
-        let path = path.clone();
-        let barrier = Arc::clone(&barrier);
-        threads.push(std::thread::spawn(move || {
-            let store = open(&path);
-            let mut value = observation(
-                &tenant("source-tenant"),
-                &tenant("observing-tenant"),
-                90,
-                "shared-observation",
-            );
-            value.payload_digest = token(60_u8.saturating_add(writer as u8));
-            value.token_digest = token(80_u8.saturating_add(writer as u8));
-            barrier.wait();
-            let result = store.record_first(&value);
-            (value, result)
-        }));
-    }
-
-    let mut results = Vec::with_capacity(WRITERS);
-    for thread in threads {
-        match thread.join() {
-            Ok(result) => results.push(result),
-            Err(_) => panic!("watermark observation writer panicked"),
-        }
-    }
-    assert_eq!(
-        results
-            .iter()
-            .filter(|(_, result)| matches!(result, Ok(WatermarkObservationResult::Recorded)))
-            .count(),
-        1
-    );
-    assert_eq!(
-        results
-            .iter()
-            .filter(|(_, result)| result
-                .as_ref()
-                .is_err_and(|error| error.kind() == PortErrorKind::Conflict))
-            .count(),
-        WRITERS - 1
-    );
-    assert!(results
-        .iter()
-        .all(|(_, result)| !matches!(result, Ok(WatermarkObservationResult::Duplicate { .. }))));
-
-    let winner = results
-        .into_iter()
-        .find_map(|(value, result)| {
-            matches!(result, Ok(WatermarkObservationResult::Recorded)).then_some(value)
-        })
-        .test_expect("one first observation");
-    assert_eq!(
-        open(&path).record_first(&winner).test_unwrap(),
-        WatermarkObservationResult::Duplicate {
-            first_payload_digest: winner.payload_digest,
-            first_token_digest: winner.token_digest,
-            first_evidence_ref: winner.evidence_ref.clone(),
-            first_observed_at_unix_ms: winner.observed_at_unix_ms,
-        }
-    );
-}
-
-#[test]
-fn concurrent_identical_observations_preserve_one_first_attribution() {
-    const WRITERS: usize = 8;
-
-    let temp = tempfile::tempdir().test_expect("temporary directory");
-    let path = database(&temp, "watermark-observation-identical-concurrent");
-    open(&path);
-    let barrier = Arc::new(Barrier::new(WRITERS));
-    let first = Arc::new(observation(
-        &tenant("source-tenant"),
-        &tenant("observing-tenant"),
-        90,
-        "shared-observation",
-    ));
-    let mut threads = Vec::with_capacity(WRITERS);
-    for _ in 0..WRITERS {
-        let path = path.clone();
-        let barrier = Arc::clone(&barrier);
-        let first = Arc::clone(&first);
-        threads.push(std::thread::spawn(move || {
-            let store = open(&path);
-            barrier.wait();
-            store.record_first(first.as_ref())
-        }));
-    }
-
-    let mut results = Vec::with_capacity(WRITERS);
-    for thread in threads {
-        match thread.join() {
-            Ok(result) => results.push(result),
-            Err(_) => panic!("identical observation writer panicked"),
-        }
-    }
-    assert_eq!(
-        results
-            .iter()
-            .filter(|result| matches!(result, Ok(WatermarkObservationResult::Recorded)))
-            .count(),
-        1
-    );
-    assert_eq!(
-        results
-            .iter()
-            .filter(|result| matches!(result, Ok(WatermarkObservationResult::Duplicate { .. })))
-            .count(),
-        WRITERS - 1
-    );
-    let expected_duplicate = WatermarkObservationResult::Duplicate {
-        first_payload_digest: first.payload_digest,
-        first_token_digest: first.token_digest,
-        first_evidence_ref: first.evidence_ref.clone(),
-        first_observed_at_unix_ms: first.observed_at_unix_ms,
-    };
-    assert!(results.iter().all(|result| {
-        matches!(result, Ok(WatermarkObservationResult::Recorded))
-            || result.as_ref() == Ok(&expected_duplicate)
-    }));
-}
-
-#[test]
-fn watermark_observation_identity_is_source_tenant_scoped() {
-    let temp = tempfile::tempdir().test_expect("temporary directory");
-    let store = open(&database(&temp, "watermark-observation-tenant-scope"));
-    let first = observation(
-        &tenant("source-a"),
-        &tenant("observing-tenant"),
-        90,
-        "shared-observation",
-    );
-    let second = observation(
-        &tenant("source-b"),
-        &tenant("observing-tenant"),
-        90,
-        "shared-observation",
-    );
-    assert_eq!(
-        store.record_first(&first).test_unwrap(),
-        WatermarkObservationResult::Recorded
-    );
-    assert_eq!(
-        store.record_first(&second).test_unwrap(),
-        WatermarkObservationResult::Recorded
-    );
-}
-
-#[test]
-fn malformed_watermark_state_fails_closed() {
-    let temp = tempfile::tempdir().test_expect("temporary directory");
-    let sequence_path = database(&temp, "malformed-watermark-sequence");
-    let tenant_id = tenant("tenant-a");
-    let reservation = sequence_reservation(&tenant_id, "a", 90, 1, "sequence-operation-a");
-    let sequence_store = open(&sequence_path);
-    sequence_store.reserve(&reservation).test_unwrap();
-    let raw = Connection::open(&sequence_path).test_expect("open raw sequence database");
-    raw.execute_batch("PRAGMA ignore_check_constraints = ON;")
-        .test_expect("disable sequence checks for corruption fixture");
-    raw.execute(
-        "UPDATE watermark_sequence_heads_v1 SET last_sequence = 0 WHERE tenant_id = ?1",
-        [tenant_id.as_str()],
-    )
-    .test_expect("corrupt sequence head");
-    assert_error_kind(
-        sequence_store.reserve(&reservation),
-        PortErrorKind::IntegrityFailure,
-    );
-    raw.execute(
-        "UPDATE watermark_sequence_heads_v1 SET last_sequence = 1 WHERE tenant_id = ?1",
-        [tenant_id.as_str()],
-    )
-    .test_expect("restore sequence head");
-    raw.execute(
-        "UPDATE watermark_sequence_operations_v1 SET request_hash = zeroblob(31) \
-         WHERE tenant_id = ?1",
-        [tenant_id.as_str()],
-    )
-    .test_expect("corrupt sequence operation hash");
-    assert_error_kind(
-        sequence_store.reserve(&reservation),
-        PortErrorKind::IntegrityFailure,
-    );
-
-    let observation_path = database(&temp, "malformed-watermark-observation");
-    let observation_store = open(&observation_path);
-    let first = observation(
-        &tenant("source-tenant"),
-        &tenant("observing-tenant"),
-        90,
-        "observation-a",
-    );
-    observation_store.record_first(&first).test_unwrap();
-    let raw = Connection::open(&observation_path).test_expect("open raw observation database");
-    raw.execute_batch("PRAGMA ignore_check_constraints = ON;")
-        .test_expect("disable observation checks for corruption fixture");
-    raw.execute(
-        "UPDATE watermark_observations_v1 SET token_digest = zeroblob(31) \
-         WHERE source_tenant_id = ?1",
-        [first.source_tenant_id.as_str()],
-    )
-    .test_expect("corrupt observation digest");
-    assert_error_kind(
-        observation_store.record_first(&first),
-        PortErrorKind::IntegrityFailure,
-    );
-}
-
-#[test]
 fn malformed_record_and_transition_rows_fail_closed() {
     let temp = tempfile::tempdir().test_expect("temporary directory");
     let record_path = database(&temp, "malformed-record");
@@ -1299,13 +693,11 @@ fn sqlite_fixture_contains_tokens_and_ciphertext_but_no_raw_secrets() {
     let raw_marker = b"raw-marker-material-never-persist";
     let raw_operation = b"raw-operation-id-never-persist";
     let raw_transition = b"raw-transition-id-never-persist";
-    let raw_public_ref = b"raw-public-marker-ref-never-persist";
     let tenant_id = tenant("tenant-secret-fixture");
     let artifact_token = hashed_token(b"artifact:", raw_artifact);
     let marker_token = hashed_token(b"marker:", raw_marker);
     let operation_token = hashed_token(b"operation:", raw_operation);
     let transition_token = hashed_token(b"transition:", raw_transition);
-    let public_ref_token = hashed_token(b"public-ref:", raw_public_ref);
     let sealed = SealedDecoyRecord {
         tenant_id: tenant_id.clone(),
         artifact_token,
@@ -1326,31 +718,6 @@ fn sqlite_fixture_contains_tokens_and_ciphertext_but_no_raw_secrets() {
                 expected_generation: None,
                 operation_token,
                 transition_token,
-            })
-            .test_unwrap();
-        store
-            .reserve(&WatermarkSequenceReservation {
-                key: WatermarkSequenceKey {
-                    tenant_id: tenant_id.clone(),
-                    application_id: record_id("fixture-application"),
-                    session_id: record_id("fixture-session"),
-                    tool_id: record_id("fixture-tool"),
-                    public_ref_token,
-                },
-                sequence: 1,
-                operation_id: record_id("fixture-sequence-operation"),
-            })
-            .test_unwrap();
-        store
-            .record_first(&WatermarkObservation {
-                source_tenant_id: tenant_id.clone(),
-                observing_tenant_id: tenant("fixture-observer"),
-                public_ref_token,
-                observation_id: record_id("fixture-observation"),
-                payload_digest: token(61),
-                token_digest: token(62),
-                evidence_ref: record_id("fixture-evidence"),
-                observed_at_unix_ms: 5_000,
             })
             .test_unwrap();
     }
@@ -1392,44 +759,7 @@ fn sqlite_fixture_contains_tokens_and_ciphertext_but_no_raw_secrets() {
             "result_ciphertext",
         ]
     );
-    assert_eq!(
-        table_columns(&raw, SEQUENCE_HEADS_TABLE),
-        vec![
-            "tenant_id",
-            "application_id",
-            "session_id",
-            "tool_id",
-            "public_ref_token",
-            "last_sequence",
-        ]
-    );
-    assert_eq!(
-        table_columns(&raw, SEQUENCE_OPERATIONS_TABLE),
-        vec![
-            "tenant_id",
-            "operation_id",
-            "request_hash",
-            "application_id",
-            "session_id",
-            "tool_id",
-            "public_ref_token",
-            "reserved_sequence",
-        ]
-    );
-    assert_eq!(
-        table_columns(&raw, OBSERVATIONS_TABLE),
-        vec![
-            "source_tenant_id",
-            "public_ref_token",
-            "observation_id",
-            "observing_tenant_id",
-            "payload_digest",
-            "token_digest",
-            "evidence_ref",
-            "observed_at_unix_ms",
-        ]
-    );
-    let storage_shape: (String, i64, i64, i64, i64, i64, i64) = raw
+    let storage_shape: (String, i64, Option<i64>, i64, i64, i64, i64) = raw
         .query_row(
             "SELECT typeof(artifact_token), length(artifact_token), length(public_ref_token), \
              length(marker_token), \
@@ -1449,7 +779,7 @@ fn sqlite_fixture_contains_tokens_and_ciphertext_but_no_raw_secrets() {
             },
         )
         .test_expect("read storage shape");
-    assert_eq!(storage_shape, ("blob".to_owned(), 32, 32, 32, 32, 12, 32));
+    assert_eq!(storage_shape, ("blob".to_owned(), 32, None, 32, 32, 12, 32));
     raw.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
         .test_expect("checkpoint fixture");
     drop(raw);
@@ -1464,7 +794,6 @@ fn sqlite_fixture_contains_tokens_and_ciphertext_but_no_raw_secrets() {
             raw_marker.as_slice(),
             raw_operation.as_slice(),
             raw_transition.as_slice(),
-            raw_public_ref.as_slice(),
         ] {
             assert!(
                 !bytes.windows(secret.len()).any(|window| window == secret),

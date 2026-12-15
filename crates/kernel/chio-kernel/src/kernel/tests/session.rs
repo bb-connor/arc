@@ -1,3 +1,4 @@
+use super::multi_tenant_receipt::oauth_auth_with_enterprise_tenant;
 use super::*;
 #[test]
 fn session_lifecycle_is_hosted_by_kernel() {
@@ -380,10 +381,16 @@ fn session_operation_tool_call_tracks_and_clears_inflight() {
 
     let agent_kp = make_keypair();
     let scope = make_scope(vec![make_grant("srv-a", "read_file")]);
-    let cap = make_capability(&kernel, &agent_kp, scope, 300);
+    let cap = make_pinned_capability(&kernel, &agent_kp, scope, 300);
 
     let session_id = kernel
         .open_session(agent_kp.public_key().id().to_hex(), vec![cap.clone()])
+        .unwrap();
+    kernel
+        .set_session_auth_context(
+            &session_id,
+            oauth_auth_with_enterprise_tenant("session-tenant"),
+        )
         .unwrap();
     kernel.activate_session(&session_id).unwrap();
 
@@ -423,9 +430,15 @@ fn session_operation_forwards_supplemental_authorization_to_kernel_validation() 
 
     let agent_kp = make_keypair();
     let scope = make_scope(vec![make_grant("srv-a", "read_file")]);
-    let cap = make_capability(&kernel, &agent_kp, scope, 300);
+    let cap = make_pinned_capability(&kernel, &agent_kp, scope, 300);
     let session_id = kernel
         .open_session(agent_kp.public_key().id().to_hex(), vec![cap.clone()])
+        .unwrap();
+    kernel
+        .set_session_auth_context(
+            &session_id,
+            oauth_auth_with_enterprise_tenant("session-tenant"),
+        )
         .unwrap();
     kernel.activate_session(&session_id).unwrap();
 
@@ -805,7 +818,7 @@ fn tool_call_nested_flow_bridge_roundtrips_sampling() {
     }));
 
     let agent_kp = make_keypair();
-    let capability = make_capability(
+    let capability = make_pinned_capability(
         &kernel,
         &agent_kp,
         make_scope(vec![make_grant("nested", "sample_via_client")]),
@@ -815,6 +828,12 @@ fn tool_call_nested_flow_bridge_roundtrips_sampling() {
         .open_session(
             agent_kp.public_key().id().to_hex(),
             vec![capability.clone()],
+        )
+        .unwrap();
+    kernel
+        .set_session_auth_context(
+            &session_id,
+            oauth_auth_with_enterprise_tenant("session-tenant"),
         )
         .unwrap();
     kernel.activate_session(&session_id).unwrap();
@@ -898,7 +917,9 @@ fn tool_call_nested_flow_bridge_roundtrips_sampling() {
         child_receipt.terminal_state,
         OperationTerminalState::Completed
     );
-    assert!(child_receipt.verify_signature(&kernel_receipt_key(&kernel)).unwrap());
+    assert!(child_receipt
+        .verify_signature(&kernel_receipt_key(&kernel))
+        .unwrap());
     assert_eq!(
         child_receipt.metadata.as_ref().unwrap()["outcome"],
         "result"
@@ -915,7 +936,7 @@ fn tool_call_nested_flow_bridge_roundtrips_elicitation() {
     }));
 
     let agent_kp = make_keypair();
-    let capability = make_capability(
+    let capability = make_pinned_capability(
         &kernel,
         &agent_kp,
         make_scope(vec![make_grant("nested", "elicit_via_client")]),
@@ -925,6 +946,12 @@ fn tool_call_nested_flow_bridge_roundtrips_elicitation() {
         .open_session(
             agent_kp.public_key().id().to_hex(),
             vec![capability.clone()],
+        )
+        .unwrap();
+    kernel
+        .set_session_auth_context(
+            &session_id,
+            oauth_auth_with_enterprise_tenant("session-tenant"),
         )
         .unwrap();
     kernel.activate_session(&session_id).unwrap();
@@ -1007,7 +1034,7 @@ fn tool_call_nested_flow_bridge_updates_session_roots() {
     }));
 
     let agent_kp = make_keypair();
-    let capability = make_capability(
+    let capability = make_pinned_capability(
         &kernel,
         &agent_kp,
         make_scope(vec![make_grant("nested", "roots_via_client")]),
@@ -1017,6 +1044,12 @@ fn tool_call_nested_flow_bridge_updates_session_roots() {
         .open_session(
             agent_kp.public_key().id().to_hex(),
             vec![capability.clone()],
+        )
+        .unwrap();
+    kernel
+        .set_session_auth_context(
+            &session_id,
+            oauth_auth_with_enterprise_tenant("session-tenant"),
         )
         .unwrap();
     kernel.activate_session(&session_id).unwrap();
@@ -1101,7 +1134,7 @@ fn tool_call_nested_flow_bridge_propagates_parent_cancellation() {
     }));
 
     let agent_kp = make_keypair();
-    let capability = make_capability(
+    let capability = make_pinned_capability(
         &kernel,
         &agent_kp,
         make_scope(vec![make_grant("nested", "sample_via_client")]),
@@ -1111,6 +1144,12 @@ fn tool_call_nested_flow_bridge_propagates_parent_cancellation() {
         .open_session(
             agent_kp.public_key().id().to_hex(),
             vec![capability.clone()],
+        )
+        .unwrap();
+    kernel
+        .set_session_auth_context(
+            &session_id,
+            oauth_auth_with_enterprise_tenant("session-tenant"),
         )
         .unwrap();
     kernel.activate_session(&session_id).unwrap();
@@ -1210,7 +1249,7 @@ fn tool_call_nested_flow_bridge_propagates_child_cancellation() {
     }));
 
     let agent_kp = make_keypair();
-    let capability = make_capability(
+    let capability = make_pinned_capability(
         &kernel,
         &agent_kp,
         make_scope(vec![make_grant("nested", "sample_via_client")]),
@@ -1220,6 +1259,12 @@ fn tool_call_nested_flow_bridge_propagates_child_cancellation() {
         .open_session(
             agent_kp.public_key().id().to_hex(),
             vec![capability.clone()],
+        )
+        .unwrap();
+    kernel
+        .set_session_auth_context(
+            &session_id,
+            oauth_auth_with_enterprise_tenant("session-tenant"),
         )
         .unwrap();
     kernel.activate_session(&session_id).unwrap();
@@ -1319,7 +1364,9 @@ fn tool_call_nested_flow_bridge_propagates_child_cancellation() {
             reason: "client cancelled nested request".to_string(),
         }
     );
-    assert!(child_receipt.verify_signature(&kernel_receipt_key(&kernel)).unwrap());
+    assert!(child_receipt
+        .verify_signature(&kernel_receipt_key(&kernel))
+        .unwrap());
     assert_eq!(
         kernel
             .session(&session_id)
@@ -1440,13 +1487,9 @@ fn tool_call_nested_flow_bridge_filters_resource_notifications_to_session_subscr
     kernel.register_resource_provider(Box::new(DocsResourceProvider));
 
     let agent_kp = make_keypair();
-    let tool_capability = make_capability(
-        &kernel,
-        &agent_kp,
-        make_scope(vec![make_grant("nested", "notify_resources_via_client")]),
-        300,
-    );
-    let resource_capability = make_capability(
+    let tool_scope = make_scope(vec![make_grant("nested", "notify_resources_via_client")]);
+    let tool_capability = make_capability(&kernel, &agent_kp, tool_scope.clone(), 300);
+    let resource_capability = make_pinned_capability(
         &kernel,
         &agent_kp,
         ChioScope {
@@ -1464,6 +1507,12 @@ fn tool_call_nested_flow_bridge_filters_resource_notifications_to_session_subscr
             vec![tool_capability.clone(), resource_capability.clone()],
         )
         .unwrap();
+    kernel
+        .set_session_auth_context(
+            &session_id,
+            oauth_auth_with_enterprise_tenant("session-tenant"),
+        )
+        .unwrap();
     kernel.activate_session(&session_id).unwrap();
     kernel
         .subscribe_session_resource(
@@ -1473,6 +1522,8 @@ fn tool_call_nested_flow_bridge_filters_resource_notifications_to_session_subscr
             "repo://docs/roadmap",
         )
         .unwrap();
+    // The operator now pins the tool policy for the nested call.
+    set_capability_trust_root_for_scope(&kernel, &tool_scope);
 
     let mut client = MockNestedFlowClient {
         roots: Vec::new(),
@@ -1572,7 +1623,7 @@ fn session_operation_read_resource_enforces_scope() {
         }],
         ..ChioScope::default()
     };
-    let cap = make_capability(&kernel, &agent_kp, scope, 300);
+    let cap = make_pinned_capability(&kernel, &agent_kp, scope, 300);
 
     let session_id = kernel
         .open_session(agent_kp.public_key().id().to_hex(), vec![cap.clone()])
@@ -1627,7 +1678,7 @@ fn session_operation_read_resource_enforces_session_roots_for_filesystem_resourc
         }],
         ..ChioScope::default()
     };
-    let cap = make_capability(&kernel, &agent_kp, scope, 300);
+    let cap = make_pinned_capability(&kernel, &agent_kp, scope, 300);
 
     let session_id = kernel
         .open_session(agent_kp.public_key().id().to_hex(), vec![cap.clone()])
@@ -1683,7 +1734,9 @@ fn session_operation_read_resource_enforces_session_roots_for_filesystem_resourc
         _ => None,
     }
     .expect("expected signed resource read denial");
-    assert!(receipt.verify_signature(&kernel_receipt_key(&kernel)).unwrap());
+    assert!(receipt
+        .verify_signature(&kernel_receipt_key(&kernel))
+        .unwrap());
     let metadata = receipt.metadata.as_ref().unwrap();
     assert_eq!(metadata["chio_runtime"]["identity_disposition"], "reusable");
     assert_eq!(
@@ -1731,7 +1784,7 @@ fn session_operation_read_resource_fails_closed_when_filesystem_roots_are_missin
         }],
         ..ChioScope::default()
     };
-    let cap = make_capability(&kernel, &agent_kp, scope, 300);
+    let cap = make_pinned_capability(&kernel, &agent_kp, scope, 300);
 
     let session_id = kernel
         .open_session(agent_kp.public_key().id().to_hex(), vec![cap.clone()])
@@ -1755,7 +1808,9 @@ fn session_operation_read_resource_fails_closed_when_filesystem_roots_are_missin
         _ => None,
     }
     .expect("expected signed resource read denial");
-    assert!(receipt.verify_signature(&kernel_receipt_key(&kernel)).unwrap());
+    assert!(receipt
+        .verify_signature(&kernel_receipt_key(&kernel))
+        .unwrap());
     assert!(receipt.is_denied());
     assert_eq!(
         receipt.decision,
@@ -1779,7 +1834,7 @@ fn subscribe_session_resource_requires_subscribe_operation() {
         }],
         ..ChioScope::default()
     };
-    let read_only_cap = make_capability(&kernel, &agent_kp, read_only_scope, 300);
+    let read_only_cap = make_pinned_capability(&kernel, &agent_kp, read_only_scope, 300);
 
     let session_id = kernel
         .open_session(
@@ -1807,7 +1862,7 @@ fn subscribe_session_resource_requires_subscribe_operation() {
         }],
         ..ChioScope::default()
     };
-    let subscribe_cap = make_capability(&kernel, &agent_kp, subscribe_scope, 300);
+    let subscribe_cap = make_pinned_capability(&kernel, &agent_kp, subscribe_scope, 300);
     kernel
         .subscribe_session_resource(
             &session_id,
@@ -1835,7 +1890,7 @@ fn unsubscribe_session_resource_is_idempotent() {
         }],
         ..ChioScope::default()
     };
-    let cap = make_capability(&kernel, &agent_kp, scope, 300);
+    let cap = make_pinned_capability(&kernel, &agent_kp, scope, 300);
 
     let session_id = kernel
         .open_session(agent_kp.public_key().id().to_hex(), vec![cap.clone()])
@@ -1875,7 +1930,7 @@ fn session_operation_get_prompt_enforces_scope() {
         }],
         ..ChioScope::default()
     };
-    let cap = make_capability(&kernel, &agent_kp, scope, 300);
+    let cap = make_pinned_capability(&kernel, &agent_kp, scope, 300);
 
     let session_id = kernel
         .open_session(agent_kp.public_key().id().to_hex(), vec![cap.clone()])
@@ -1946,7 +2001,7 @@ fn session_operation_completion_returns_candidates_and_enforces_scope() {
         }],
         ..ChioScope::default()
     };
-    let cap = make_capability(&kernel, &agent_kp, scope, 300);
+    let cap = make_pinned_capability(&kernel, &agent_kp, scope, 300);
 
     let session_id = kernel
         .open_session(agent_kp.public_key().id().to_hex(), vec![cap.clone()])

@@ -222,14 +222,6 @@ def private_producer_apis(path, reader, body, owners, calls, canonical_equality)
         }
         if all(re.search(pattern, owners.get(owner, "")) for owner, patterns in witnesses.items() for pattern in patterns):
             return ["Counter::checked_add+ValueSeed::structural_limits+Deserializer::end"]
-    if path == "crates/security/chio-active-response-authority/src/store.rs" and reader == "prepare_logical_records":
-        callers = {name: text for name, text in owners.items() if name != reader and calls(text, reader)}
-        check = owners.get("validate_payload_size", "")
-        if callers and re.search(r"payload\.len\(\)\s*>\s*MAX_STORE_PAYLOAD_BYTES", check) and all(
-            re.search(r"let\s+payload\s*=\s*canonical_json_bytes\(record\)", text)
-            and calls(text, "validate_payload_size") for text in callers.values()
-        ):
-            return ["callers::" + "+".join(sorted(callers)) + "::canonical_json_bytes+validate_payload_size"]
     if path == "crates/security/chio-decoy/src/registry.rs" and reader == "decode_materialization_receipt":
         callers = {name: text for name, text in owners.items() if name != reader and calls(text, reader)}
         opened = owners.get("open_envelope", "")

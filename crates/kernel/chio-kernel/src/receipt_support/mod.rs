@@ -21,7 +21,7 @@ pub(crate) use receipt_metadata::governed_request_metadata;
 pub(crate) use receipt_metadata::validate_caller_provenance_metadata;
 pub(crate) use receipt_metadata::{
     bind_decision_model_witness, checked_receipt_count, merge_metadata_objects,
-    receipt_attribution_metadata, request_receipt_metadata,
+    presents_retired_call_chain_proof, receipt_attribution_metadata, request_receipt_metadata,
     request_receipt_metadata_with_payee_binding, verify_governed_runtime_attestation_record,
     ReceiptApprovalEvidence,
 };

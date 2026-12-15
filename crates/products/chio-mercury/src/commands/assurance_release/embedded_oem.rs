@@ -3,11 +3,12 @@ use super::export_assurance_suite;
 
 pub(in crate::commands) fn export_embedded_oem(
     output: &Path,
+    authorities: &MercuryAuthorities,
 ) -> Result<MercuryEmbeddedOemExportSummary, CliError> {
     ensure_empty_directory(output)?;
 
     let assurance_dir = output.join("assurance-suite");
-    let assurance_summary = export_assurance_suite(&assurance_dir)?;
+    let assurance_summary = export_assurance_suite(&assurance_dir, authorities)?;
     let workflow_id = assurance_summary.workflow_id.clone();
 
     let profile = build_embedded_oem_profile(&workflow_id)?;

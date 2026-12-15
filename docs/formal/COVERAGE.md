@@ -17,7 +17,6 @@ Theorem inventory and differential-test artifacts without a machine-readable Rus
 | `chio-commerce-order::*` | - | - | - | - | - | - | 1 | - | - | - |
 | `chio-config::*` | - | - | - | - | - | - | 1 | - | - | - |
 | `chio-conformance::*` | - | - | - | - | - | - | 1 | - | - | - |
-| `chio-control-plane::*` | - | - | - | - | - | - | 1 | - | - | - |
 | `chio-core-types::*` | - | - | - | - | - | - | 1 | - | - | - |
 | `chio-core-types::canonical.rs` | 4 | - | - | - | - | - | 1 | - | - | - |
 | `chio-core-types::capability/mod.rs` | 3 | - | - | 1 | - | - | - | - | - | - |
@@ -151,12 +150,6 @@ Theorem inventory and differential-test artifacts without a machine-readable Rus
 **fuzz**
 
 - `fuzz/target-map.toml::peers_lock_decode`
-
-### `chio-control-plane::*`
-
-**fuzz**
-
-- `fuzz/target-map.toml::response_authority_protocol`
 
 ### `chio-core-types::*`
 
