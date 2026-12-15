@@ -8,14 +8,22 @@ use chio_core::capability::{
 use chio_core::crypto::Keypair;
 use tower::ServiceExt;
 
+/// The seed of the Capability head that signs issued capabilities.
+const ISSUER_CAPABILITY_SEED: u8 = 61;
+
 #[tokio::test]
 async fn authenticated_issuance_route_rejects_unsigned_matching_attestation(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let directory = chio_test_support::private_tempdir()?;
     let mut state = metrics_state("service-secret");
-    let authority_seed_path = directory.path().join("authority.seed");
-    crate::test_keys::write_authority_seed_file(&authority_seed_path, 0x53)?;
-    state.config.authority_seed_path = Some(authority_seed_path);
+    // The service's own enrolled Capability head signs issued capabilities.
+    let _kernel = crate::issuance::test_authority_head::install_single_key_authority(
+        &mut state.config,
+        &directory.path().join("authority.sqlite3"),
+        crate::test_keys::keypair(ISSUER_CAPABILITY_SEED),
+        std::sync::Arc::new(chio_security_types::clock::SystemClock),
+        chio_test_support::clock::unix_seconds(),
+    )?;
     state.config.access = crate::trust_control::caller_credentials::tests::test_access_with_roles(
         "service-secret",
         Some("workload-secret"),

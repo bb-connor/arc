@@ -1,41 +1,26 @@
 //! Capability-role exports: the decisions and money movers a trust service
 //! signs under its enrolled Capability head.
 //!
-//! Issuance schemas (tokens, family roots, leases, authority lifecycle and
-//! budget anchors) share the Capability role but are never exports. Only the
-//! issuance methods of [`super::CapabilityAuthority`] sign them.
+//! The schema-to-role table declares a use for every Capability row.
+//! Issuance rows (tokens, family roots, leases, authority lifecycle and
+//! budget anchors) are never exports. Only the issuance methods of
+//! [`super::CapabilityAuthority`] sign them.
 use chio_core::canonical::{CanonicalBytes, CanonicalJsonWitness};
 use chio_core::crypto::{
-    registered_wrapper_schema_role, sign_wrapped_bytes, AuthorityRole, RoleSigner, SigningOutcome,
+    capability_schema_use, registered_wrapper_schema_role, sign_wrapped_bytes, AuthorityRole,
+    CapabilityUse, RoleSigner, SigningOutcome,
 };
 
 use crate::KernelError;
 
-/// Every schema a Capability head may sign as an export. Each id has the
-/// Capability row in the schema-to-role table. A schema absent from this
-/// list is refused even when its role is Capability.
-pub const CAPABILITY_EXPORT_SCHEMAS: &[&str] = &[
-    "chio.market.claim-payout-instruction.v1",
-    "chio.market.claim-settlement-instruction.v1",
-    "chio.credit.loss-lifecycle.v1",
-    "chio.credit.capital-instruction.v1",
-    "chio.credit.capital-allocation.v1",
-    "chio.market.pricing-authority.v1",
-    "chio.market.auto-bind.v1",
-    "chio.market.claim-adjudication.v1",
-    "chio.underwriting.decision.v1",
-];
-
-/// Refuse a schema that is not a registered Capability-role export.
+/// Refuse a schema the schema-to-role table does not declare a
+/// Capability export.
 ///
 /// # Errors
-/// [`KernelError::CapabilityIssuanceDenied`] for a schema whose registered
-/// role is not Capability, an any-role or unregistered id, and a
-/// Capability-role issuance schema.
+/// [`KernelError::CapabilityIssuanceDenied`] for a schema of any other role,
+/// an any-role or unregistered id, and a Capability issuance schema.
 pub fn ensure_capability_export_schema(schema_id: &str) -> Result<(), KernelError> {
-    if CAPABILITY_EXPORT_SCHEMAS.contains(&schema_id)
-        && registered_wrapper_schema_role(schema_id) == Some(AuthorityRole::Capability)
-    {
+    if capability_schema_use(schema_id) == Some(CapabilityUse::Export) {
         Ok(())
     } else {
         Err(KernelError::CapabilityIssuanceDenied(format!(
@@ -93,7 +78,8 @@ mod tests {
     use super::*;
     use crate::authority::{CapabilityAuthority, GovernedCapabilityAuthority, SystemClock};
     use chio_core::capability::token::CHIO_CAPABILITY_SCHEMA;
-    use chio_core::crypto::{verify_wrapped_bytes, Keypair};
+    use chio_core::crypto::{verify_wrapped_bytes, AuthorityRole, Keypair};
+    use chio_core::signed_artifact::schema_role_rows;
     use std::sync::Arc;
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -111,14 +97,29 @@ mod tests {
         }))?)
     }
 
+    /// The exports the trust service signs today. The table may declare
+    /// more; it must declare at least these, each under Capability.
+    const SERVICE_EXPORTS: [&str; 9] = [
+        "chio.market.claim-payout-instruction.v1",
+        "chio.market.claim-settlement-instruction.v1",
+        "chio.credit.loss-lifecycle.v1",
+        "chio.credit.capital-instruction.v1",
+        "chio.credit.capital-allocation.v1",
+        "chio.market.pricing-authority.v1",
+        "chio.market.auto-bind.v1",
+        "chio.market.claim-adjudication.v1",
+        "chio.underwriting.decision.v1",
+    ];
+
     #[test]
-    fn every_listed_export_is_registered_under_capability() {
-        for schema in CAPABILITY_EXPORT_SCHEMAS {
-            assert_eq!(
-                registered_wrapper_schema_role(schema),
-                Some(AuthorityRole::Capability),
-                "{schema}"
-            );
+    fn the_derived_export_set_covers_the_service_exports_under_capability() {
+        for schema in SERVICE_EXPORTS {
+            assert!(ensure_capability_export_schema(schema).is_ok(), "{schema}");
+        }
+        for (schema, role) in schema_role_rows() {
+            if ensure_capability_export_schema(schema).is_ok() {
+                assert_eq!(*role, AuthorityRole::Capability, "{schema}");
+            }
         }
     }
 
@@ -191,7 +192,6 @@ mod tests {
                 "{other}"
             );
         }
-        assert!(!CAPABILITY_EXPORT_SCHEMAS.contains(&REPUTATION_CREDENTIAL_SCHEMA));
         assert!(matches!(
             sign_capability_export_with(&signer, REPUTATION_CREDENTIAL_SCHEMA, &canonical),
             Err(KernelError::CapabilityIssuanceDenied(_))
@@ -226,14 +226,39 @@ mod tests {
     }
 
     #[test]
-    fn authorities_refuse_exports_unless_they_opt_in() -> TestResult {
+    fn a_governed_authority_signs_capability_exports_under_its_key() -> TestResult {
         let authority =
             GovernedCapabilityAuthority::new(capability_signer(), Arc::new(SystemClock));
-        let refused = authority.sign_capability_export("chio.underwriting.decision.v1", &body()?);
-        assert!(matches!(
-            refused,
-            Err(KernelError::CapabilityIssuanceDenied(_))
-        ));
+        let canonical = body()?;
+        let schema = "chio.underwriting.decision.v1";
+        let outcome = authority.sign_capability_export(schema, &canonical)?;
+        assert_eq!(outcome.public_key.id(), authority.authority_key_id()?);
+        verify_wrapped_bytes(&outcome.public_key, schema, &canonical, &outcome.signature)?;
+        for refused in ["chio.credit.facility.v1", CHIO_CAPABILITY_SCHEMA] {
+            assert!(
+                matches!(
+                    authority.sign_capability_export(refused, &canonical),
+                    Err(KernelError::CapabilityIssuanceDenied(_))
+                ),
+                "{refused}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_trait_default_refuses_every_export() -> TestResult {
+        let snapshot = crate::authority::tests::local_snapshot()?;
+        let authority = crate::authority::LocalCapabilityAuthority::new(&snapshot);
+        for schema in ["chio.underwriting.decision.v1", "chio.credit.facility.v1"] {
+            assert!(
+                matches!(
+                    authority.sign_capability_export(schema, &body()?),
+                    Err(KernelError::CapabilityIssuanceDenied(_))
+                ),
+                "{schema}"
+            );
+        }
         Ok(())
     }
 }
