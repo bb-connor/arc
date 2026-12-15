@@ -36,6 +36,9 @@ pub(super) const MAX_CONFIG_BYTES: u64 = 1024 * 1024;
 pub(super) struct Config {
     pub schema: String,
     pub policy: PathBuf,
+    /// The root process's existing Subject role seed file
+    /// (`chio key generate --role subject`). The host never creates it.
+    pub root_subject_seed_file: PathBuf,
     #[serde(default)]
     pub servers: Vec<Server>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -119,6 +122,8 @@ fn default_request_timeout_seconds() -> u64 {
 pub(super) struct Child {
     pub id: String,
     pub parent: String,
+    /// This child's existing Subject role seed file. The host never creates it.
+    pub subject_seed_file: PathBuf,
     pub tools: Vec<Route>,
     pub budget_share_bps: u16,
 }

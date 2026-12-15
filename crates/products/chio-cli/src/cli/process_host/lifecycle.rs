@@ -12,7 +12,7 @@ use rusqlite::{Connection as SqliteConnection, OpenFlags, OptionalExtension};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::state::{Child, SpawnTemplate};
+use super::state::SpawnTemplate;
 
 #[path = "lifecycle/settlement.rs"]
 mod settlement;
@@ -153,16 +153,13 @@ impl Service {
                 max_submissions: active.max_submissions,
             },
             |parent, signer, subject| {
-                let child = Child {
-                    id: String::new(),
-                    parent: caller.id.clone(),
-                    tools: template.tools.clone(),
-                    budget_share_bps: input.budget_share_bps,
-                };
                 super::provision::child_capability(
                     parent,
                     signer,
-                    &child,
+                    super::provision::ChildGrant {
+                        tools: &template.tools,
+                        budget_share_bps: input.budget_share_bps,
+                    },
                     subject,
                     &self.issuer,
                     &self.manifests,
