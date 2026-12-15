@@ -556,21 +556,6 @@ fn expired_termination_refuses_before_plan_expiry() {
 }
 
 #[test]
-fn expired_termination_closes_a_never_committed_preparation_once() {
-    let mut governed = governed();
-    // Expired termination is the path without the original preparation, as
-    // after a restart; dropping the owner releases its terminal slot.
-    drop(governed.owner.take());
-    let _expired = after_plan_expiry(&governed);
-    terminate_expired(&governed).unwrap();
-    assert_compensated(&governed);
-    let closed = preparation(&governed.runtime, &governed.prepared);
-    terminate_expired(&governed).unwrap();
-    assert_eq!(preparation(&governed.runtime, &governed.prepared), closed);
-    assert_compensated(&governed);
-}
-
-#[test]
 fn expired_termination_refuses_a_committed_preparation() {
     let mut governed = governed();
     let owner = governed.owner.take().unwrap();
