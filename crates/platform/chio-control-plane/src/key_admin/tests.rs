@@ -182,6 +182,68 @@ fn detached_authorizations_round_trip_with_the_recovery_authorizer() -> Outcome 
     Ok(())
 }
 
+fn detached_authorization() -> Result<DetachedAuthorization, Box<dyn std::error::Error>> {
+    let keypair = Keypair::from_seed(&[6; 32]);
+    let event = body(
+        KeyLogOperation::Genesis {
+            role: AuthorityRole::Receipt,
+        },
+        keypair.public_key(),
+    )?;
+    let signed = chio_keyring::BootstrapAuthorization::sign(&event, &keypair)?;
+    Ok(DetachedAuthorization {
+        schema: DETACHED_AUTHORIZATION_SCHEMA.to_string(),
+        event_body_hash: Hash::from_bytes([9; 32]),
+        slot: AuthorizeSlot::Bootstrap,
+        authorizer_key_id: keypair.public_key().id(),
+        authorizer_id: None,
+        signature: signed.signature,
+    })
+}
+
+#[test]
+fn a_detached_authorization_file_reads_back_exactly() -> Outcome {
+    let dir = private_dir()?;
+    let path = dir.path().join("authorization.json");
+    let authorization = detached_authorization()?;
+    std::fs::write(&path, serde_json::to_vec_pretty(&authorization)?)?;
+    assert_eq!(read_detached_authorization(&path)?, authorization);
+    Ok(())
+}
+
+#[test]
+fn a_detached_authorization_with_a_member_given_twice_is_refused() -> Outcome {
+    let dir = private_dir()?;
+    let path = dir.path().join("authorization.json");
+    let text = serde_json::to_string(&detached_authorization()?)?;
+    // The first slot is the valid one; the last would change it.
+    std::fs::write(&path, format!("{{\"slot\":\"recovery\",{}", &text[1..]))?;
+    let error = read_detached_authorization(&path)
+        .err()
+        .ok_or("a duplicate member was accepted")?;
+    assert!(
+        error
+            .to_string()
+            .contains("urn:chio:error:attest:signed-json-invalid-input"),
+        "{error}"
+    );
+    Ok(())
+}
+
+#[test]
+fn an_oversized_detached_authorization_is_refused_before_parsing() -> Outcome {
+    let dir = private_dir()?;
+    let path = dir.path().join("authorization.json");
+    let mut bytes = serde_json::to_vec(&detached_authorization()?)?;
+    bytes.resize(chio_keyring::MAX_CANONICAL_RECORD_BYTES + 1, b' ');
+    std::fs::write(&path, bytes)?;
+    let error = read_detached_authorization(&path)
+        .err()
+        .ok_or("an oversized document was accepted")?;
+    assert!(error.to_string().contains("exceeds"), "{error}");
+    Ok(())
+}
+
 #[test]
 fn signature_lines_name_schema_body_digest_key_and_role() {
     let key_id = Keypair::from_seed(&[8; 32]).public_key().id();

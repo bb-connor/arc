@@ -883,7 +883,9 @@ fn a_reaper_store_never_joins_its_writer_on_the_releasing_thread(
 fn writer_seed_wait_separates_a_failed_seed_from_a_ready_writer(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let (_failed_directory, failed_path) = temp_db(test_hooks::FAIL_SEED_PATH_MARKER)?;
-    let failed = SqliteReceiptStore::open(&failed_path, receipt_trust()).map(with_test_keys)?;
+    // Unkeyed: installing checkpoint keys queues a full reseed, which would
+    // replace the injected seed failure with a clean head.
+    let failed = SqliteReceiptStore::open(&failed_path, receipt_trust())?;
     match failed.wait_for_writer_seed(std::time::Duration::from_secs(30)) {
         Err(ReceiptStoreError::Conflict(message)) => {
             assert!(
@@ -919,7 +921,8 @@ fn writer_seed_wait_separates_a_failed_seed_from_a_ready_writer(
 fn writer_seed_wait_reports_a_held_seed_as_still_seeding_without_a_cutoff(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let (_directory, path) = temp_db(test_hooks::HOLD_SEED_PATH_MARKER)?;
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    // Unkeyed: a checkpoint key install would itself queue a reseed command.
+    let store = SqliteReceiptStore::open(&path, receipt_trust())?;
     // Probes while the seed runs report Seeding and queue no writer command,
     // however often a host polls.
     for _ in 0..=RECEIPT_COMMIT_ACTOR_CHANNEL_CAPACITY {

@@ -257,9 +257,30 @@ def production(path):
     )
 
 
+# `#[cfg(test)] #[path = "..."] mod name;` compiles the named file only in
+# test builds, whatever the file is called.
+CFG_TEST_PATH_MODULE = re.compile(
+    r'#\[cfg\(test\)\]\s*(?:#\[[^\]]*\]\s*)*?#\[path\s*=\s*"([^"]+)"\]\s*'
+    r'(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+\s*;'
+)
+
+
+def cfg_test_path_modules(root, paths):
+    """Files that only a cfg(test) #[path] module declaration includes."""
+    test_only = set()
+    for path in paths:
+        if path.suffix != ".rs":
+            continue
+        for match in CFG_TEST_PATH_MODULE.finditer(path.read_text()):
+            test_only.add((path.parent / match.group(1)).resolve())
+    return test_only
+
+
 def sources(root):
-    for path in sorted((root / "crates").rglob("*")):
-        if path.suffix in {".rs", ".inc", ".sql"} and production(path):
+    paths = sorted((root / "crates").rglob("*"))
+    test_only = cfg_test_path_modules(root, paths)
+    for path in paths:
+        if path.suffix in {".rs", ".inc", ".sql"} and production(path) and path.resolve() not in test_only:
             text = without_test_items(path.read_text())
             yield path.relative_to(root).as_posix(), text
 

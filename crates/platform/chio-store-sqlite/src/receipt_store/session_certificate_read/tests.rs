@@ -291,7 +291,8 @@ fn session_certificate_preserves_source_and_claim_sequences_across_child_interle
         .append_child_receipt(
             &ChildRequestReceipt::sign(
                 ChildRequestReceiptBody {
-                    id: String::new(),
+                    // The store refuses an empty child id as a stored id mismatch.
+                    id: "child-interleave".into(),
                     timestamp: 100,
                     session_id: SessionId::new("target"),
                     parent_request_id: RequestId::new("parent"),

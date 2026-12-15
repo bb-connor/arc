@@ -678,7 +678,8 @@ pub(crate) mod tests {
             grants: vec![ToolGrant {
                 server_id: "shell".to_string(),
                 tool_name: "bash".to_string(),
-                operations: vec![Operation::Invoke],
+                // A delegated token's own scope must authorize delegation.
+                operations: vec![Operation::Invoke, Operation::Delegate],
                 constraints: vec![],
                 max_invocations: None,
                 max_cost_per_invocation: None,
@@ -767,7 +768,7 @@ pub(crate) mod tests {
     }
 
     fn child_receipt_with_ts(id: &str, timestamp: u64) -> ChildRequestReceipt {
-        child_receipt_with_ts_and_key(id, timestamp, &Keypair::generate())
+        child_receipt_with_ts_and_key(id, timestamp, &evidence_receipt_keypair())
     }
 
     pub(crate) fn child_receipt_with_ts_and_key(

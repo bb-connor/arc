@@ -1,8 +1,6 @@
-use chio_core_types::capability::{
-    scope::{ChioScope, Operation, ToolGrant},
-    token::{CapabilityToken, CapabilityTokenBody},
-};
-use chio_core_types::Keypair;
+use chio_core_types::capability::token::{CapabilityToken, CapabilityTokenBody};
+use chio_core_types::crypto::{AuthorityRole, Keypair, Signer};
+use chio_kernel::test_support::edge;
 use chio_kernel::{
     RuntimeAdmissionContext, RuntimeAdmissionHook, RuntimeAdmissionRevalidationContext,
     ToolCallRequest,
@@ -63,27 +61,14 @@ fn runtime_admission_hook_boundary_is_chio_owned() {
 #[test]
 fn runtime_facade_unowned_admission_and_revalidation_refuse(
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let issuer = Keypair::generate();
+    let issuer = edge::seeded_role_signer(AuthorityRole::Capability, 41);
     let subject = Keypair::generate();
     let capability = CapabilityToken::sign(
         CapabilityTokenBody {
             id: "cap-runtime-facade-revalidation".to_string(),
-            issuer: issuer.public_key(),
-            subject: subject.public_key(),
-            scope: ChioScope {
-                grants: vec![ToolGrant {
-                    server_id: "vendor-ledger".to_string(),
-                    tool_name: "read".to_string(),
-                    operations: vec![Operation::Invoke],
-                    constraints: Vec::new(),
-                    max_invocations: None,
-                    max_cost_per_invocation: None,
-                    max_total_cost: None,
-                    dpop_required: None,
-                }],
-                resource_grants: Vec::new(),
-                prompt_grants: Vec::new(),
-            },
+            issuer: issuer.public_key()?.id(),
+            subject: subject.public_key().id(),
+            scope: edge::invoke_scope("vendor-ledger", "read"),
             issued_at: 1_800_000_000,
             expires_at: 1_800_003_600,
             delegation_chain: Vec::new(),

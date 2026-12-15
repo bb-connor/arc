@@ -287,8 +287,11 @@ fn commit_per_call_projection(
     Ok(())
 }
 
+/// Commits under `originals`, which enrolls the operation so a reopened
+/// serving owner can verify it under its original authority.
 fn commit_valid_per_call_projection(
     fixture: &Fixture,
+    originals: &AnchoredOriginals,
     suffix: &str,
     at: u64,
 ) -> AnchoredTestResult<(ObligationAtomV1, ObligationDispositionRecordV1)> {
@@ -319,6 +322,9 @@ fn commit_valid_per_call_projection(
         effect_class: SideEffectClass::Monetary,
     })?;
     let mut operation = AdmissionOperationV1::prepare(binding, fixture.fence.owner_epoch)?;
+    originals.enroll(&operation)?;
+    // Leases go to the coordinator the original dispatch key names.
+    let coordinator = execution_nonce_coordinator_id(originals.snapshot.dispatch_key())?;
     fixture.store.begin(&operation, &fixture.fence, at)?;
     let transitions = [
         (
@@ -340,7 +346,7 @@ fn commit_valid_per_call_projection(
         (AdmissionOperationState::DispatchCommitted, Vec::new()),
     ];
     for (state, attachments) in transitions {
-        let recovery = claim(fixture, &operation, suffix, at);
+        let recovery = claim(fixture, &operation, coordinator.as_str(), at);
         operation = fixture
             .store
             .compare_and_swap(&command(&operation, recovery, attachments, state, None), at)?
@@ -368,7 +374,7 @@ fn commit_valid_per_call_projection(
             amount: amount.clone(),
         },
     )?;
-    let recovery = claim(fixture, &operation, suffix, at);
+    let recovery = claim(fixture, &operation, coordinator.as_str(), at);
     operation = fixture
         .store
         .compare_and_swap(
@@ -384,7 +390,7 @@ fn commit_valid_per_call_projection(
             at,
         )?
         .into_operation();
-    let recovery = claim(fixture, &operation, suffix, at);
+    let recovery = claim(fixture, &operation, coordinator.as_str(), at);
     let context = AdmissionProjectionContext {
         operation_id: operation.binding().operation_id().clone(),
         request_id: operation.replay_key().request_id,
@@ -427,10 +433,10 @@ fn commit_valid_per_call_projection(
         tool_outcome_id: Some(outcome.outcome_id().clone()),
         tool_outcome_version: Some(outcome.version()),
     };
-    let kernel = Keypair::from_seed(&[0x71; 32]);
-    let authority = chio_kernel::admission_operation::OriginalAdmissionAuthority::for_test(
+    // Sign under the enrolled original, which the store resolves again.
+    let kernel = originals.signer.clone();
+    let authority = originals.resolve(
         operation.binding(),
-        terminal_receipts::original_snapshot(&kernel, Arc::new(Keypair::generate()))?,
         chio_kernel::admission_operation::AdmissionAuthorityUse::Fresh,
     )?;
     let receipt = ChioReceipt::sign(
@@ -757,9 +763,9 @@ fn exact_replay_accepts_a_later_legal_disposition_successor() -> AnchoredTestRes
 
 #[test]
 fn obligation_lifecycle_and_head_survive_serving_owner_restart() -> AnchoredTestResult {
-    let fixture = fixture();
+    let (fixture, originals) = anchored_fixture()?;
     let at = now_ms();
-    let (atom, disposition) = commit_valid_per_call_projection(&fixture, "restart", at)?;
+    let (atom, disposition) = commit_valid_per_call_projection(&fixture, &originals, "restart", at)?;
     let Fixture {
         _temp,
         database,
@@ -771,7 +777,12 @@ fn obligation_lifecycle_and_head_survive_serving_owner_restart() -> AnchoredTest
     drop(store);
     drop(authority);
 
-    let authority = crate::test_authority::open_serving(&database, &lock_root)?;
+    let authority = SqliteAuthorityStore::open_serving_with_original_authorities(
+        &database,
+        &lock_root,
+        chio_test_support::clock::clock(),
+        originals,
+    )?;
     let stored = authority
         .admission_operation_store()
         .load_obligation(atom.obligation_id())?
@@ -875,10 +886,10 @@ fn obligation_head_accepts_same_millisecond_serving_owner_rotation() -> Anchored
     // Trusted time holds at one fixture instant, so recovery leases claimed
     // below cannot lapse while the test runs.
     let _clock = chio_test_support::clock::scope_unix_secs(now_ms().div_ceil(1_000));
-    let fixture = fixture();
+    let (fixture, originals) = anchored_fixture()?;
     let committed_at = now_ms();
     let (atom, disposition) =
-        commit_valid_per_call_projection(&fixture, "head-owner-rotation", committed_at)?;
+        commit_valid_per_call_projection(&fixture, &originals, "head-owner-rotation", committed_at)?;
     let Fixture {
         _temp,
         database,
@@ -891,7 +902,12 @@ fn obligation_head_accepts_same_millisecond_serving_owner_rotation() -> Anchored
     drop(store);
     drop(authority);
 
-    let authority = crate::test_authority::open_serving(&database, &lock_root)?;
+    let authority = SqliteAuthorityStore::open_serving_with_original_authorities(
+        &database,
+        &lock_root,
+        chio_test_support::clock::clock(),
+        originals.clone(),
+    )?;
     let fence = authority.mutation_fence();
     let store = authority.admission_operation_store();
     let fixture = Fixture {
@@ -905,7 +921,16 @@ fn obligation_head_accepts_same_millisecond_serving_owner_rotation() -> Anchored
     };
     assert!(fixture.fence.owner_epoch > first_fence.owner_epoch);
 
-    let successor_operation = operation(&fixture, "head-owner-successor", committed_at)?;
+    let successor_operation = prepared_operation(
+        &fixture.fence,
+        AdmissionOperationKind::ToolDispatch,
+        "obligation-request-head-owner-successor",
+        "obligation-capability-head-owner-successor",
+    );
+    originals.enroll(&successor_operation)?;
+    fixture
+        .store
+        .begin(&successor_operation, &fixture.fence, committed_at)?;
     let recovery = claim(
         &fixture,
         &successor_operation,
