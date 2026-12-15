@@ -6,16 +6,18 @@
 loaded model bytes. The host owns publisher key selection, trusted time and
 the decision to allow a requested capability or tool.
 
-**Blocked at the body freeze.** `ModelCard` implements `SignedExportPayload`
-for `chio.weights.model-card.v1`. The shared registry still needs the
-`OperatorConfig` row. Until then the shared signer refuses the schema and
-the staged verifier returns `WeightsError::SchemaUnavailable` for a valid
-clock reading. A mapping to another role also fails verification.
+`ModelCard` implements `SignedExportPayload` for
+`chio.weights.model-card.v1`, which the schema table registers under
+`OperatorConfig`. Pins resolve only under the role the table gives that
+id, so the role is never named by hand. An unregistered schema returns
+`WeightsError::SchemaUnavailable`; a signer of another role is refused.
 
 ## The two inputs
 
 1. The operator supplies full ML-DSA-87 publisher keys independently of the
-   card. Call `TrustedModelCardKeys::new` before reading any card or weights.
+   card, as a pin file `{"signerPublicKeys": ["pk1...."]}` read with
+   `TrustedModelCardKeys::from_pinned_key_file`, or as keys passed to
+   `TrustedModelCardKeys::new`, before reading any card or weights.
    It derives each `KeyId` from its key and rejects empty sets and duplicate keys.
    There is no default publisher.
 2. The publisher signs the canonical body using an `OperatorConfig`
