@@ -22,7 +22,7 @@ use chio_core::capability::scope::{ChioScope, Operation, ToolGrant};
 use chio_core::capability::threshold_approval::ThresholdApproverIdentity;
 use chio_core::capability::token::{CapabilityToken, CapabilityTokenBody};
 use chio_core::{canonical_json_bytes, sha256, Hash, Keypair, PublicKey};
-use chio_core_types::crypto::{AuthorityRole, KeySet, RoleSigner};
+use chio_core_types::crypto::{AuthorityRole, KeySet, RoleSigner, Signer};
 use chio_core_types::receipt::security::{ActiveDefenseReceiptBody, CorrelatedFindingReceiptBody};
 use chio_security_types::ports::{
     derive_attested_finding_action_id, derive_attested_finding_batch_id,
