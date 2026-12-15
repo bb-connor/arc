@@ -1214,7 +1214,8 @@ mod tests {
         let keys = vector_pins()?;
         for case in receipt_vector_cases()? {
             let id = case["id"].as_str().ok_or(BundleError::WrongType("id"))?;
-            let signature_valid = case["expected"]["signature_valid"] == true;
+            // The corpus records evidence for a valid receipt, a refusal code otherwise.
+            let signature_valid = case["expected"].get("evidence").is_some();
             for payload in [
                 to_json(&case["receipt"])?,
                 to_pretty_json(&case["receipt"])?,
