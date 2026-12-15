@@ -51,9 +51,7 @@ pub use deception::{
     DecoyLifecycleState, DecoyOperationAttempt, DecoyOperationKind, DecoyRecord, DecoyRecordError,
     DecoyScan, DecoyScanError, DecoySurface, DecoyVersion, EncryptedDecoyEnvelope,
     SealedDecoyCasRequest, SealedDecoyPage, SealedDecoyRecord, SealedMarkerLookup,
-    SealedPublicRefLookup, WatermarkObservation, WatermarkObservationResult, WatermarkSequenceKey,
-    WatermarkSequenceReservation, WatermarkSequenceReservationResult, MAX_DECOY_EXPORT_PAGE,
-    MAX_ENCRYPTED_DECOY_ENVELOPE_BYTES,
+    MAX_DECOY_EXPORT_PAGE, MAX_ENCRYPTED_DECOY_ENVELOPE_BYTES,
 };
 pub use declassification::{
     DeclassificationGrantBody, DeclassificationGrantClaims, DeclassificationGrantValidationError,
