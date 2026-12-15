@@ -1338,7 +1338,9 @@ fn channel_terminal_outcome_commitment_binds_the_receipt_body_ref() -> Result<()
         result,
     }) = fixture.completed_effect.terminal.as_ref()
     else {
-        return Err(ChannelError::AuthorityVerification);
+        return Err(ChannelError::Canonicalization(
+            "fixture effect is not completed".to_owned(),
+        ));
     };
     let terminal_result = EconomicTerminalResultV1 {
         result_id: result_id.clone(),
@@ -1362,7 +1364,8 @@ fn channel_terminal_outcome_commitment_binds_the_receipt_body_ref() -> Result<()
         &fixture.reservation,
         &fixture.signed_receipt,
         &channel_keys(),
-    )?;
+    )
+    .map_err(|error| ChannelError::Canonicalization(format!("kernel-built: {error:?}")))?;
 
     // A receipt re-signed over the same body keeps the same body ref, so the
     // commitment still verifies against it.
@@ -1375,7 +1378,8 @@ fn channel_terminal_outcome_commitment_binds_the_receipt_body_ref() -> Result<()
         &fixture.reservation,
         &resigned,
         &channel_keys(),
-    )?;
+    )
+    .map_err(|error| ChannelError::Canonicalization(format!("re-signed: {error:?}")))?;
 
     // A receipt with a changed body is refused.
     let mut changed_body = fixture.signed_receipt.body();
