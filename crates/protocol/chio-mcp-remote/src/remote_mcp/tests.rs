@@ -254,9 +254,6 @@ fn test_remote_config() -> RemoteServeHttpConfig {
         control_url: None,
         control_internal_url: None,
         control_token: None,
-        remote_authority_workload_token: None,
-        control_authority_public_key: None,
-        control_authority_trusted_public_keys: Vec::new(),
         public_base_url: None,
         auth_servers: vec![],
         auth_authorization_endpoint: None,
@@ -295,39 +292,15 @@ fn test_remote_config() -> RemoteServeHttpConfig {
 }
 
 #[test]
-fn remote_authority_configuration_requires_distinct_credentials_and_exact_pins() {
-    let mut config = test_remote_config();
-    config.control_url = Some("https://control.example".to_string());
-    config.control_token = Some("service-token".to_string());
-
-    let missing_workload = session_core_authority_mode::validate_remote_authority_config(&config)
-        .expect_err("remote authority must require a workload credential");
-    assert!(missing_workload
-        .to_string()
-        .contains("remote-authority-workload-token"));
-
-    config.remote_authority_workload_token = Some("service-token".to_string());
-    config.control_authority_public_key = Some(Keypair::generate().public_key());
-    let aliased = session_core_authority_mode::validate_remote_authority_config(&config)
-        .expect_err("remote authority credentials must be role-separated");
-    assert!(aliased.to_string().contains("must be distinct"));
-
-    config.remote_authority_workload_token = Some("workload-token".to_string());
-    assert!(session_core_authority_mode::validate_remote_authority_config(&config).is_ok());
-}
-
-#[test]
 fn hosted_edge_requires_a_session_credential_and_a_distinct_control_token() {
     let mut config = test_remote_config();
     config.control_url = Some("https://control.example".to_string());
     config.control_token = Some("service-token".to_string());
-    config.remote_authority_workload_token = Some("workload-token".to_string());
-    config.control_authority_public_key = Some(Keypair::generate().public_key());
-    assert!(session_core_authority_mode::validate_remote_authority_config(&config).is_ok());
+    assert!(session_core_authority_mode::validate_control_plane_config(&config).is_ok());
 
     let mut control_as_admin = config.clone();
     control_as_admin.control_token = Some("admin-token".to_string());
-    let error = session_core_authority_mode::validate_remote_authority_config(&control_as_admin)
+    let error = session_core_authority_mode::validate_control_plane_config(&control_as_admin)
         .expect_err("the control credential must not double as the admin credential");
     assert!(error
         .to_string()
@@ -335,7 +308,7 @@ fn hosted_edge_requires_a_session_credential_and_a_distinct_control_token() {
 
     let mut control_as_session = config.clone();
     control_as_session.control_token = Some("remote-auth-token".to_string());
-    let error = session_core_authority_mode::validate_remote_authority_config(&control_as_session)
+    let error = session_core_authority_mode::validate_control_plane_config(&control_as_session)
         .expect_err("the control credential must not double as the session credential");
     assert!(error
         .to_string()
@@ -344,24 +317,24 @@ fn hosted_edge_requires_a_session_credential_and_a_distinct_control_token() {
     let mut no_session_credential = config.clone();
     no_session_credential.auth_token = None;
     let error =
-        session_core_authority_mode::validate_remote_authority_config(&no_session_credential)
+        session_core_authority_mode::validate_control_plane_config(&no_session_credential)
             .expect_err("a hosted edge needs a session credential");
     assert!(error.to_string().contains("requires a session credential"));
 
     no_session_credential.auth_jwt_public_key = Some("jwt-public-key".to_string());
     assert!(
-        session_core_authority_mode::validate_remote_authority_config(&no_session_credential)
+        session_core_authority_mode::validate_control_plane_config(&no_session_credential)
             .is_ok()
     );
 }
 
 #[test]
-fn remote_authority_only_configuration_is_rejected_without_control_url() {
+fn control_url_requires_a_control_token() {
     let mut config = test_remote_config();
-    config.remote_authority_workload_token = Some("workload-token".to_string());
-    let error = session_core_authority_mode::validate_remote_authority_config(&config)
-        .expect_err("remote authority settings must require a control URL");
-    assert!(error.to_string().contains("require --control-url"));
+    config.control_url = Some("https://control.example".to_string());
+    let error = session_core_authority_mode::validate_control_plane_config(&config)
+        .expect_err("a control URL must require the control credential");
+    assert!(error.to_string().contains("requires --control-token"));
 }
 
 fn configure_signed_manifest(
@@ -815,10 +788,8 @@ fn runtime_contract_fingerprint_binds_upstream_argument_file_contents() {
 
     config.control_url = Some("https://control.example".to_string());
     config.control_token = Some("service-token".to_string());
-    config.remote_authority_workload_token = Some("workload-token".to_string());
-    config.control_authority_public_key = Some(Keypair::generate().public_key());
     let authority_bound = fingerprint_remote_runtime_contract(&config, &registry)
-        .expect("fingerprint authority-bound runtime contract");
+        .expect("fingerprint control-plane-bound runtime contract");
     assert_ne!(first, authority_bound);
 
     config.control_internal_url = Some("https://control-internal.example".to_string());
@@ -1538,9 +1509,6 @@ fn provider_profile_can_derive_standard_oidc_discovery_url_from_issuer() {
         control_url: None,
         control_internal_url: None,
         control_token: None,
-        remote_authority_workload_token: None,
-        control_authority_public_key: None,
-        control_authority_trusted_public_keys: Vec::new(),
         public_base_url: None,
         auth_servers: vec![],
         auth_authorization_endpoint: None,
@@ -1717,9 +1685,6 @@ fn jwt_remote_auth_requires_separate_admin_token() {
         control_url: None,
         control_internal_url: None,
         control_token: None,
-        remote_authority_workload_token: None,
-        control_authority_public_key: None,
-        control_authority_trusted_public_keys: Vec::new(),
         public_base_url: None,
         auth_servers: vec![],
         auth_authorization_endpoint: None,

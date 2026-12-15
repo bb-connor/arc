@@ -66,7 +66,6 @@ use url::Url;
 use zeroize::{Zeroize, Zeroizing};
 
 use chio_control_plane::policy::{load_policy, LoadedPolicy};
-use chio_control_plane::trust_control::service_runtime::remote_authority::build_pinned_remote_capability_authority_with_clock;
 use chio_control_plane::trust_control::{
     self, ChildReceiptQuery, RevocationQuery, ToolReceiptQuery,
 };
@@ -207,12 +206,6 @@ pub struct RemoteServeHttpConfig {
     /// the admission authority through it.
     pub control_internal_url: Option<String>,
     pub control_token: Option<String>,
-    /// Dedicated trust-control bearer used only for remote capability issuance.
-    pub remote_authority_workload_token: Option<String>,
-    /// Exact current capability-authority key expected from trust-control.
-    pub control_authority_public_key: Option<PublicKey>,
-    /// Exact trusted capability-authority key set expected from trust-control.
-    pub control_authority_trusted_public_keys: Vec<PublicKey>,
     pub public_base_url: Option<String>,
     pub auth_servers: Vec<String>,
     pub auth_authorization_endpoint: Option<String>,
