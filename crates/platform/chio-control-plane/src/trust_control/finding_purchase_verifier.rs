@@ -461,23 +461,13 @@ pub(super) fn retained_purchase_terms(
     })
 }
 
-/// Reborrow the kernel's binding; it is not `Copy`.
-fn reborrow<'a>(caller: &'a FindingCallerBinding<'_>) -> FindingCallerBinding<'a> {
-    FindingCallerBinding {
-        request: caller.request,
-        admission: caller.admission,
-        tenant_id: caller.tenant_id,
-        durable_operation_id: caller.durable_operation_id,
-    }
-}
-
 impl MarketFindingPurchaseVerifier {
     fn original<'a>(
         &'a self,
         caller: &'a FindingCallerBinding<'_>,
         usage: PurchaseSubjectUse,
     ) -> Result<OriginalPurchase<'a>, FindingDenial> {
-        let original = self.original.original(reborrow(caller), usage)?;
+        let original = self.original.original(*caller, usage)?;
         let keys = self.authorities.keys.as_ref();
         if original.usage != usage || original.purchase.payer_key_hex != original.payer.to_text() {
             return Err(FindingDenial::binding_mismatch(
