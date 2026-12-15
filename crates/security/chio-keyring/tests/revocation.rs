@@ -1228,8 +1228,9 @@ fn sealed_head_diverging_before_its_sequence_halts_and_drops_nothing() {
         deactivation,
     };
     let diverged = durable(&other, &trusted_temp_path(&directory, "diverged.sqlite"));
-    assert_eq!(head(&diverged, 0), head(&store, 0));
-    assert_ne!(head(&diverged, 1), head(&store, 1));
+    // Signatures are randomized, so compare the signed bodies.
+    assert_eq!(head(&diverged, 0).body, head(&store, 0).body);
+    assert_ne!(head(&diverged, 1).body, head(&store, 1).body);
     assert!(matches!(
         verifier.import_seal(&seal_evidence(&head(&diverged, 2))),
         Err(KeyringError::SealedBranchDivergesEarlier)
