@@ -898,7 +898,12 @@ async fn public_authority_routes_publish_rotation_and_lifecycle() -> TestResult 
     // the Capability head; it still publishes the rotated generation.
     assert_eq!(
         discovery.body.signer,
-        crate::test_keys::key_id(crate::test_keys::TSA_SEED)
+        fixture
+            .state
+            .trust_service_attestation()
+            .ok_or("the fixture state has no TrustServiceAttestation signer")?
+            .public_key()
+            .id()
     );
     assert_eq!(discovery.body.version, rotated.generation);
 
@@ -930,7 +935,12 @@ async fn public_authority_routes_publish_rotation_and_lifecycle() -> TestResult 
     let transparency: SignedPublicDiscoveryTransparency = serde_json::from_slice(&body)?;
     assert_eq!(
         transparency.body.signer,
-        crate::test_keys::key_id(crate::test_keys::TSA_SEED)
+        fixture
+            .state
+            .trust_service_attestation()
+            .ok_or("the fixture state has no TrustServiceAttestation signer")?
+            .public_key()
+            .id()
     );
     Ok(())
 }
