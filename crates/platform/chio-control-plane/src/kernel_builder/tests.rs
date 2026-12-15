@@ -24,7 +24,7 @@ pub(crate) fn inputs(receipt: Keypair) -> Result<KernelAuthorityInputs, KernelAu
     })
 }
 
-fn policy_fixture() -> policy::LoadedPolicy {
+pub(crate) fn policy_fixture() -> policy::LoadedPolicy {
     policy::LoadedPolicy {
         format: policy::PolicyFormat::ChioYaml,
         identity: policy::PolicyIdentity {
