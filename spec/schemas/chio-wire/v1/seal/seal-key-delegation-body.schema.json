@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://chio-protocol.dev/schemas/chio-wire/v1/seal/seal-key-delegation-body.schema.json",
+  "title": "chio.seal.key-delegation.v1 signed body",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "action",
+    "effective_position",
+    "issued_at",
+    "key_class",
+    "log_id",
+    "schema",
+    "scopes",
+    "seal_key"
+  ],
+  "properties": {
+    "action": {
+      "type": "string"
+    },
+    "effective_position": {
+      "type": "integer"
+    },
+    "issued_at": {
+      "type": "integer"
+    },
+    "key_class": {
+      "type": "string"
+    },
+    "log_id": {
+      "type": "string"
+    },
+    "schema": {
+      "const": "chio.seal.key-delegation.v1"
+    },
+    "scopes": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "seal_key": {
+      "type": "string"
+    }
+  }
+}

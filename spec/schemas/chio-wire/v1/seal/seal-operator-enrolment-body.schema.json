@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://chio-protocol.dev/schemas/chio-wire/v1/seal/seal-operator-enrolment-body.schema.json",
+  "title": "chio.seal.operator-enrolment.v1 signed body",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "action",
+    "issued_at",
+    "log_id",
+    "operator_key",
+    "schema"
+  ],
+  "properties": {
+    "action": {
+      "type": "string"
+    },
+    "issued_at": {
+      "type": "integer"
+    },
+    "log_id": {
+      "type": "string"
+    },
+    "operator_key": {
+      "type": "string"
+    },
+    "schema": {
+      "const": "chio.seal.operator-enrolment.v1"
+    }
+  }
+}
