@@ -26,7 +26,7 @@ fn admission_prepared_ack_loss_preserves_reservation_and_executes_once() {
     let planner = DurableAttestedFindingBatchPlanner::new(
         Arc::clone(&store) as Arc<dyn AttestedFindingBatchStore>,
         outbox_store,
-        Arc::new(TestFindingAuthority::new(&findings)),
+        Arc::new(FixtureFindingAuthority::new(&findings)),
         Arc::new(GovernedRecoveryPolicy {
             artifacts_unavailable: false,
         }),

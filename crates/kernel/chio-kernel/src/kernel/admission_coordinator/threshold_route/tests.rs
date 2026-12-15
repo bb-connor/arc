@@ -42,6 +42,31 @@ use chio_core_types::crypto::{canonical_json_bytes, AuthorityRole, KeyId, Keypai
 use chio_core_types::sha256_hex;
 use std::sync::Arc;
 
+/// A candidate proposal failed the original authority's own verification.
+#[track_caller]
+fn assert_fenced<T: std::fmt::Debug>(result: Result<T, crate::KernelError>) {
+    assert!(
+        matches!(&result, Err(crate::KernelError::AdmissionRecovery(failure))
+        if matches!(
+            failure.as_ref(),
+            crate::admission_operation::AdmissionRecoveryError::Store(
+                AdmissionOperationStoreError::Fenced
+            )
+        )),
+        "{result:?}"
+    );
+}
+
+/// The route, parked identifier or live window differs from the issuance.
+#[track_caller]
+fn assert_differs<T: std::fmt::Debug>(result: Result<T, crate::KernelError>) {
+    assert!(
+        matches!(&result, Err(crate::KernelError::DurableAdmission(detail))
+            if detail == "threshold evidence differs from the original issuance"),
+        "{result:?}"
+    );
+}
+
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
 const TENANT: &str = "route-tenant";
@@ -363,10 +388,8 @@ fn direct_accepts_a_distinct_id_but_refuses_even_validly_resigned_substitutions(
     assert_eq!(host.check(Fresh, proposal, None, Some(Direct))?, Direct);
     for id in ["other-direct-proposal", operation] {
         let swapped = host.signed_as(id)?;
-        assert!(host
-            .check(Fresh, proposal, Some(&swapped), Some(Direct))
-            .is_err());
-        assert!(host.check(Fresh, &swapped, Some(&swapped), None).is_err());
+        assert_fenced(host.check(Fresh, proposal, Some(&swapped), Some(Direct)));
+        assert_fenced(host.check(Fresh, &swapped, Some(&swapped), None));
     }
     Ok(())
 }
@@ -389,10 +412,8 @@ fn parked_requires_the_exact_original_operation_id() -> TestResult {
         swapped.body().proposal_id,
         host.binding.operation_id().as_str()
     );
-    assert!(host
-        .check(Fresh, proposal, Some(&swapped), Some(CumulativeParked))
-        .is_err());
-    assert!(host.check(Fresh, &swapped, None, None).is_err());
+    assert_fenced(host.check(Fresh, proposal, Some(&swapped), Some(CumulativeParked)));
+    assert_differs(host.check(Fresh, &swapped, None, None));
 
     // Use the same signed body on both sides. The parked ID invariant
     // must hold even if the independent host selected that body in error.
@@ -408,7 +429,7 @@ fn parked_requires_the_exact_original_operation_id() -> TestResult {
         Err(AdmissionOperationStoreError::Fenced) => {}
         Err(other) => return Err(other.into()),
         Ok(mismatched) => {
-            assert!(verify_original_packet(
+            assert_differs(verify_original_packet(
                 &mismatched,
                 &host.binding,
                 Fresh,
@@ -416,8 +437,7 @@ fn parked_requires_the_exact_original_operation_id() -> TestResult {
                 &host.requirement,
                 Some(&swapped),
                 None,
-            )
-            .is_err());
+            ));
         }
     }
     Ok(())
@@ -437,9 +457,7 @@ fn a_coincident_id_never_switches_the_original_route_in_either_direction() -> Te
             host.check(Fresh, proposal, Some(proposal), Some(enrolled))?,
             enrolled
         );
-        assert!(host
-            .check(Fresh, proposal, Some(proposal), Some(other))
-            .is_err());
+        assert_differs(host.check(Fresh, proposal, Some(proposal), Some(other)));
     }
     Ok(())
 }
@@ -450,7 +468,7 @@ fn original_packet_cannot_change_fresh_or_historical_use() -> TestResult {
         let host = Fixture::enroll(Direct, enrolled, Some("direct-use"))?;
         let proposal = &host.proposal;
         assert_eq!(host.check(enrolled, proposal, None, None)?, Direct);
-        assert!(host.check(other, proposal, None, None).is_err());
+        assert_fenced(host.check(other, proposal, None, None));
     }
     Ok(())
 }
@@ -476,12 +494,8 @@ fn original_and_submitted_packets_each_need_a_valid_signature_over_the_same_body
         invalid.signature = host.signed_as("different-signed-body")?.signature;
         assert_eq!(invalid.body(), proposal.body());
         assert!(!invalid.verify_signature(&host.pin, host.keys.as_ref())?);
-        assert!(host
-            .check(Historical, &invalid, Some(proposal), Some(route))
-            .is_err());
-        assert!(host
-            .check(Historical, proposal, Some(&invalid), Some(route))
-            .is_err());
+        assert_fenced(host.check(Historical, &invalid, Some(proposal), Some(route)));
+        assert_fenced(host.check(Historical, proposal, Some(&invalid), Some(route)));
     }
     Ok(())
 }
@@ -501,7 +515,7 @@ fn original_packet_pins_the_full_requirement_even_when_voters_are_unchanged() ->
         host.check(Fresh, &host.proposal, None, Some(CumulativeParked))?,
         CumulativeParked
     );
-    assert!(verify_original_packet(
+    assert_fenced(verify_original_packet(
         &host.authority,
         &host.binding,
         Fresh,
@@ -509,8 +523,7 @@ fn original_packet_pins_the_full_requirement_even_when_voters_are_unchanged() ->
         &replacement,
         None,
         Some(CumulativeParked),
-    )
-    .is_err());
+    ));
     Ok(())
 }
 
@@ -592,13 +605,12 @@ fn recovering_original_votes_requires_independent_custody_and_preserves_the_rout
             recovered.proposal(),
             Some(route),
         )?;
-        assert!(super::require_route(
+        assert_differs(super::require_route(
             &host.authority,
             &host.binding,
             recovered.proposal(),
-            Some(other)
-        )
-        .is_err());
+            Some(other),
+        ));
         assert!(matches!(
             host.recover(Historical, &host.proposal),
             Err(AdmissionOperationStoreError::Fenced)
@@ -704,11 +716,11 @@ fn dispatch_checks_the_exact_millisecond_edges_of_the_retained_vote_and_proposal
         } else {
             assert_eq!((issued, expires), (CREATED, deadline));
         }
-        assert!(super::require_live(&recovered, issued * 1000 - 1).is_err());
+        assert_differs(super::require_live(&recovered, issued * 1000 - 1));
         super::require_live(&recovered, issued * 1000)?;
         super::require_live(&recovered, expires * 1000 - 1)?;
-        assert!(super::require_live(&recovered, expires * 1000).is_err());
-        assert!(super::require_live(&recovered, deadline * 1000).is_err());
+        assert_differs(super::require_live(&recovered, expires * 1000));
+        assert_differs(super::require_live(&recovered, deadline * 1000));
         // Evidence remains available for comparison after liveness refusal.
         assert_eq!(host.recover(Fresh, &host.proposal)?, original);
     }

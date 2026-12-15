@@ -295,10 +295,6 @@ const OTHER_ROLE_ROWS: &[(&str, AuthorityRole)] = &[
     ("chio.commerce.provider-selection-report.v1", Subject),
     ("chio.commerce.sla-commitment.v1", Subject),
     ("chio.commerce.sla-performance-report.v1", Subject),
-    ("chio.risk.comptroller-report.v1", Subject),
-    ("chio.risk.collateral-position-report.v1", Subject),
-    ("chio.risk.guarantee-decision.v1", Subject),
-    ("chio.risk.adjudication-jurisdiction-receipt.v1", Subject),
     ("chio.finding.pool-debit-authorization.v1", Subject),
     ("chio.credit.capital-authority-step-proof.v1", Subject),
     ("chio.credit.iou-envelope.v1", Subject),
@@ -362,6 +358,12 @@ const OTHER_ROLE_ROWS: &[(&str, AuthorityRole)] = &[
     // listing signer.
     ("chio.registry.namespace.v1", GovernanceAuthority),
     ("chio.registry.trust-activation.v1", GovernanceAuthority),
+    // Lead ruling: the federation ladder manifest declares which governance
+    // action classes need which quorum.
+    (
+        "chio.federation.governance-ladder-manifest.v1",
+        GovernanceAuthority,
+    ),
     // OperatorConfig: Operator configuration that checks other roles' keys.
     ("chio.runtime.verifier-trust-bundle.v1", OperatorConfig),
     ("chio.mcp.cage-launch-policy.v1", OperatorConfig),
@@ -372,6 +374,12 @@ const OTHER_ROLE_ROWS: &[(&str, AuthorityRole)] = &[
     ("chio.registry.market-fee-schedule.v1", OperatorConfig),
     // Lead rulings, freeze tranche 2 (2026-12-12).
     ("chio.enterprise-migration-transition.v1", OperatorConfig),
+    // Lead ruling: the chio-weights model card verifies against operator-pinned
+    // publisher keys.
+    ("chio.weights.model-card.v1", OperatorConfig),
+    // Card a8s Part A: the Bedrock IAM principals file verifies against
+    // operator-pinned keys.
+    ("chio.bedrock.iam-principals.v1", OperatorConfig),
     // SecretBroker: The `chio-secret-brokerd` sealed identity key, which must equal
     // the pinned `broker_identity`.
     ("chio.broker-admin-control-receipt.v1", SecretBroker),
@@ -385,10 +393,6 @@ const OTHER_ROLE_ROWS: &[(&str, AuthorityRole)] = &[
     // key is pinned and may not equal the appraisal key.
     ("chio.runtime-attestation-evidence.v1", AttestationAuthority),
     // Lead rulings, freeze tranche 2 (2026-12-12).
-    (
-        "chio.finding.hosted-replication-check.v1",
-        AttestationAuthority,
-    ),
     (
         "chio.finding.worker-attested-result.v1",
         AttestationAuthority,

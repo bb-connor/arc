@@ -20,7 +20,13 @@ use alloc::vec::Vec;
 use serde::Deserialize;
 
 use super::{AuthorityRole, DisjointRoleKeys, PublicKey};
+use crate::canonical::UntrustedJsonText;
 use crate::error::{Error, Result};
+
+/// One ML-DSA-87 `pk1.` key is 3,460 characters, so 256 KiB holds about 70
+/// pinned keys with JSON quoting and whitespace. A pin file larger than that
+/// is refused before it is parsed.
+pub const PINNED_KEY_FILE_MAX_BYTES: usize = 256 * 1024;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -55,9 +61,16 @@ pub fn parse_pk1_key_list<S: AsRef<str>>(entries: &[S]) -> Result<Vec<PublicKey>
     Ok(keys)
 }
 
-/// Parse the strict JSON pin file form into its keys.
+/// Parse the strict JSON pin file form into its keys. The text must be at
+/// most [`PINNED_KEY_FILE_MAX_BYTES`] bytes, and a duplicate member, an
+/// unknown member or any other shape refuses the whole file.
 pub fn parse_pinned_key_file(text: &str) -> Result<Vec<PublicKey>> {
-    let file: PinnedKeyFile = serde_json::from_str(text).map_err(Error::Json)?;
+    // Original-byte reader: the size bound applies first, and a member
+    // given twice is refused rather than resolved to its last value.
+    let file: PinnedKeyFile =
+        UntrustedJsonText::from_wire(text.as_bytes(), PINNED_KEY_FILE_MAX_BYTES)
+            .and_then(|input| input.decode_document())
+            .map_err(|error| Error::UntrustedInput(error.into()))?;
     parse_pk1_key_list(&file.signer_public_keys)
 }
 
@@ -142,14 +155,40 @@ mod tests {
             serde_json::json!({ "signer_public_keys": [a] }).to_string(),
             serde_json::json!([a]).to_string(),
             serde_json::json!({}).to_string(),
-            String::from("{\"signerPublicKeys\":[\"x\"],\"signerPublicKeys\":[]}"),
             String::from("not json"),
         ] {
             assert!(
-                matches!(parse_pinned_key_file(&bad), Err(Error::Json(_))),
+                matches!(parse_pinned_key_file(&bad), Err(Error::UntrustedInput(_))),
                 "file {bad} must refuse"
             );
         }
+    }
+
+    #[test]
+    fn file_parse_refuses_a_duplicate_member_even_when_the_last_is_valid() {
+        let valid = key(1).to_text();
+        let text =
+            alloc::format!("{{\"signerPublicKeys\":[\"x\"],\"signerPublicKeys\":[\"{valid}\"]}}");
+        assert!(
+            matches!(
+                parse_pinned_key_file(&text),
+                Err(Error::UntrustedInput(ref cause)) if cause.code() == "urn:chio:error:attest:signed-json-invalid-input"
+            ),
+            "duplicate member must refuse"
+        );
+    }
+
+    #[test]
+    fn file_parse_refuses_an_oversized_file_before_parsing() {
+        let mut text = file(&[key(1).to_text()]);
+        text.push_str(&" ".repeat(PINNED_KEY_FILE_MAX_BYTES));
+        assert!(
+            matches!(
+                parse_pinned_key_file(&text),
+                Err(Error::UntrustedInput(ref cause)) if cause.code() == "urn:chio:error:attest:signed-json-too-large"
+            ),
+            "oversized file must refuse"
+        );
     }
 
     #[test]

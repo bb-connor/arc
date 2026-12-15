@@ -1128,3 +1128,28 @@ mod capability_snapshot_tests {
         Ok(())
     }
 }
+
+/// A trust-service passport creation request. The caller names the subject
+/// and window only; the service chooses the issuer, scores the subject from
+/// its own receipts and builds the evidence.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CreateAgentPassportRequest {
+    /// The subject's pk1 public key text.
+    pub subject_public_key: String,
+    pub validity_days: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<u64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub receipt_log_urls: Vec<String>,
+    #[serde(default)]
+    pub require_checkpoints: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateAgentPassportResponse {
+    pub passport: AgentPassport,
+}

@@ -5,18 +5,19 @@
 The crate owns the typed `Frame` capture format and its validation routines.
 It exports construction, canonicalization, parsing, signing preimages, and
 tenant-signature verification. It has no file writer, redactor, encrypted
-store, tenant-key resolver, or kernel policy evaluator.
+store, tenant-key store, or kernel policy evaluator.
 
 A frame commits metadata about redacted request and response blobs. The
-consumer supplies the trusted public key and independently verifies the blobs
+consumer selects the tenant `KeyId`, supplies a role resolver for its pinned
+`CaptureFrame` keys, and independently verifies the blobs
 and their provenance before relying on them during replay.
 
 ## Structure
 
 | Module | Responsibility |
 | --- | --- |
-| `frame` | `Frame`, `FrameInputs`, upstream/provenance/verdict types, codec |
-| `schema` | Version/id constants, patterns, reason gate, Ed25519 checks |
+| `frame` | `UnsignedFrame`, `UnverifiedFrame`, `VerifiedFrame`, `FrameInputs`, upstream/provenance/verdict types, codec |
+| `schema` | Version/id constants, patterns, reason gate, signing and role-pinned verification |
 | `lib` | Public re-exports and `FRAME_VERSION` label |
 | `tests/property_roundtrip` | Property-based canonical codec invariants |
 
@@ -26,16 +27,20 @@ JSON. `Verdict` carries allow, deny, or rewrite.
 
 ## Data and control flow
 
-`Frame::build` supplies schema version `1` and calls `validate`.
+`UnsignedFrame::build` supplies schema version `1`, validates, and freezes the
+canonical signing body. `sign_frame_body` signs it with a `CaptureFrame`
+`RoleSigner` and returns an `UnverifiedFrame`, the same type `parse` returns.
 `canonicalize` validates before RFC 8785 encoding. `parse` runs signed
 original-input decoding with a 16 MiB limit, then validates the typed frame.
 It accepts structurally valid JSON without requiring the input to already
 be canonical. Re-encoding produces the canonical representation.
 
-`signing_payload` serializes the frame, removes `tenant_sig`, and canonicalizes
-the remaining object. `verify_tenant_sig` reconstructs that payload, decodes
-the standard-base64 Ed25519 signature, and checks it with the supplied raw
-32-byte public key. `validate_signed` runs structural validation first.
+`signing_body` canonicalizes every field except `tenant_sig`.
+`verify_tenant_sig` runs structural validation, checks that the schema is
+registered to the `CaptureFrame` role, resolves the caller-chosen tenant
+`KeyId` under that role, rebuilds the signing body, and verifies the ML-DSA-87
+signature over its signing wrapper. Only then does it return a
+`VerifiedFrame` that names the tenant key.
 
 ## Trust and invariants
 
@@ -50,11 +55,12 @@ Allow must omit that reason. `would_have_blocked` is carried as a boolean;
 the crate does not know the mode needed to derive its semantic value.
 Supply-chain provenance remains opaque.
 
-`validate` checks the signature's prefix, base64 character shape, and encoded
-length. It does not decode or cryptographically authenticate the signature.
-`verify_tenant_sig` additionally requires exactly 64 decoded bytes and an
-Ed25519 signature accepted under the provided key.
-Callers choose that key independently of untrusted frame material.
+`parse` accepts only `sig1.` signature text of the fixed ML-DSA-87 length.
+`validate` does not authenticate the signature. `verify_tenant_sig` requires a
+key that the resolver returns for the `CaptureFrame` role and whose `KeyId`
+matches the requested tenant, and a signature that verifies under it. An
+unknown tenant, a key pinned only for another role, or a failed signature is
+an error. Callers choose the tenant independently of untrusted frame material.
 
 The signed frame commits claimed hashes. No function retrieves redacted
 blobs or recomputes those hashes here. Timestamp format validation also adds
@@ -63,8 +69,9 @@ no age or replay-consumption policy.
 ## Dependencies
 
 The aliased `chio-core-types` dependency supplies canonical encoding,
-original-input JSON, and Ed25519 types. Serde carries wire types and opaque
-JSON values. Chrono validates real RFC 3339 dates; Base64 decodes signatures.
+original-input JSON, and the ML-DSA-87 signing, role, and key-resolution types.
+Serde carries wire types and opaque JSON values. Chrono validates real
+RFC 3339 dates.
 Proptest generates codec cases for development tests.
 
 ## Verification
@@ -72,8 +79,9 @@ Proptest generates codec cases for development tests.
 Run `cargo test -p chio-tee-frame` and
 `cargo test -p chio-tee-frame --doc`.
 Schema unit tests cover field patterns, invalid dates, reason gates, valid
-signatures, tampered signed fields, and wrong keys. Codec unit tests cover
+signatures, tampered signed fields, wrong keys, and keys pinned for another
+role. Codec unit tests cover
 bounded/ambiguous input. Property tests exercise frame round trips and verdict
-combinations. The README example signs and verifies one fixture frame locally.
+combinations.
 
 [README](README.md) | [Serialization](../../../spec/PROTOCOL.md#41-canonical-json)

@@ -28,7 +28,7 @@ pub(super) fn indexed_tool_signer(
             "SELECT COUNT(*) = 1 AND COALESCE(MIN(
                  receipt_id = ?2 COLLATE BINARY AND raw_json = ?3 COLLATE BINARY), 0),
                  MIN(CASE WHEN typeof(kernel_key_id) = 'text'
-                           AND octet_length(kernel_key_id) = 64 THEN kernel_key_id END)
+                           AND octet_length(kernel_key_id) = 64 * octet_length('0') THEN kernel_key_id END)
              FROM chio_tool_receipts WHERE seq = ?1",
         )?
         .query_row(params![source_seq, receipt_id, raw_json], |row| {

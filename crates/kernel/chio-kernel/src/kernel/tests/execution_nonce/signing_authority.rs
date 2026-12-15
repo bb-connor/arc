@@ -71,9 +71,7 @@ fn reconcile_is_authoritative() {
 
 fn ordinary_allow_nonce_is_signed() {
     let (kernel, agent_kp, scope, _cfg) = kernel_with_nonce();
-    let cap = kernel
-        .issue_capability(&agent_kp.public_key(), scope, 3600)
-        .unwrap();
+    let cap = make_pinned_capability(&kernel, &agent_kp, scope, 3600);
     let request = make_request("req-signer-allow", &cap, "read_file", "srv-a");
     let snapshot = kernel.authority_snapshot();
     let receipt_key = selected_receipt_key(&snapshot);
@@ -104,9 +102,7 @@ fn monetary_completion_nonce_is_signed() {
         Box::new(InMemoryExecutionNonceStore::from_config(&cfg)),
     );
     let grant = make_monetary_grant("cost-srv", "compute", 100, 1000, "USD");
-    let cap = kernel
-        .issue_capability(&agent_kp.public_key(), make_scope(vec![grant]), 3600)
-        .unwrap();
+    let cap = make_pinned_capability(&kernel, &agent_kp, make_scope(vec![grant]), 3600);
     let request = reserve_request("req-signer-monetary", &cap, &agent_kp);
     let snapshot = kernel.authority_snapshot();
     let receipt_key = selected_receipt_key(&snapshot);
@@ -121,9 +117,7 @@ fn monetary_completion_nonce_is_signed() {
 fn strict_presented_nonce_is_admitted() {
     let (mut kernel, agent_kp, scope, cfg) = kernel_with_nonce();
     install_strict_nonce_store(&mut kernel);
-    let cap = kernel
-        .issue_capability(&agent_kp.public_key(), scope, 3600)
-        .unwrap();
+    let cap = make_pinned_capability(&kernel, &agent_kp, scope, 3600);
     let mut request = make_request("req-signer-strict", &cap, "read_file", "srv-a");
     let snapshot = kernel.authority_snapshot();
     let nonce = mint_nonce_for_request(&snapshot, &cap, &request, &cfg);
@@ -196,9 +190,7 @@ impl ReservationKeys {
         install_strict_nonce_store(&mut kernel);
         let subject = make_keypair();
         let grant = make_monetary_grant("cost-srv", "compute", 100, 150, "USD");
-        let cap = kernel
-            .issue_capability(&subject.public_key(), make_scope(vec![grant]), 3600)
-            .unwrap();
+        let cap = make_pinned_capability(&kernel, &subject, make_scope(vec![grant]), 3600);
         let request = reserve_request("req-original-reservation", &cap, &subject);
         let response = kernel.reserve_local_mediated_call(&request).unwrap();
         assert_eq!(response.verdict, Verdict::Allow);
@@ -290,9 +282,17 @@ fn reconcile_by_nonce_rejects_receipt_signature_and_substituted_dispatch_body() 
         .verify_signature(&keys.receipt.public_key())
         .unwrap());
     assert_eq!(result.receipt.subject, Some(request.capability.subject));
-    assert!(kernel
-        .reconcile_reserved_authorization_by_nonce(&nonce, &request.arguments, &measured_cost())
-        .is_err());
+    // The successful reconcile removed the reservation, so a replay of the
+    // original nonce finds nothing to settle.
+    assert!(matches!(
+        kernel.reconcile_reserved_authorization_by_nonce(
+            &nonce,
+            &request.arguments,
+            &measured_cost()
+        ),
+        Err(KernelError::Internal(detail))
+            if detail == "execution nonce lacks its original mediated reservation"
+    ));
 }
 
 #[test]
@@ -350,9 +350,7 @@ fn reconcile_by_nonce_capacity_refusal_releases_only_the_unissued_hold() {
     );
     let subject = make_keypair();
     let grant = make_monetary_grant("cost-srv", "compute", 100, 300, "USD");
-    let cap = kernel
-        .issue_capability(&subject.public_key(), make_scope(vec![grant]), 3600)
-        .unwrap();
+    let cap = make_pinned_capability(&kernel, &subject, make_scope(vec![grant]), 3600);
     let first = reserve_request("req-capacity-one", &cap, &subject);
     let second = reserve_request("req-capacity-two", &cap, &subject);
     let nonce = *kernel

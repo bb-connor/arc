@@ -3,7 +3,7 @@
 use super::*;
 use crate::approval::{
     ApprovalDecision, ApprovalFilter, ApprovalRequest, ApprovalReservation,
-    ApprovalReservationCommitOutcome, ApprovalReservationCreateOutcome, ApprovalReservationMember,
+    ApprovalReservationCommitOutcome, ApprovalReservationInsertOutcome, ApprovalReservationMember,
     ApprovalSetReservationInput, ApprovalStore, ApprovalStoreError, ApprovalStoreProfile,
     InMemoryApprovalStore, ResolvedApproval,
 };
@@ -249,7 +249,7 @@ impl ApprovalStore for DurableApprovals {
         &self,
         operation_id: &str,
         approval_set: &ApprovalSetReservationInput,
-    ) -> Result<ApprovalReservationCreateOutcome, ApprovalStoreError> {
+    ) -> Result<ApprovalReservationInsertOutcome, ApprovalStoreError> {
         let mut reservations = self
             .reservations
             .lock()
@@ -260,7 +260,7 @@ impl ApprovalStore for DurableApprovals {
                     "reservation {operation_id} is bound to another approval set"
                 )));
             }
-            return Ok(ApprovalReservationCreateOutcome::Existing(existing.clone()));
+            return Ok(ApprovalReservationInsertOutcome::Existing(existing.clone()));
         }
         let reserved = ApprovalReservation::from_persisted_parts(
             operation_id.into(),
@@ -268,7 +268,7 @@ impl ApprovalStore for DurableApprovals {
             ReplayReservationState::Reserved,
         )?;
         reservations.insert(operation_id.into(), reserved.clone());
-        Ok(ApprovalReservationCreateOutcome::Created(reserved))
+        Ok(ApprovalReservationInsertOutcome::Created(reserved))
     }
     fn commit_approval_reservation(
         &self,
@@ -335,11 +335,11 @@ fn approval_retries_require_the_original_operation_and_exact_set() -> TestResult
     let reserved = ApprovalReservation::new(id.clone(), set.clone())?;
     assert!(matches!(
         approvals.reserve_approval_set(&id, &set)?,
-        ApprovalReservationCreateOutcome::Created(row) if row == reserved
+        ApprovalReservationInsertOutcome::Created(row) if row == reserved
     ));
     assert!(matches!(
         approvals.reserve_approval_set(&id, &set)?,
-        ApprovalReservationCreateOutcome::Existing(row) if row == reserved
+        ApprovalReservationInsertOutcome::Existing(row) if row == reserved
     ));
     for changed in &substitutions {
         assert!(matches!(
@@ -364,7 +364,7 @@ fn approval_retries_require_the_original_operation_and_exact_set() -> TestResult
     ));
     assert!(matches!(
         approvals.reserve_approval_set(&id, &set)?,
-        ApprovalReservationCreateOutcome::Existing(row) if row == committed
+        ApprovalReservationInsertOutcome::Existing(row) if row == committed
     ));
     let recovery = CommittedApproval::new(&id, set.clone())?;
     assert!(!recovery.supports_classified_approval_reservations());
@@ -603,7 +603,7 @@ impl Harness {
         self.kernel
             .journal_active_response_operation_anchor(&prepared, anchor, &approval_set)
             .map_err(|_| "active-response anchor journal")?;
-        let ApprovalReservationCreateOutcome::Created(created) = self
+        let ApprovalReservationInsertOutcome::Created(created) = self
             .approvals
             .reserve_approval_set(prepared.operation_id(), &approval_set)?
         else {

@@ -59,7 +59,7 @@ fn exact_cancellation_checks_the_entire_set_before_applying_or_replaying() -> Te
     let reserved = ApprovalReservation::new(id.clone(), set.clone())?;
     assert_eq!(
         store.reserve_approval_set(&id, &set)?,
-        ApprovalReservationCreateOutcome::Created(reserved.clone())
+        ApprovalReservationInsertOutcome::Created(reserved.clone())
     );
     assert_mismatches_refused(&store, &reserved)?;
 

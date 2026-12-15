@@ -2,7 +2,7 @@
 //! every recovery pass before refusing cleanup that another lease holder owns.
 use super::*;
 use chio_kernel::approval::{
-    ApprovalReservationCreateOutcome, ApprovalReservationMember, ApprovalSetReservationInput,
+    ApprovalReservationInsertOutcome, ApprovalReservationMember, ApprovalSetReservationInput,
 };
 use chio_kernel::security_admission_operation::{
     AdmissionCleanupAction, AdmissionCleanupActionClaimOutcome,
@@ -16,28 +16,16 @@ const ACTIVE_RESPONSE_APPROVAL_CLEANUP_SCHEMA: &str =
     "chio.admission-cleanup.active-response-approval.v1";
 
 fn cold_kernel(fixture: &RealAdapterFixture) -> ChioKernel {
-    let kernel = ChioKernel::new_with_clock(
-        KernelConfig {
-            keypair: fixture.operator_authority.clone(),
-            ca_public_keys: Vec::new(),
-            max_delegation_depth: 5,
-            policy_hash: hex::encode(fixture.plan.response_plan().policy_hash.as_bytes()),
-            allow_sampling: false,
-            allow_sampling_tool_use: false,
-            allow_elicitation: false,
-            max_stream_duration_secs: DEFAULT_MAX_STREAM_DURATION_SECS,
-            max_stream_total_bytes: DEFAULT_MAX_STREAM_TOTAL_BYTES,
-            require_web3_evidence: false,
-            allow_ephemeral_receipt_log: true,
-            allow_ephemeral_revocation_store: true,
-            checkpoint_batch_size: DEFAULT_CHECKPOINT_BATCH_SIZE,
-            retention_config: None,
-            memory_budget: MemoryBudgetConfig::defaults(),
-            deadlines: chio_kernel::HotPathDeadlineConfig::default(),
-        },
-        chio_test_support::clock::clock(),
-    );
-    kernel
+    let config = kernel_fixture::kernel_config(&KernelInputs {
+        response_plan: fixture.plan.response_plan(),
+        threshold_requirement: &fixture.threshold_requirement,
+        finding: &fixture.finding,
+        operator_authority: fixture.operator_authority.public_key(),
+        threshold_policy_authority: fixture.threshold_policy_authority.public_key(),
+    })
+    .unwrap_or_else(|error| panic!("cold kernel config: {error}"));
+    ChioKernel::new_with_clock(config, chio_test_support::clock::clock())
+        .unwrap_or_else(|error| panic!("cold kernel: {error}"))
 }
 
 fn cold_publication(
@@ -62,14 +50,14 @@ fn cold_publication(
         admission_operation_store: fixture.runtime.admission_operations.clone(),
         approval_store: fixture.runtime.approvals.clone(),
         budget_store: Arc::clone(budgets),
-        finding_authority: Arc::new(TestFindingAuthority::new(std::slice::from_ref(
+        finding_authority: Arc::new(FixtureFindingAuthority::new(std::slice::from_ref(
             &fixture.finding,
         ))),
         executor_authority: fixture.runtime.executor.clone(),
-        capability_issuance_admission_authority: Arc::new(RealAdapterIssuanceAuthority),
+        capability_issuance_admission_authority: Arc::new(kernel_fixture::FixtureIssuanceAuthority),
         threshold_policy_authorities: vec![fixture.threshold_policy_authority.public_key()],
         guards: Vec::new(),
-        pre_dispatch_hook: Arc::new(RealAdapterPreDispatch),
+        pre_dispatch_hook: Arc::new(kernel_fixture::FixturePreDispatch),
         post_invocation_pipeline: chio_kernel::PostInvocationPipeline::new(),
     }
 }
@@ -146,7 +134,7 @@ fn seed_reserved_operation(
         matches!(&created, AdmissionCleanupActionCreateOutcome::Created(action) if *action == anchor),
         "{created:?}"
     );
-    let ApprovalReservationCreateOutcome::Created(reservation) = fixture
+    let ApprovalReservationInsertOutcome::Created(reservation) = fixture
         .runtime
         .approvals
         .reserve_approval_set(operation.operation_id(), &approval_set)
@@ -244,7 +232,8 @@ fn cold_publication_recovers_healthy_rows_before_refusing_a_busy_cleanup_lease()
         SqliteBudgetStore::open(&fixture.paths.budgets)
             .unwrap_or_else(|error| panic!("open cold budget store: {error}")),
     );
-    let started_at_secs = real_adapter_now_unix_seconds() + 1;
+    let started_at_secs =
+        kernel_fixture::now_unix_seconds().unwrap_or_else(|error| panic!("clock: {error}")) + 1;
     let started_at_ms = started_at_secs * 1_000;
     let lease_deadline = started_at_ms + CLEANUP_LEASE_MS;
     let _started = chio_test_support::clock::scope_unix_secs(started_at_secs);

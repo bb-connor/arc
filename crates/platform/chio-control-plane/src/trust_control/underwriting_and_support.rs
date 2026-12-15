@@ -39,7 +39,7 @@ pub(crate) fn latest_credit_facility_snapshot(
                 .as_ref()
                 .map(|terms| terms.credit_limit.clone()),
             supersedes_facility_id: row.facility.body.supersedes_facility_id,
-            signer: row.facility.signer.clone(),
+            signer: row.facility.signer,
         }))
 }
 
@@ -1502,8 +1502,64 @@ mod behavioral_signing_custody_tests;
 #[cfg(test)]
 mod underwriting_and_support_tests {
     use super::*;
-
+    use chio_core::crypto::AuthorityRole;
     use chio_test_support::prelude::*;
+
+    /// The Receipt key the minimal service config enrolls.
+    const RECEIPT_SEED: u8 = 71;
+    /// The Capability head of the SQLite authority a test installs. It is
+    /// disjoint from the Receipt key, the test kernel key (41) and the
+    /// TrustServiceAttestation key (88).
+    const CAPABILITY_SEED: u8 = 72;
+
+    fn underwriting_query() -> UnderwritingPolicyInputQuery {
+        UnderwritingPolicyInputQuery {
+            capability_id: Some("cap-underwriting-read".into()),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn behavioral_feed_signs_with_the_attestation_key_not_the_capability_head() {
+        let directory = chio_test_support::private_tempdir().test_unwrap();
+        let (mut config, _, store) = minimal_trust_service_config(directory.path());
+        let _kernel = crate::issuance::test_authority_head::install_single_key_authority(
+            &mut config,
+            &directory.path().join("authority.sqlite3"),
+            crate::test_keys::keypair(CAPABILITY_SEED),
+            chio_test_support::clock::clock(),
+            chio_test_support::clock::unix_seconds(),
+        )
+        .test_unwrap();
+        let attestation = crate::test_keys::tsa_signer();
+        let feed = super::super::reports::build_signed_behavioral_feed(
+            &store,
+            None,
+            &ExportSigners::new(Some(&attestation), config.capability_issuance.as_deref()),
+            &BehavioralFeedQuery {
+                read_context: Some(chio_kernel::ReceiptReadContext::admin_service()),
+                ..BehavioralFeedQuery::default()
+            },
+            &config.receipt_trust,
+        )
+        .test_unwrap();
+        assert_eq!(
+            feed.signer,
+            crate::test_keys::key_id(crate::test_keys::TSA_SEED)
+        );
+        // The Capability head, pinned for the feed role, does not resolve
+        // the feed signer.
+        let capability_pins = crate::test_keys::pins(&[(
+            AuthorityRole::TrustServiceAttestation,
+            CAPABILITY_SEED,
+        )]);
+        assert!(feed.clone().verify(&capability_pins).is_err());
+        let attestation_pins = crate::test_keys::pins(&[(
+            AuthorityRole::TrustServiceAttestation,
+            crate::test_keys::TSA_SEED,
+        )]);
+        feed.verify(&attestation_pins).test_unwrap();
+    }
 
     #[test]
     fn underwriting_compliance_evidence_rejects_subject_mismatch() {
@@ -1550,18 +1606,17 @@ mod underwriting_and_support_tests {
         assert!(error.contains("compliance report subject mismatch"));
     }
 
-    fn minimal_trust_service_config(
+    pub(super) fn minimal_trust_service_config(
         directory: &std::path::Path,
     ) -> (
         TrustServiceConfig,
         chio_kernel::receipt_store::ReceiptTrustController,
         SqliteReceiptStore,
     ) {
-        use chio_core::crypto::AuthorityRole;
         use chio_kernel::receipt_store::{ReceiptTrustController, TrustedKernelKeys};
 
-        let key = crate::test_keys::public_key(71);
-        let pins = crate::test_keys::pins(&[(AuthorityRole::Receipt, 71)]);
+        let key = crate::test_keys::public_key(RECEIPT_SEED);
+        let pins = crate::test_keys::pins(&[(AuthorityRole::Receipt, RECEIPT_SEED)]);
         let (controller, receipt_trust) =
             ReceiptTrustController::new(TrustedKernelKeys::new([key], &pins).test_unwrap());
         let path = directory.join("receipts.sqlite3");
@@ -1649,33 +1704,23 @@ mod underwriting_and_support_tests {
     }
 
     #[test]
-    fn a_missing_attestation_signer_leaves_the_receipt_selection_current() {
-        let directory = chio_test_support::private_tempdir().test_unwrap();
-        let (config, _, store) = minimal_trust_service_config(directory.path());
-        let selection = ReportReceiptTrust::select(&store, &config.receipt_trust).test_unwrap();
-        let feed_error = super::super::reports::build_signed_behavioral_feed(
-            &store,
-            None,
-            &ExportSigners::new(None, None),
-            &BehavioralFeedQuery {
-                read_context: Some(chio_kernel::ReceiptReadContext::admin_service()),
-                ..BehavioralFeedQuery::default()
-            },
-            &config.receipt_trust,
-        )
-        .err()
-        .test_unwrap();
-        assert!(feed_error
-            .to_string()
-            .contains(TRUST_SERVICE_ATTESTATION_UNAVAILABLE));
-        selection.current().test_unwrap();
-    }
-
-    #[test]
     fn signing_authority_cannot_replace_withdrawn_receipt_enrollment() {
         let directory = chio_test_support::private_tempdir().test_unwrap();
         let (config, controller, store) = minimal_trust_service_config(directory.path());
         let attestation = crate::test_keys::tsa_signer();
+        let signed = build_signed_underwriting_policy_input(
+            &store,
+            None,
+            &ExportSigners::new(Some(&attestation), None),
+            None,
+            &underwriting_query(),
+            &config.receipt_trust,
+        )
+        .test_unwrap();
+        assert_eq!(
+            signed.signer,
+            crate::test_keys::key_id(crate::test_keys::TSA_SEED)
+        );
 
         let selected = ReportReceiptTrust::select(&store, &config.receipt_trust).test_unwrap();
         controller.withdraw().test_unwrap();
@@ -1688,14 +1733,69 @@ mod underwriting_and_support_tests {
             None,
             &ExportSigners::new(Some(&attestation), None),
             None,
-            &UnderwritingPolicyInputQuery {
-                capability_id: Some("cap-underwriting-read".into()),
-                ..Default::default()
-            },
+            &underwriting_query(),
             &config.receipt_trust,
         )
         .err()
         .test_unwrap();
         assert!(error.to_string().contains("TrustedKernelSetEmpty"));
+    }
+
+    #[test]
+    fn enrolled_receipt_keys_do_not_mask_malformed_signing_custody() {
+        let directory = chio_test_support::private_tempdir().test_unwrap();
+        let (mut config, _, store) = minimal_trust_service_config(directory.path());
+        let path = directory.path().join("bad.seed");
+        crate::write_private_file_atomically(&path, b"invalid-seed").test_unwrap();
+        config.trust_service_attestation_seed_path = Some(path);
+        let selection = ReportReceiptTrust::select(&store, &config.receipt_trust).test_unwrap();
+        let error = super::super::attestation_import_signers::load_attestation_signer(&config)
+            .err()
+            .test_unwrap();
+        assert!(!error.to_string().is_empty());
+        // A refused attestation seed leaves the service without an
+        // attestation signer, so the export refuses rather than signing
+        // under another key.
+        let report_error = build_signed_underwriting_policy_input(
+            &store,
+            None,
+            &ExportSigners::new(None, None),
+            None,
+            &underwriting_query(),
+            &config.receipt_trust,
+        )
+        .err()
+        .test_unwrap();
+        assert!(report_error
+            .to_string()
+            .contains(TRUST_SERVICE_ATTESTATION_UNAVAILABLE));
+        selection.current().test_unwrap();
+    }
+
+    #[test]
+    fn enrolled_receipt_keys_do_not_override_dual_signing_sources() {
+        let directory = chio_test_support::private_tempdir().test_unwrap();
+        let (mut config, _, store) = minimal_trust_service_config(directory.path());
+        let custody = chio_test_support::private_tempdir().test_unwrap();
+        let seed = custody.path().join("authority.seed");
+        let database = custody.path().join("authority.sqlite3");
+        config.authority_seed_path = Some(seed.clone());
+        config.authority_db_path = Some(database.clone());
+        // Neither Capability custody source substitutes for the absent
+        // attestation signer, and neither is created.
+        let error = build_signed_underwriting_policy_input(
+            &store,
+            None,
+            &ExportSigners::new(None, None),
+            None,
+            &underwriting_query(),
+            &config.receipt_trust,
+        )
+        .err()
+        .test_unwrap();
+        assert!(error
+            .to_string()
+            .contains(TRUST_SERVICE_ATTESTATION_UNAVAILABLE));
+        assert!(!seed.exists() && !database.exists());
     }
 }

@@ -1,4 +1,5 @@
 use super::*;
+use chio_kernel::admission_operation::{AdmissionOperationStoreError, AdmissionRecoveryError};
 
 #[test]
 fn committed_dpop_survives_kernel_reopen_and_rejects_a_fresh_signature_for_the_spent_nonce(
@@ -41,6 +42,7 @@ fn committed_dpop_survives_kernel_reopen_and_rejects_a_fresh_signature_for_the_s
         _clock: Some(_clock),
     };
     let mut kernel = kernel(&fixture, signer, &origins)?;
+    crate::test_authority::pin_capability_scope(&kernel, &policy_scope(&[2]))?;
     kernel.set_operation_owned_dpop_authority(domain)?;
     kernel.register_tool_server(Box::new(Server(calls.clone())));
     assert_eq!(kernel.reconcile_durable_admission_startup()?, 0);
@@ -74,8 +76,9 @@ fn committed_dpop_survives_kernel_reopen_and_rejects_a_fresh_signature_for_the_s
 }
 
 #[test]
-fn startup_releases_expired_pre_dispatch_dpop_without_recreating_the_source() -> AnchoredTestResult
-{
+/// A claim written through the store port has no retained original. Startup
+/// recovery refuses it as fenced and leaves its custody untouched.
+fn startup_refuses_expired_pre_dispatch_dpop_without_a_retained_original() -> AnchoredTestResult {
     for phase in [
         DpopReplayClaimPhase::NoncePreflight,
         DpopReplayClaimPhase::Dispatch,
@@ -92,10 +95,14 @@ fn startup_releases_expired_pre_dispatch_dpop_without_recreating_the_source() ->
         )?;
         let expires = credential.valid_through_unix_secs()? + 1;
         let intent = candidate(&operation, "owned", credential, phase)?;
-        let (operation, reference) =
-            fixture
-                .store
-                .claim_dpop_replay(&operation, &lease, &intent, now_ms())?;
+        let (operation, _) = fixture
+            .store
+            .claim_dpop_replay(&operation, &lease, &intent, now_ms())?;
+        let claimed = fixture.store.load_dpop_replay_claim_history(
+            operation.binding().operation_id(),
+            &fixture.fence,
+            now_ms(),
+        )?;
         drop(source);
         let Fixture {
             _temp,
@@ -123,28 +130,19 @@ fn startup_releases_expired_pre_dispatch_dpop_without_recreating_the_source() ->
             super::super::super::super::retained_request::original_signer()?,
             &chio_kernel::test_support::RetainedTestOrigins::new(),
         )?;
-        // Startup cleans historical custody before any fresh serving profile
-        // is selected. It cannot treat that history as a new proof or permit.
-        assert_eq!(kernel.reconcile_durable_admission_startup()?, 1);
-        assert_eq!(kernel.reconcile_recoverable_admissions()?, 0);
-        let (operation, history) = fixture
-            .store
-            .load_dpop_replay_claim_history(
+        let refusal = kernel.reconcile_durable_admission_startup();
+        assert!(
+            matches!(&refusal, Err(chio_kernel::KernelError::AdmissionRecovery(failure))
+                if matches!(**failure, AdmissionRecoveryError::Store(AdmissionOperationStoreError::Fenced))),
+            "{refusal:?}"
+        );
+        assert_eq!(
+            fixture.store.load_dpop_replay_claim_history(
                 operation.binding().operation_id(),
                 &fixture.fence,
                 expires * 1000,
-            )?
-            .ok_or("history absent")?;
-        assert_eq!(
-            operation.state(),
-            AdmissionOperationState::CompensatedBeforeDispatch
-        );
-        assert_eq!(history.len(), 1);
-        assert_eq!(history[0].reference, reference);
-        assert_eq!(history[0].intent, intent);
-        assert_eq!(
-            history[0].disposition,
-            DpopReplayClaimDisposition::ReleasedBeforeDispatch
+            )?,
+            claimed
         );
     }
     Ok(())

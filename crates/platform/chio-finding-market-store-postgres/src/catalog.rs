@@ -385,7 +385,7 @@ impl PostgresFindingMarketStore {
         self.append_typed_artifact(
             tenant,
             &artifact.body.admission_id,
-            &HostedMarketDomainArtifact::Admission(artifact.clone()),
+            &HostedMarketDomainArtifact::Admission(Box::new(artifact.clone())),
             write,
         )
         .await

@@ -179,12 +179,11 @@ fn checkpoint_predecessor_is_typed_constrained_and_checked_on_read() -> TestResu
     let directory = tempfile::tempdir()?;
     let path = directory.path().join("receipt.db");
     let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
-    let key = receipt_test_keypair();
     for index in 0..2 {
         store.append_chio_receipt_returning_seq(&sample_receipt_with_id(&format!(
             "checkpoint-{index}"
         )))?;
-        store.create_next_receipt_checkpoint(1, checkpoint_signer(&checkpoint_role_signer_for(&key)))?;
+        store.create_next_receipt_checkpoint(1, checkpoint_signer(&checkpoint_role_signer()))?;
     }
     let connection = Connection::open(&path)?;
     let checkpoints = load_all_persisted_checkpoint_rows(&connection)?;

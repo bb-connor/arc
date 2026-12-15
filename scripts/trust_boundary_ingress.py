@@ -260,6 +260,13 @@ def check(root, census, files, contracts, blank_noise):
     for path, entry in dispositions.items():
         if not entry.get("semantics") or not entry.get("remaining_risk"):
             errors.append(f"response/alternate-format disposition is incomplete: {path}")
+        # A false-positive exemption covers only its pinned call sites, not the file.
+        pinned = entry.get("call_sites")
+        if pinned is not None:
+            observed = sorted(row for row in census.get(path, [])
+                              if "::format-" in row or "::http-response-json::" in row)
+            if not pinned or observed != sorted(pinned):
+                errors.append(f"response/alternate-format pinned call sites changed: {path}")
     return sorted(set(errors))
 
 

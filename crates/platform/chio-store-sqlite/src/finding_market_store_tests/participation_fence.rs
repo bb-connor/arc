@@ -14,7 +14,6 @@ pub(super) fn activate_participation_admission(
     );
     let backing = backing_body(finding_id, "vault:participation-fence");
     let backing_envelope = envelope_string(&backing, &keypair(21));
-    let backing_sha256 = chio_core::sha256_hex(backing_envelope.as_bytes());
     fixture
         .store
         .register_allocation(&backing_envelope, &backing, NOW)
@@ -41,7 +40,7 @@ pub(super) fn activate_participation_admission(
         finding_id,
         &chio_core::sha256_hex(artifact.as_bytes()),
         &backing,
-        &backing_sha256,
+        &backing_envelope,
     );
     let envelope = envelope_string(&admission, &keypair(31));
     fixture
@@ -64,7 +63,6 @@ fn participation_fee_intent_rejects_a_superseded_admission_snapshot() {
 
     let second_backing = backing_body(&finding_id, "vault:participation-fence-2");
     let second_backing_envelope = envelope_string(&second_backing, &keypair(21));
-    let second_backing_sha256 = chio_core::sha256_hex(second_backing_envelope.as_bytes());
     fixture
         .store
         .register_allocation(&second_backing_envelope, &second_backing, NOW + 1)
@@ -78,7 +76,7 @@ fn participation_fee_intent_rejects_a_superseded_admission_snapshot() {
         &finding_id,
         &chio_core::sha256_hex(artifact.as_bytes()),
         &second_backing,
-        &second_backing_sha256,
+        &second_backing_envelope,
     );
     let second_envelope = envelope_string(&second_admission, &keypair(31));
     fixture

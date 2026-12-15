@@ -65,7 +65,7 @@ pub use active_response_artifact::{
 pub use active_response_committed_recovery::DispatchCommittedActiveResponseResume;
 pub use active_response_coordinator::{
     ActiveResponseAdmissionRequest, AutomaticActiveResponsePermit, FreshActiveResponseCommit,
-    FreshActiveResponsePreparation, FreshAutomaticResponsePreparation,
+    FreshActiveResponseFailure, FreshActiveResponsePreparation, FreshAutomaticResponsePreparation,
     GovernedActiveResponseReservation, OriginalActiveResponseAuthority,
     PreparedActiveResponseAdmission,
 };
@@ -354,6 +354,21 @@ pub trait CapabilityIssuancePolicy: Send + Sync {
         scope: &ChioScope,
         ttl_seconds: u64,
     ) -> Result<(), KernelError>;
+
+    /// Admit a reputation credential for `subject`, valid for
+    /// `validity_seconds`, before it is signed. A credential is not a
+    /// capability: it grants no scope, so a scope-keyed rule can never pass
+    /// it by accident. An error refuses issuance before anything is signed.
+    /// A policy that does not decide credentials refuses them.
+    fn authorize_reputation_credential(
+        &self,
+        _subject: &chio_core::PublicKey,
+        _validity_seconds: u64,
+    ) -> Result<(), KernelError> {
+        Err(KernelError::CapabilityIssuanceDenied(
+            "this issuance policy does not admit reputation credentials".into(),
+        ))
+    }
 }
 
 /// Authoritative security identity and isolation state supplied by a trusted

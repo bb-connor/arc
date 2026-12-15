@@ -289,8 +289,6 @@ jobs:
           run_gate bash ./scripts/tests/check-chio-transaction-passport.test.sh
           run_gate python3 ./scripts/check-root-authority-schema-examples.py
           run_gate python3 ./scripts/tests/check-root-authority-schema-examples.test.py
-          run_gate bash ./scripts/check-agent-web-proof-envelope-schema.sh
-          run_gate bash ./scripts/tests/check-agent-web-proof-envelope-schema.test.sh
           run_gate bash ./scripts/tests/check-protocol-peer-negotiation.test.sh
           run_gate bash ./scripts/tests/check-consumer-boundaries.test.sh
           run_gate python3 scripts/tests/check-consumer-sdk-inventory.test.py

@@ -36,9 +36,7 @@ const PAE: &[u8] = b"DSSEv1 4 type 2 {}";
 
 const TREATY_EPOCH: &str = "chio.treaty-epoch.v1";
 
-/// `chio.bedrock.iam-principals.v1` joins this list in the change after
-/// main registers it, and `chio.weights.model-card.v1` at the body freeze.
-const OPERATOR_CONFIG_SCHEMAS: [&str; 7] = [
+const OPERATOR_CONFIG_SCHEMAS: [&str; 9] = [
     "chio.runtime.verifier-trust-bundle.v1",
     "chio.mcp.cage-launch-policy.v1",
     "chio.root-policy.v1",
@@ -46,6 +44,8 @@ const OPERATOR_CONFIG_SCHEMAS: [&str; 7] = [
     "chio.process.swarm-profile.v1",
     "chio.registry.market-fee-schedule.v1",
     MIGRATION_TRANSITION,
+    "chio.weights.model-card.v1",
+    "chio.bedrock.iam-principals.v1",
 ];
 
 const MIGRATION_TRANSITION: &str = "chio.enterprise-migration-transition.v1";
@@ -99,8 +99,9 @@ const DECISION_AND_MONEY_CAPABILITY_SCHEMAS: [&str; 9] = [
     "chio.underwriting.decision.v1",
 ];
 
-const GOVERNANCE_AUTHORITY_SCHEMAS: [&str; 6] = [
+const GOVERNANCE_AUTHORITY_SCHEMAS: [&str; 7] = [
     "chio.governance-receipt.v1",
+    "chio.federation.governance-ladder-manifest.v1",
     "chio.registry.governance-charter.v1",
     "chio.registry.governance-case.v1",
     "chio.registry.market-penalty.v1",
@@ -1418,16 +1419,16 @@ fn role_table_matches_the_card() {
         (ChannelFunding, 2),
         (ChannelReservation, 1),
         (ChannelReleasePublisher, 1),
-        (Subject, 130),
+        (Subject, 126),
         (QuorumMember, 2),
         (EpochAnchor, 1),
         (SlotAnchor, 1),
         (FederationIdentity, 4),
         (ReleaseBuilder, 1),
-        (GovernanceAuthority, 6),
-        (OperatorConfig, 7),
+        (GovernanceAuthority, 7),
+        (OperatorConfig, 9),
         (SecretBroker, 7),
-        (AttestationAuthority, 3),
+        (AttestationAuthority, 2),
         (ProofBundleIssuer, 2),
         (AuditRunner, 1),
         (TrustServiceAttestation, 25),
@@ -1446,7 +1447,7 @@ fn role_table_matches_the_card() {
         *actual.entry(*role).or_default() += 1;
     }
     assert_eq!(actual, expected);
-    assert_eq!(schema_role_rows().len(), 291);
+    assert_eq!(schema_role_rows().len(), 289);
 }
 
 #[test]
@@ -1727,9 +1728,9 @@ fn role_rows_and_lists_partition_the_registry() {
             unsigned.len(),
             sealed.len()
         ),
-        (291, 2, 0, 66, 49, 2)
+        (289, 2, 0, 64, 49, 2)
     );
-    assert_eq!(registry.len(), 410);
+    assert_eq!(registry.len(), 406);
 }
 
 #[test]
@@ -1985,10 +1986,6 @@ fn migration_transition_key_is_refused_for_key_log_events() {
 #[test]
 fn freeze_tranche_two_finding_ids_leave_subject() {
     for (schema_id, role) in [
-        (
-            "chio.finding.hosted-replication-check.v1",
-            AuthorityRole::AttestationAuthority,
-        ),
         (
             "chio.finding.worker-attested-result.v1",
             AuthorityRole::AttestationAuthority,

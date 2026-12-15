@@ -276,13 +276,13 @@ impl ChioKernel {
         reason: &str,
     ) -> Result<ChioReceipt, KernelError> {
         let request_id = context.request_id.as_str();
-        let tenant = extract_tenant_id_from_auth_context(&entry.auth_context)
-            .filter(|tenant| entry.auth_context.is_authenticated() && !tenant.trim().is_empty())
-            .ok_or_else(|| {
-                KernelError::GuardDenied(
-                    "resource refusal requires an authenticated session tenant".into(),
-                )
-            })?;
+        // Only an authenticated session supplies a tenant. An anonymous
+        // session (for example the local stdio edge) refuses as LocalSystem.
+        let session_tenant = |auth: &crate::SessionAuthContext| {
+            extract_tenant_id_from_auth_context(auth)
+                .filter(|tenant| auth.is_authenticated() && !tenant.trim().is_empty())
+        };
+        let tenant = session_tenant(&entry.auth_context);
         let corroborate = || {
             self.with_session(&context.session_id, |session| {
                 session.validate_context(context)?;
@@ -295,19 +295,14 @@ impl ChioKernel {
                 if entry.session_id != context.session_id
                     || entry.agent_id != context.agent_id
                     || current.session_anchor != entry.session_anchor
-                    || !current.auth_context.is_authenticated()
-                    || extract_tenant_id_from_auth_context(&current.auth_context).as_ref()
-                        != Some(&tenant)
+                    || session_tenant(&current.auth_context) != tenant
                     || lineage.operation_kind != OperationKind::ReadResource
                     || lineage.request_id != context.request_id
                     || lineage.parent_request_id != context.parent_request_id
                     || lineage.session_anchor_id != entry.session_anchor.id()
                     || lineage.auth_epoch != entry.session_anchor.auth_epoch()
                     || lineage.terminal_state.is_some()
-                    || self
-                        .receipt_tenant_id_for_request(Some(request_id))
-                        .as_ref()
-                        != Some(&tenant)
+                    || self.receipt_tenant_id_for_request(Some(request_id)) != tenant
                     || self.receipt_session_anchor_for_request(Some(request_id))
                         != Some(entry.session_anchor.reference())
                 {
@@ -344,7 +339,9 @@ impl ChioKernel {
             canonical_content: receipt_content.canonical_content,
             metadata: self.prepare_refusal_receipt_metadata(
                 snapshot,
-                ReceiptTenant::Authenticated(&tenant),
+                tenant
+                    .as_deref()
+                    .map_or(ReceiptTenant::LocalSystem, ReceiptTenant::Authenticated),
                 request_id,
                 RefusalReceiptMetadata::new(
                     merge_metadata_objects(
@@ -360,7 +357,7 @@ impl ChioKernel {
             )?,
             timestamp: self.read_authority_time()?.as_secs(),
             trust_level: chio_core::receipt::kinds::TrustLevel::default(),
-            tenant_id: Some(tenant.clone()),
+            tenant_id: tenant.clone(),
         };
         // Namespace occupancy and clock callbacks can race an auth refresh.
         corroborate()?;

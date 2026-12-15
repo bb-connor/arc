@@ -174,13 +174,17 @@ fn invocation_context_reaches_nested_flow_dispatch_without_a_wire_capability(
         stream: false,
     }));
     let agent = make_keypair();
-    let cap = make_capability(
+    let cap = make_pinned_capability(
         &kernel,
         &agent,
         make_scope(vec![make_grant("caller-context", "work")]),
         300,
     );
     let session = kernel.open_session(agent.public_key().id().to_hex(), vec![cap.clone()])?;
+    kernel.set_session_auth_context(
+        &session,
+        oauth_auth_with_enterprise_tenant("session-tenant"),
+    )?;
     kernel.activate_session(&session)?;
     let context = make_operation_context(
         &session,

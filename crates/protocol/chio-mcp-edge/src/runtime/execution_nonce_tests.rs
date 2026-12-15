@@ -6,9 +6,9 @@ use chio_core::capability::{
     token::CapabilityToken,
 };
 use chio_core::crypto::Keypair;
+use chio_kernel::test_support::edge;
 use chio_kernel::{
-    ExecutionNonceConfig, InMemoryExecutionNonceStore, KernelConfig, KernelError,
-    ToolServerConnection, Verdict,
+    ExecutionNonceConfig, InMemoryExecutionNonceStore, KernelError, ToolServerConnection, Verdict,
 };
 use chio_manifest::{LatencyHint, ToolDefinition};
 
@@ -39,25 +39,11 @@ impl ToolServerConnection for NonceEchoServer {
 
 fn make_nonce_kernel() -> ChioKernel {
     let keypair = Keypair::generate();
-    let config = KernelConfig {
-        keypair: keypair.clone(),
-        ca_public_keys: vec![],
-        max_delegation_depth: 5,
-        policy_hash: "edge-policy".to_string(),
-        allow_sampling: true,
-        allow_sampling_tool_use: false,
-        allow_elicitation: false,
-        max_stream_duration_secs: chio_kernel::DEFAULT_MAX_STREAM_DURATION_SECS,
-        max_stream_total_bytes: chio_kernel::DEFAULT_MAX_STREAM_TOTAL_BYTES,
-        require_web3_evidence: false,
-        allow_ephemeral_receipt_log: true,
-        allow_ephemeral_revocation_store: true,
-        checkpoint_batch_size: chio_kernel::DEFAULT_CHECKPOINT_BATCH_SIZE,
-        retention_config: None,
-        memory_budget: chio_kernel::MemoryBudgetConfig::defaults(),
-        deadlines: chio_kernel::HotPathDeadlineConfig::default(),
-    };
-    let mut kernel = ChioKernel::new(config);
+    let mut config = edge::test_kernel_config(edge::role_authorities(keypair.clone()).unwrap());
+    config.max_delegation_depth = 5;
+    config.policy_hash = "edge-policy".to_string();
+    config.allow_sampling = true;
+    let mut kernel = ChioKernel::new(config).unwrap();
     kernel.register_tool_server(Box::new(NonceEchoServer));
     let cfg = ExecutionNonceConfig {
         nonce_ttl_secs: 30,
@@ -76,26 +62,26 @@ fn issue_nonce_capability(kernel: &ChioKernel, agent: &Keypair) -> Vec<Capabilit
 }
 
 fn issue_nonce_capability_token(kernel: &ChioKernel, agent: &Keypair) -> CapabilityToken {
-    kernel
-        .issue_capability(
-            &agent.public_key(),
-            ChioScope {
-                grants: vec![ToolGrant {
-                    server_id: "srv".to_string(),
-                    tool_name: "read_file".to_string(),
-                    operations: vec![Operation::Invoke],
-                    constraints: vec![],
-                    max_invocations: None,
-                    max_cost_per_invocation: None,
-                    max_total_cost: None,
-                    dpop_required: None,
-                }],
-                resource_grants: vec![],
-                prompt_grants: vec![],
-            },
-            300,
-        )
-        .unwrap()
+    edge::make_pinned_capability(
+        kernel,
+        &agent.public_key(),
+        ChioScope {
+            grants: vec![ToolGrant {
+                server_id: "srv".to_string(),
+                tool_name: "read_file".to_string(),
+                operations: vec![Operation::Invoke],
+                constraints: vec![],
+                max_invocations: None,
+                max_cost_per_invocation: None,
+                max_total_cost: None,
+                dpop_required: None,
+            }],
+            resource_grants: vec![],
+            prompt_grants: vec![],
+        },
+        300,
+    )
+    .unwrap()
 }
 
 fn make_bridge_nonce_request(kernel: &ChioKernel, agent: &Keypair) -> BridgeMcpToolCallRequest {
@@ -107,7 +93,7 @@ fn make_bridge_nonce_request(kernel: &ChioKernel, agent: &Keypair) -> BridgeMcpT
         server_id: "srv".to_string(),
         tool_name: "read_file".to_string(),
         arguments: json!({}),
-        agent_id: agent.public_key().to_hex(),
+        agent_id: agent.public_key().id().to_hex(),
         execution_nonce: None,
         governed_intent: None,
         approval_token: None,
@@ -144,7 +130,7 @@ fn nonce_manifest() -> ToolManifest {
         }],
         server_tools: Vec::new(),
         required_permissions: None,
-        public_key: Keypair::from_seed(&[7u8; 32]).public_key().to_hex(),
+        signer: Keypair::from_seed(&[7u8; 32]).public_key().id(),
     }
 }
 
@@ -211,7 +197,7 @@ fn tools_call_round_trips_execution_nonce_through_meta() {
             logging_enabled: false,
         },
         kernel,
-        agent.public_key().to_hex(),
+        agent.public_key().id().to_hex(),
         capabilities,
         vec![nonce_manifest()],
     )
