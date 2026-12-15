@@ -49,7 +49,7 @@ fn spawn_start(pin: Option<&PublicKey>) -> Sidecar {
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
     if let Some(pin) = pin {
-        command.args(["--control-authority-public-key", &pin.to_hex()]);
+        command.args(["--control-authority-public-key", &pin.to_text()]);
     }
     let mut sidecar = Sidecar {
         child: command.spawn().expect("spawn chio start"),

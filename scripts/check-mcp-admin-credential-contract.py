@@ -301,12 +301,10 @@ def _validate_shell_surface(root: Path) -> None:
                 "LoadCredential=session-token:/etc/chio/credentials/edge-session-token",
                 "LoadCredential=admin-token:/etc/chio/credentials/edge-admin-token",
                 "LoadCredential=control-token:/etc/chio/credentials/edge-control-token",
-                "LoadCredential=workload-token:/etc/chio/credentials/edge-workload-token",
                 "--credential-env CHIO_AUTH_TOKEN=session-token",
                 "--credential-env CHIO_ADMIN_TOKEN=admin-token",
                 "--credential-env CHIO_CONTROL_TOKEN=control-token",
-                "--credential-env CHIO_REMOTE_AUTHORITY_WORKLOAD_TOKEN=workload-token",
-                "The four bearer roles arrive as credential files",
+                "The three bearer roles arrive as credential files",
             )
             missing = [statement for statement in required if statement not in body]
             if missing:
@@ -321,7 +319,6 @@ ROLE_CREDENTIALS = {
     "CHIO_AUTH_TOKEN": "session-token",
     "CHIO_ADMIN_TOKEN": "admin-token",
     "CHIO_CONTROL_TOKEN": "control-token",
-    "CHIO_REMOTE_AUTHORITY_WORKLOAD_TOKEN": "workload-token",
 }
 
 

@@ -6,9 +6,8 @@ the tenant each credential may act for, the internal listener, and, on
 clustered nodes, the node identity and pinned peers. A request without a
 matching credential, scope, and tenant authority is refused.
 
-Clients send a bearer secret with `--control-token`, `CHIO_CONTROL_TOKEN`, or
-`chio mcp serve-http --remote-authority-workload-token`. That secret is the
-secret of one credential in this file.
+Clients send a bearer secret with `--control-token` or `CHIO_CONTROL_TOKEN`.
+That secret is the secret of one credential in this file.
 
 ## File format
 
@@ -253,8 +252,8 @@ chio trust serve --listen 127.0.0.1:8940 \
   --receipt-db /var/lib/chio/receipts.sqlite3
 ```
 
-The MCP edge then authenticates with `--control-token "$CHIO_CONTROL_TOKEN"`
-and `--remote-authority-workload-token`, operators pass the contents of
+The MCP edge then authenticates with `--control-token "$CHIO_CONTROL_TOKEN"`,
+operators pass the contents of
 `/run/secrets/operator` to `chio trust` commands with `--control-token`, and
 the tenant reader presents the contents of `/run/secrets/tenant-a-reader` as
 its bearer.

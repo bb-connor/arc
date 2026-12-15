@@ -178,7 +178,6 @@ start_live_topology() {
     --listen "127.0.0.1:${WEB3_EVIDENCE_MCP_PORT}" \
     --auth-token "${CHIO_AUTH_TOKEN}" \
     --admin-token "${CHIO_ADMIN_TOKEN}" \
-    --remote-authority-workload-token "${WORKLOAD_TOKEN}" \
     --session-db "${PRIVATE_STATE}/web3-evidence-sessions.sqlite3" \
     --resume-hmac-keyring "$(chio_write_resume_hmac_keyring "${PRIVATE_STATE}/web3-evidence-resume-hmac-keyring.json")" \
     --shared-hosted-owner \
@@ -201,7 +200,6 @@ start_live_topology() {
     --listen "127.0.0.1:${PROVIDER_REVIEW_MCP_PORT}" \
     --auth-token "${CHIO_AUTH_TOKEN}" \
     --admin-token "${CHIO_ADMIN_TOKEN}" \
-    --remote-authority-workload-token "${WORKLOAD_TOKEN}" \
     --session-db "${PRIVATE_STATE}/provider-review-sessions.sqlite3" \
     --resume-hmac-keyring "$(chio_write_resume_hmac_keyring "${PRIVATE_STATE}/provider-review-resume-hmac-keyring.json")" \
     --shared-hosted-owner \
@@ -224,7 +222,6 @@ start_live_topology() {
     --listen "127.0.0.1:${SUBCONTRACTOR_REVIEW_MCP_PORT}" \
     --auth-token "${CHIO_AUTH_TOKEN}" \
     --admin-token "${CHIO_ADMIN_TOKEN}" \
-    --remote-authority-workload-token "${WORKLOAD_TOKEN}" \
     --session-db "${PRIVATE_STATE}/subcontractor-review-sessions.sqlite3" \
     --resume-hmac-keyring "$(chio_write_resume_hmac_keyring "${PRIVATE_STATE}/subcontractor-review-resume-hmac-keyring.json")" \
     --shared-hosted-owner \

@@ -118,10 +118,9 @@ Recommended persistent state:
 - in local-authority mode, `--authority-db <path>` or
   `--authority-seed-file <path>`; do not combine separate `--revocation-db` or
   `--budget-db` stores with the joint `--session-db`
-- in trust-control mode, `--control-url`, the administrative
-  `--control-token`, the distinct `--remote-authority-workload-token`, and the
-  exact `--control-authority-public-key`; provide every additional key in the
-  service trust set with repeated `--control-authority-trusted-public-keys`
+- with a trust-control service, `--control-url` and the administrative
+  `--control-token`; the edge still issues capabilities from its local
+  authority
 
 Optional auth and federation inputs:
 
@@ -331,9 +330,7 @@ curl -s -H "Authorization: Bearer $CHIO_CONTROL_TOKEN" \
      --cage-policy /etc/chio/mcp-cage-policy.json \
      --cage-policy-signer "$CHIO_CAGE_POLICY_SIGNER" \
      --control-url http://127.0.0.1:8940 \
-     --control-authority-public-key "$CHIO_CONTROL_AUTHORITY_PUBLIC_KEY" \
      --admin-token "$CHIO_ADMIN_TOKEN" \
-     --remote-authority-workload-token "$CHIO_REMOTE_AUTHORITY_WORKLOAD_TOKEN" \
      --session-db /var/lib/chio/edge-sessions.sqlite3 \
      --resume-hmac-keyring /etc/chio/edge-resume-hmac-keyring.json \
      -- \
@@ -452,25 +449,16 @@ tag/publication.
 
 ## 4. Key Rotation Procedures
 
-### Remote authority keys
+### Trust-control authority keys
 
-Authority pins are exact by design. An edge does not automatically trust a new
-current key just because trust-control reports it.
-
-1. Read and archive `/v1/authority` with a deployment-kind credential holding
-   `authority:read`, such as the edge's `authority-workload` credential.
+1. Read and archive `/v1/authority` with a credential holding
+   `authority:read`.
 2. Rotate the authority with the `operator` credential (`authority:admin`).
-3. Drain each edge. Existing cached capabilities can remain usable until their
-   normal expiry or revocation, but new issuance fails closed while the edge's
-   current-key pin is stale.
-4. Set `--control-authority-public-key` to the new current key and provide the
-   complete remaining historical trust set with repeated
-   `--control-authority-trusted-public-keys` flags.
-5. Restart the edge and verify `/admin/health`, initialize a new session, and
-   confirm its capability issuer is the new key.
+3. Update `--control-authority-public-key` (pk1) on every `start` or
+   `api protect` sidecar that trusts the service's issuer, and restart it.
 
-Do not remove a historical authority key until every capability it issued is
-outside its validity and recovery window.
+Hosted MCP edges issue capabilities from their own local authority, so a
+trust-control rotation changes no edge configuration.
 
 When trust-control reports `enterprise_keyring`, step 2 performs a witnessed
 rotation. It writes a crash-safe pending seed handoff, appends and checkpoints

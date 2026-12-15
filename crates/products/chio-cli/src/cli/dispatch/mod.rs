@@ -5,9 +5,9 @@ mod attest;
 mod certify_cert;
 mod did_passport;
 mod federation;
-mod key;
 #[path = "finding.rs"]
 mod finding_cmd;
+mod key;
 #[path = "lineage.rs"]
 mod lineage_cmd;
 #[path = "market.rs"]
@@ -36,8 +36,8 @@ use api_mcp::{dispatch_api, dispatch_mcp};
 use certify_cert::{dispatch_cert, dispatch_certify};
 use did_passport::{dispatch_did, dispatch_passport};
 use finding_cmd::dispatch_finding;
-pub(crate) use output::write_cli_error;
 use key::dispatch_key;
+pub(crate) use output::write_cli_error;
 use pki::dispatch_pki;
 use policy_analysis::dispatch_policy;
 use proof::dispatch_proof;
@@ -202,7 +202,6 @@ pub(crate) fn run() {
     let control_internal_url = cli.control_internal_url.clone();
     let control_token = cli.control_token.clone();
     let control_authority_public_key = cli.control_authority_public_key.clone();
-    let control_authority_trusted_public_keys = cli.control_authority_trusted_public_keys.clone();
     let json_output = cli.json_output();
 
     init_redacted_tracing();
@@ -294,8 +293,6 @@ pub(crate) fn run() {
             control_url,
             control_internal_url,
             control_token,
-            control_authority_public_key,
-            control_authority_trusted_public_keys,
         ),
         Commands::Trust { command } => dispatch_trust(
             command,
