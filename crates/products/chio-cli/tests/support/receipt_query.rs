@@ -411,6 +411,29 @@ pub(crate) fn write_trust_service_authority_seed(receipt_db_path: &Path) -> Path
     authority_seed_path
 }
 
+/// `trust serve` has no Capability issuance source, so it refuses every
+/// Capability-role export with CAPABILITY_AUTHORITY_UNAVAILABLE. This is a known
+/// gap until the service is wired to the enrolled Capability head.
+pub(crate) fn assert_capability_export_refused(
+    response: reqwest::blocking::Response,
+    schema: &str,
+) {
+    assert_eq!(response.status(), reqwest::StatusCode::SERVICE_UNAVAILABLE);
+    let body: serde_json::Value = response
+        .json()
+        .test_expect("parse capability export refusal");
+    assert_eq!(
+        body,
+        serde_json::json!({
+            "error": format!(
+                "trust-control Capability authority is unavailable for verification: \
+                 {schema} is signed by the enrolled Capability head: \
+                 this service has no Capability issuance source"
+            )
+        })
+    );
+}
+
 /// `trust serve` arguments enrolling the test kernel's Receipt key, the key
 /// every support receipt maker signs with.
 pub(crate) fn trusted_receipt_key_args() -> Vec<String> {
