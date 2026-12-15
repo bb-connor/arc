@@ -1,8 +1,18 @@
 //! Only the pending governed admission can enter this path. The portable
 //! reservation and durable binding are projections of a single live owner.
+use super::super::recovery::is_definitively_never_committed;
 use super::*;
-use chio_kernel::{FreshActiveResponseCommit, FreshActiveResponsePreparation};
+use chio_kernel::{
+    FreshActiveResponseCommit, FreshActiveResponseFailure, FreshActiveResponsePreparation,
+};
 use std::sync::OnceLock;
+
+/// Cancellation reason recorded when a transient commit failure hands the
+/// owner back. It distinguishes the compensation from an operator cancel.
+const TRANSIENT_COMMIT_FAILURE: &str = "transient_commit_failure";
+
+/// Cancellation reason recorded when the prepared response was not published.
+const UNPUBLISHED_PREPARATION: &str = "durable response preparation was not published";
 
 // The portable port borrows its verifier and returns only a projection. Move
 // the kernel phase through it exactly once, even on refusal or reentry.
@@ -36,11 +46,25 @@ impl<I, O> Transfer<I, O> {
         Ok(projection)
     }
 
+    // The kernel hands the owner back when a failed phase left both durable
+    // rows exactly reserved. Hold it again for the exact retry or cancel.
+    fn restore(&self, input: I) -> PortResult<()> {
+        let mut slot = self.input.lock().map_err(|_| PortError::unavailable())?;
+        if slot.is_some() || self.output.get().is_some() {
+            return Err(PortError::integrity_failure());
+        }
+        *slot = Some(input);
+        Ok(())
+    }
+
+    fn holds_input(&self) -> bool {
+        self.input.lock().is_ok_and(|input| input.is_some())
+    }
+
     // A facade refusal can be terminal only if it never entered the
     // kernel. An equal existing row cannot prove who created it.
     fn reservation_failure(&self, error: PortError) -> PortError {
-        let unstarted = self.input.lock().is_ok_and(|input| input.is_some());
-        if unstarted {
+        if self.holds_input() {
             error
         } else {
             pending(error)
@@ -73,6 +97,32 @@ fn after_consumption(error: KernelError) -> PortError {
     PortError::with_source(PortErrorKind::Unavailable, code, error)
 }
 
+fn never_committed(cause: impl std::error::Error + Send + Sync + 'static) -> PortError {
+    PortError::with_source(
+        PortErrorKind::InvalidData,
+        "active_response.never_committed",
+        cause,
+    )
+}
+
+// The kernel classified the failed phase from a durable read-back. An
+// unchanged reservation returns its owner for an exact retry. A compensated
+// one keeps its typed denial and is definitively never committed. Anything
+// past the commit point is an internal failure that needs reconciliation.
+fn fresh_failure(step: &FreshPreparation, failure: FreshActiveResponseFailure) -> PortError {
+    let FreshActiveResponseFailure { error, retry } = failure;
+    if let Some(owner) = retry {
+        return match step.0.restore(*owner) {
+            Ok(()) => after_consumption(error),
+            Err(restore) => restore,
+        };
+    }
+    if matches!(&error, KernelError::Internal(_)) {
+        return after_consumption(error);
+    }
+    never_committed(error)
+}
+
 pub(super) struct FreshPreparation(
     Transfer<FreshActiveResponsePreparation, FreshActiveResponseCommit>,
 );
@@ -88,7 +138,7 @@ type ReservationTransfer = Transfer<
 enum Phase<'a> {
     Reserve(&'a ReservationTransfer),
     Commit(&'a FreshPreparation),
-    Cancel(&'a FreshPreparation),
+    Cancel(&'a FreshPreparation, &'static str),
 }
 
 struct Verifier<'a> {
@@ -167,13 +217,13 @@ impl ApprovalVerifierPort for Verifier<'_> {
             let commit = self
                 .kernel
                 .commit_fresh_active_response(self.native, owner)
-                .map_err(after_consumption)?;
+                .map_err(|failure| fresh_failure(step, failure))?;
             Ok(((), commit))
         })
     }
 
     fn cancel(&self, mutation: &GovernedApprovalReservationMutation) -> PortResult<()> {
-        let Phase::Cancel(step) = self.phase else {
+        let Phase::Cancel(step, reason) = self.phase else {
             return Err(PortError::integrity_failure());
         };
         self.check_request(&mutation.reservation.request)?;
@@ -182,12 +232,8 @@ impl ApprovalVerifierPort for Verifier<'_> {
             return Err(PortError::integrity_failure());
         }
         self.kernel
-            .cancel_fresh_active_response(
-                self.native,
-                owner,
-                "durable response preparation was not published",
-            )
-            .map_err(after_consumption)
+            .cancel_fresh_active_response(self.native, owner, reason)
+            .map_err(|failure| fresh_failure(step, failure))
     }
 }
 
@@ -260,7 +306,7 @@ pub(super) fn cancel(
         kernel,
         native: request,
         expected: &reservation.request,
-        phase: Phase::Cancel(owner),
+        phase: Phase::Cancel(owner, UNPUBLISHED_PREPARATION),
     })
     .cancel(plan, reservation)
     .map_err(map_approval_coordinator_error)
@@ -289,10 +335,17 @@ pub(super) fn execute(
         expected: &reservation.request,
         phase: Phase::Commit(&owner),
     });
-    let committed_binding = coordinator
+    let committed_binding = match coordinator
         .commit(plan, &reservation, clock.unix_millis()?.get())
         .map_err(map_approval_coordinator_error)
-        .map_err(pending)?;
+    {
+        Ok(binding) => binding,
+        Err(error) if owner.0.holds_input() => {
+            return Err(release(kernel, plan, &request, &reservation, &owner, error));
+        }
+        Err(error) if is_definitively_never_committed(&error) => return Err(error),
+        Err(error) => return Err(pending(error)),
+    };
     if committed_binding != native_binding {
         return Err(PortError::integrity_failure());
     }
@@ -300,6 +353,34 @@ pub(super) fn execute(
     kernel
         .execute_fresh_active_response(&request, committed)
         .map_err(after_consumption)
+}
+
+// Nothing was committed while the owner is still held: the commit failed
+// transiently and handed the owner back. Cancel it through the same owner,
+// with no in-process retry, so the reservation never strands, then report the
+// refusal as never committed. A cancellation that fails leaves the row
+// outcome-unknown for recovery and, after plan expiry, the expiry close.
+fn release(
+    kernel: &Arc<ChioKernel>,
+    plan: &ResponsePlan,
+    request: &Arc<ActiveResponseAdmissionRequest>,
+    reservation: &GovernedApprovalReservation,
+    owner: &FreshPreparation,
+    cause: PortError,
+) -> PortError {
+    let cancelled = ResponseApprovalCoordinator::new(Verifier {
+        kernel,
+        native: request,
+        expected: &reservation.request,
+        phase: Phase::Cancel(owner, TRANSIENT_COMMIT_FAILURE),
+    })
+    .cancel(plan, reservation)
+    .map_err(map_approval_coordinator_error);
+    match cancelled {
+        Ok(()) => never_committed(cause),
+        Err(error) if is_definitively_never_committed(&error) => error,
+        Err(error) => pending(error),
+    }
 }
 
 #[cfg(test)]

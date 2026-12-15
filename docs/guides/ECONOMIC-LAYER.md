@@ -328,11 +328,15 @@ See `crates/products/chio-cli/src/cli/types.rs:2727`. To compare live state agai
 portable passport:
 
 ```
-chio reputation compare \
-  --subject-public-key <hex> \
+chio --control-url <url> --control-token <token> reputation compare \
+  --subject-public-key <pk1> \
   --passport passport.json \
   --verifier-policy policy.json
 ```
+
+Compare runs only against a trust service: passport issuers verify under
+its Capability keys and pinned partner issuers, which the local CLI does
+not hold.
 
 The compare path returns per-dimension deltas plus a drift summary. Use it
 to detect staleness or federation-boundary discrepancies.
@@ -399,13 +403,8 @@ OID4VCI issuance and OID4VP request flows are wired under
 ### 7.5 Recipe: issue and present a passport
 
 ```
-# Create a passport from local receipts and lineage
-chio passport create \
-  --subject-public-key <hex> \
-  --output passport.json \
-  --signing-seed-file ./authority.seed \
-  --validity-days 30 \
-  --since <unix-ts> --until <unix-ts>
+# Passports are issued by the trust service (the CLI create route is a
+# KNOWN GAP); start from a passport.json the service issued.
 
 # Verify signatures on every embedded credential
 chio passport verify --input passport.json
@@ -536,11 +535,8 @@ See section 5.5.
 # Local score
 chio reputation local --subject-public-key <hex>
 
-# Signed reputation credential embedded in a passport
-chio passport create \
-  --subject-public-key <hex> \
-  --output passport.json \
-  --signing-seed-file authority.seed
+# The trust service issues the passport that carries the signed
+# reputation credential (the CLI create route is a KNOWN GAP).
 
 # Share passport; verifier evaluates:
 chio passport evaluate --input passport.json --policy policy.yaml

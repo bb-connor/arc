@@ -70,16 +70,19 @@ information-flow runtime are refused by this process-host profile.
     }
   ],
   "limits": {"max_processes": 4, "max_depth": 2, "max_calls": 100},
+  "root_subject_seed_file": "/private/operator/root.subject.seed",
   "children": [
     {
       "id": "researcher",
       "parent": "root",
+      "subject_seed_file": "/private/operator/researcher.subject.seed",
       "tools": [{"server_id": "reports", "tool_name": "read"}],
       "budget_share_bps": 3000
     },
     {
       "id": "editor",
       "parent": "root",
+      "subject_seed_file": "/private/operator/editor.subject.seed",
       "tools": [
         {"server_id": "reports", "tool_name": "read"},
         {"server_id": "reports", "tool_name": "publish"}
@@ -89,6 +92,7 @@ information-flow runtime are refused by this process-host profile.
     {
       "id": "publisher",
       "parent": "editor",
+      "subject_seed_file": "/private/operator/publisher.subject.seed",
       "tools": [{"server_id": "reports", "tool_name": "publish"}],
       "budget_share_bps": 1000
     }
@@ -103,18 +107,56 @@ shares are basis points of the root allocation; a child's share cannot exceed
 its parent's, and sibling shares cannot overallocate their parent. Cancelled
 processes retain their shares and consume their process slots.
 
+Each process identity is an operator-provisioned `subject` role seed file
+named in the host config. The kernel signs with three role seed files:
+Receipt, Dispatch and Capability. The host never creates a key; a missing
+identity file refuses with `PROCESS_SUBJECT_SEED_MISSING`. Provision every
+file once, with owner-only permissions, before initialization:
+
 ```bash
-target/debug/chio process init --config host-config.json --state ./host-state
+mkdir -m 700 /private/operator
+for id in root researcher editor publisher; do
+  target/debug/chio key generate --role subject --out /private/operator/$id.subject.seed
+done
+for role in receipt dispatch capability; do
+  target/debug/chio key generate --role $role --out /private/operator/kernel-$role.seed
+done
+target/debug/chio key show --seed-file /private/operator/kernel-receipt.seed
+```
+
+`chio key show` prints each file's pk1 public key. Pass each role file with
+its enrolled key to `init` and `serve`. `--trusted-receipt-key` names the
+Receipt keys stored receipts verify under:
+
+```bash
+KERNEL_ROLES=(
+  --kernel-receipt-seed-file /private/operator/kernel-receipt.seed
+  --kernel-receipt-key "$RECEIPT_PK1"
+  --kernel-dispatch-seed-file /private/operator/kernel-dispatch.seed
+  --kernel-dispatch-key "$DISPATCH_PK1"
+  --kernel-capability-seed-file /private/operator/kernel-capability.seed
+  --kernel-capability-key "$CAPABILITY_PK1"
+)
+target/debug/chio process init "${KERNEL_ROLES[@]}" --trusted-receipt-key "$RECEIPT_PK1" \
+  --config host-config.json --state ./host-state
 mkdir -m 700 worker-sockets worker-connections
 target/debug/chio process credential --state ./host-state --process publisher \
   --socket ./worker-sockets/host.sock --out ./worker-connections/publisher.json
-target/debug/chio process serve --state ./host-state --socket ./worker-sockets/host.sock
+target/debug/chio process serve "${KERNEL_ROLES[@]}" --trusted-receipt-key "$RECEIPT_PK1" \
+  --state ./host-state --socket ./worker-sockets/host.sock
 ```
 
-Initialization requires an empty private directory. It creates random signing
-keys, qualified durable admission state, receipts and process identities. It
-queries MCP tool definitions and binds those definitions and the policy hashes
-to the host record. An interrupted or failed initialization does not produce
+A host that writes checkpoints also takes `--kernel-checkpoint-seed-file`
+and `--kernel-checkpoint-key`; without them a checkpointing host refuses with
+`KERNEL_CHECKPOINT_ROLE_REQUIRED`. Offline `stop`, `resume` and `stop-status`
+take only `--kernel-receipt-key`, which binds the authority database they
+open.
+
+Initialization requires an empty private directory. It creates qualified
+durable admission state and receipts, and signs each process capability with
+the identities above. The process journal stores key ids only, never seeds.
+It queries MCP tool definitions and binds those definitions and the policy
+hashes to the host record. An interrupted or failed initialization does not produce
 a serving host; preserve any partial state for diagnosis and initialize a new
 empty directory. Existing state is never overwritten by `init`.
 
@@ -279,7 +321,7 @@ the consumer's responsibility.
 The [repository review application](../../../examples/repository-review/README.md)
 runs concurrent readers and a publisher through this host. It also exports
 original receipts for `chio receipt verify --input receipts.ndjson
---trusted-kernel-pubkey kernel.pub`, which checks signatures and action hashes
+--trusted-receipt-key kernel.pub`, which checks signatures and action hashes
 without requiring a live service or claiming policy replay.
 
 ## Recovery and administration

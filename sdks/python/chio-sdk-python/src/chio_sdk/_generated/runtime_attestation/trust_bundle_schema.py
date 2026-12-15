@@ -2,7 +2,7 @@
 #
 # Source: spec/schemas/chio-wire/v1/**/*.schema.json
 # Tool:   datamodel-code-generator==0.34.0 (see xtask/codegen-tools.lock.toml)
-# Schema sha256: fb0611717f2ad2aeff942f9d1c86a3b150706318d21cab316babc3a8de369b56
+# Schema sha256: eb4e63f29f81a04b91a564af27228dd6205b93b62bdb5a0bc0891a5329b32603
 #
 # Manual edits will be overwritten by the next regeneration; the
 # spec-drift CI lane enforces this header on every file
@@ -50,7 +50,7 @@ class Measurements(BaseModel):
     mrEnclave: str
 
 
-class Body214(BaseModel):
+class Body216(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -70,7 +70,7 @@ class ReferenceValue(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
-    body: Body214
+    body: Body216
     signature: str
     signerKey: str
 

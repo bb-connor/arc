@@ -228,7 +228,7 @@ capabilities:
                 folder / "context.json",
                 "--response",
                 folder / "response.json",
-                "--trusted-kernel-pubkey",
+                "--trusted-receipt-key",
                 self.state / "authority.db.kernel.pub",
             ],
         )

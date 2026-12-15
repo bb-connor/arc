@@ -36,13 +36,7 @@ async fn ap23_mcp_signed_approval_executes_once_and_replay_survives_restart() ->
     let signed = token(&pending, &approver)?;
     assert_ne!(
         signed.approver,
-        state
-            .factory
-            .durable_admission
-            .as_ref()
-            .ok_or("runtime")?
-            .kernel_keypair()
-            .public_key()
+        super::super::support::kernel_receipt_keypair().public_key()
     );
     let approved = body(decide(&state, &pending, &signed).await?, StatusCode::OK).await?;
     assert_eq!(calls.load(Ordering::SeqCst), 0);
@@ -97,12 +91,7 @@ async fn ap23_mcp_rejects_unconfigured_signers_and_altered_decision_bindings() -
     let (state, session) = open(config(directory.path(), &approver, calls.clone())?, None).await?;
     let pending = submit(&state, &session, "ap23-bindings").await?;
     let good = token(&pending, &approver)?;
-    let receipt_key = state
-        .factory
-        .durable_admission
-        .as_ref()
-        .ok_or("runtime")?
-        .kernel_keypair();
+    let receipt_key = super::super::support::kernel_receipt_keypair();
     for signer in [Keypair::generate(), receipt_key] {
         let wrong = token(&pending, &signer)?;
         assert_eq!(

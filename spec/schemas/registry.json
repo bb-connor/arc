@@ -140,6 +140,13 @@
       "schemaFile": "spec/schemas/chio-federation/v1/governance-ladder-manifest.schema.json"
     },
     {
+      "schema": "chio.bedrock.iam-principals.v1",
+      "artifactKind": "bedrock_iam_principals",
+      "introducedBy": "signing-wrapper-v2",
+      "schemaFile": "spec/schemas/chio-wire/v1/security/bedrock-iam-principals-v1.schema.json",
+      "payloadSchemaFile": "spec/schemas/chio-wire/v1/security/bedrock-iam-principals-body-v1.schema.json"
+    },
+    {
       "schema": "chio.federation.issuance-bundle.v1",
       "artifactKind": "chio_federation_issuance_bundle",
       "introducedBy": "chio-final-architecture/v1",
@@ -494,12 +501,6 @@
       "schemaFile": "spec/schemas/chio-runtime/v1/trusted-verifiers.schema.json"
     },
     {
-      "schema": "chio.runtime.execution-lease.v1",
-      "artifactKind": "runtime_execution_lease",
-      "introducedBy": "runtime-security-v1",
-      "schemaFile": "spec/schemas/chio-runtime/v1/execution-lease.schema.json"
-    },
-    {
       "schema": "chio.policy.activation-receipt.v1",
       "artifactKind": "policy_activation_receipt",
       "introducedBy": "runtime-security-v1",
@@ -599,12 +600,6 @@
       "artifactKind": "chio_comptroller_surface_report",
       "introducedBy": "chio-comptroller-surface/v1",
       "schemaFile": "spec/schemas/chio-comptroller/v1/surface-report.schema.json"
-    },
-    {
-      "schema": "chio.risk.comptroller-report.v1",
-      "artifactKind": "risk_comptroller_report",
-      "introducedBy": "enterprise-export-v1",
-      "schemaFile": "spec/schemas/chio-risk/v1/comptroller-report.schema.json"
     },
     {
       "schema": "chio.enterprise.data-governance-report.v1",
@@ -2561,12 +2556,6 @@
       "schemaFile": "spec/schemas/chio-wire/v1/finding/store-identity-proof.schema.json"
     },
     {
-      "schema": "chio.finding-status-operator-authorization.v1",
-      "artifactKind": "finding_status_operator_authorization",
-      "introducedBy": "signing-wrapper-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/finding/status-operator-authorization.schema.json"
-    },
-    {
       "schema": "chio.finding.admission.v1",
       "artifactKind": "finding_admission",
       "introducedBy": "finding-market-v1",
@@ -3249,13 +3238,6 @@
       "schemaFile": "spec/schemas/chio-wire/v1/parametric/payout-intent.schema.json"
     },
     {
-      "schema": "chio.parametric.policy.v1",
-      "artifactKind": "parametric_policy",
-      "introducedBy": "parametric-insurance-v1",
-      "schemaFile": "spec/schemas/chio-parametric/v1/policy.schema.json",
-      "payloadSchemaFile": "spec/schemas/chio-wire/v1/parametric/parametric-policy-body.schema.json"
-    },
-    {
       "schema": "chio.passkey-capability.v1",
       "artifactKind": "passkey_capability",
       "introducedBy": "signing-wrapper-v1",
@@ -3444,27 +3426,6 @@
       "introducedBy": "root-authority-v1",
       "schemaFile": "spec/schemas/chio-wire/v1/root_authority/revocation-request.schema.json",
       "payloadSchemaFile": "spec/schemas/chio-wire/v1/root_authority/revocation-request-body.schema.json"
-    },
-    {
-      "schema": "chio.risk.adjudication-jurisdiction-receipt.v1",
-      "artifactKind": "risk_adjudication_jurisdiction_receipt",
-      "introducedBy": "trust-market-v1",
-      "schemaFile": "spec/schemas/chio-risk/v1/adjudication-jurisdiction-receipt.schema.json",
-      "payloadSchemaFile": "spec/schemas/chio-wire/v1/risk/risk-adjudication-jurisdiction-receipt-body.schema.json"
-    },
-    {
-      "schema": "chio.risk.collateral-position-report.v1",
-      "artifactKind": "risk_collateral_position_report",
-      "introducedBy": "trust-market-v1",
-      "schemaFile": "spec/schemas/chio-risk/v1/collateral-position-report.schema.json",
-      "payloadSchemaFile": "spec/schemas/chio-wire/v1/risk/risk-collateral-position-report-body.schema.json"
-    },
-    {
-      "schema": "chio.risk.guarantee-decision.v1",
-      "artifactKind": "risk_guarantee_decision",
-      "introducedBy": "trust-market-v1",
-      "schemaFile": "spec/schemas/chio-risk/v1/guarantee-decision.schema.json",
-      "payloadSchemaFile": "spec/schemas/chio-wire/v1/risk/risk-guarantee-decision-body.schema.json"
     },
     {
       "schema": "chio.root-policy.v1",

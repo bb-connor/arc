@@ -49,8 +49,7 @@ fn reject_fixture_receipt_db(strict: bool) -> TestResult {
         #[cfg(unix)]
         wrap_authorities::install_local(custody.path(), None)?;
         command
-            .arg("--kernel-seed-dir")
-            .arg(custody.path())
+            .args(wrap_authorities::kernel_role_args(custody.path()))
             .arg("--fixture-manifest-key")
             .arg(wrap_authorities::manifest_pin());
     }

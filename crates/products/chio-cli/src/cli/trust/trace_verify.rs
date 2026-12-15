@@ -11,13 +11,12 @@ pub(crate) fn cmd_trust_trace_verify(
     report_output: Option<&Path>,
     json_output: bool,
 ) -> Result<(), CliError> {
-    let trusted_observer_keys = trusted_keys
-        .iter()
-        .map(|key| chio_core::crypto::PublicKey::from_hex(key).map_err(CliError::from))
-        .collect::<Result<Vec<_>, _>>()?;
+    // Nested receipts verify only under these enrolled Receipt pins.
+    let trusted_receipt_keys =
+        crate::pinned_keys::trusted_receipt_keys_from_list(trusted_keys, "--trusted-key")?;
     let report = chio_trace_validate::validate_file(&chio_trace_validate::ValidationOptions {
         log_path: log.to_path_buf(),
-        trusted_observer_keys,
+        trusted_receipt_keys,
         apalache_bin: apalache_bin.to_path_buf(),
         timeout_secs,
         itf_output: itf_output.map(Path::to_path_buf),

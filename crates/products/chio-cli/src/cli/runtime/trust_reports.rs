@@ -431,10 +431,14 @@ pub(crate) fn cmd_trust_authorization_context_review_pack(
 }
 
 pub(crate) fn cmd_trust_behavioral_feed_export(
-    report_trust: ReportReceiptTrust,
     args: BehavioralFeedExportArgs<'_>,
     backend: SignedQueryBackend<'_>,
 ) -> Result<(), CliError> {
+    let Some(url) = backend.query.control_url else {
+        return Err(crate::local_export_requires_trust_service(
+            "behavioral feed export",
+        ));
+    };
     let query = chio_kernel::BehavioralFeedQuery {
         capability_id: args.capability_id.map(ToOwned::to_owned),
         agent_subject: args.agent_subject.map(ToOwned::to_owned),
@@ -446,27 +450,9 @@ pub(crate) fn cmd_trust_behavioral_feed_export(
         read_context: Some(chio_kernel::ReceiptReadContext::local_operator_admin_all()),
     };
 
-    let feed = if let Some(url) = backend.query.control_url {
+    let feed = {
         let token = require_control_token(backend.query.control_token)?;
         trust_control::service_runtime::client::build_client(url, token)?.behavioral_feed(&query)?
-    } else {
-        let receipt_db_path = backend.query.receipt_db_path.ok_or_else(|| {
-            CliError::cli_other_error(
-                "behavioral feed export requires --receipt-db <path> when --control-url is not set"
-                    .to_string(),
-            )
-        })?;
-        let receipt_trust = report_trust.local()?;
-        let receipt_store =
-            chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path, receipt_trust.clone())?;
-        trust_control::reports::build_signed_behavioral_feed(
-            &receipt_store,
-            backend.budget_db_path,
-            backend.authority_seed_path,
-            backend.authority_db_path,
-            &query,
-            receipt_trust,
-        )?
     };
 
     if backend.query.json_output {
@@ -510,31 +496,19 @@ pub(crate) fn cmd_trust_behavioral_feed_export(
 }
 
 pub(crate) fn cmd_trust_exposure_ledger_export(
-    report_trust: ReportReceiptTrust,
     args: ExposureLedgerQueryArgs<'_>,
     backend: SignedQueryBackend<'_>,
 ) -> Result<(), CliError> {
+    let Some(url) = backend.query.control_url else {
+        return Err(crate::local_export_requires_trust_service(
+            "exposure ledger export",
+        ));
+    };
     let query = build_exposure_ledger_query(&args);
 
-    let report = if let Some(url) = backend.query.control_url {
+    let report = {
         let token = require_control_token(backend.query.control_token)?;
         trust_control::service_runtime::client::build_client(url, token)?.exposure_ledger(&query)?
-    } else {
-        let receipt_db_path = backend.query.receipt_db_path.ok_or_else(|| {
-            CliError::cli_other_error(
-                "exposure ledger export requires --receipt-db <path> when --control-url is not set"
-                    .to_string(),
-            )
-        })?;
-        let receipt_trust = report_trust.local()?;
-        let receipt_store =
-            chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path, receipt_trust.clone())?;
-        trust_control::reports::build_signed_exposure_ledger_report(
-            &receipt_store,
-            backend.authority_seed_path,
-            backend.authority_db_path,
-            &query,
-        )?
     };
 
     if backend.query.json_output {
@@ -583,35 +557,21 @@ pub(crate) fn cmd_trust_exposure_ledger_export(
 }
 
 pub(crate) fn cmd_trust_credit_scorecard_export(
-    report_trust: ReportReceiptTrust,
     agent_subject: &str,
     args: ExposureLedgerQueryArgs<'_>,
     backend: SignedQueryBackend<'_>,
 ) -> Result<(), CliError> {
+    let Some(url) = backend.query.control_url else {
+        return Err(crate::local_export_requires_trust_service(
+            "credit scorecard export",
+        ));
+    };
     let query = build_exposure_ledger_query(&args);
 
-    let report = if let Some(url) = backend.query.control_url {
+    let report = {
         let token = require_control_token(backend.query.control_token)?;
         trust_control::service_runtime::client::build_client(url, token)?
             .credit_scorecard(&query)?
-    } else {
-        let receipt_db_path = backend.query.receipt_db_path.ok_or_else(|| {
-            CliError::cli_other_error(
-                "credit scorecard export requires --receipt-db <path> when --control-url is not set"
-                    .to_string(),
-            )
-        })?;
-        let receipt_trust = report_trust.local()?;
-        let receipt_store =
-            chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path, receipt_trust.clone())?;
-        trust_control::reports::build_signed_credit_scorecard_report(
-            &receipt_store,
-            backend.budget_db_path,
-            backend.authority_seed_path,
-            backend.authority_db_path,
-            &query,
-            receipt_trust,
-        )?
     };
 
     if backend.query.json_output {
@@ -652,10 +612,14 @@ pub(crate) fn cmd_trust_credit_scorecard_export(
 }
 
 pub(crate) fn cmd_trust_capital_book_export(
-    report_trust: ReportReceiptTrust,
     args: CapitalBookExportArgs<'_>,
     backend: SignedQueryBackend<'_>,
 ) -> Result<(), CliError> {
+    let Some(url) = backend.query.control_url else {
+        return Err(crate::local_export_requires_trust_service(
+            "capital book export",
+        ));
+    };
     let query = chio_kernel::CapitalBookQuery {
         capability_id: args.capability_id.map(ToOwned::to_owned),
         agent_subject: Some(args.agent_subject.to_string()),
@@ -669,25 +633,9 @@ pub(crate) fn cmd_trust_capital_book_export(
         loss_event_limit: Some(args.loss_event_limit),
     };
 
-    let report = if let Some(url) = backend.query.control_url {
+    let report = {
         let token = require_control_token(backend.query.control_token)?;
         trust_control::service_runtime::client::build_client(url, token)?.capital_book(&query)?
-    } else {
-        let receipt_db_path = backend.query.receipt_db_path.ok_or_else(|| {
-            CliError::cli_other_error(
-                "capital book export requires --receipt-db <path> when --control-url is not set"
-                    .to_string(),
-            )
-        })?;
-        let receipt_trust = report_trust.local()?;
-        let receipt_store =
-            chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path, receipt_trust.clone())?;
-        trust_control::reports::build_signed_capital_book_report(
-            &receipt_store,
-            backend.authority_seed_path,
-            backend.authority_db_path,
-            &query,
-        )?
     };
 
     if backend.query.json_output {
@@ -734,44 +682,22 @@ pub(crate) fn cmd_trust_capital_book_export(
 }
 
 pub(crate) fn cmd_trust_capital_instruction_issue(
-    report_trust: ReportReceiptTrust,
     input_file: &Path,
     json_output: bool,
-    receipt_db_path: Option<&Path>,
-    authority_seed_path: Option<&Path>,
-    authority_db_path: Option<&Path>,
     control_url: Option<&str>,
     control_token: Option<&str>,
-    capital_authority_keys: &[String],
 ) -> Result<(), CliError> {
+    let Some(url) = control_url else {
+        return Err(crate::local_export_requires_trust_service(
+            "capital instruction issuance",
+        ));
+    };
     let request: trust_control::CapitalExecutionInstructionRequest = load_json_or_yaml(input_file)?;
 
-    let instruction = if let Some(url) = control_url {
+    let instruction = {
         let token = require_control_token(control_token)?;
         trust_control::service_runtime::client::build_client(url, token)?
             .issue_capital_execution_instruction(&request)?
-    } else {
-        let receipt_db_path = receipt_db_path.ok_or_else(|| {
-            CliError::cli_other_error(
-                "capital instruction issuance requires --receipt-db <path> when --control-url is not set"
-                    .to_string(),
-            )
-        })?;
-        let capital_authority = require_local_capital_authority(capital_authority_keys)?;
-        let receipt_trust = report_trust.local()?;
-        let receipt_store =
-            chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path, receipt_trust.clone())?;
-        crate::trust_commands_cli::provision_local_issuance_authority(
-            authority_seed_path,
-            authority_db_path,
-        )?;
-        trust_control::reports::issue_signed_capital_execution_instruction(
-            &receipt_store,
-            authority_seed_path,
-            authority_db_path,
-            &request,
-            &capital_authority,
-        )?
     };
 
     if json_output {
@@ -800,42 +726,20 @@ pub(crate) fn cmd_trust_capital_instruction_issue(
 }
 
 pub(crate) fn cmd_trust_capital_allocation_issue(
-    report_trust: ReportReceiptTrust,
     input_file: &Path,
-    capital_authority_keys: &[String],
     backend: SignedQueryBackend<'_>,
 ) -> Result<(), CliError> {
+    let Some(url) = backend.query.control_url else {
+        return Err(crate::local_export_requires_trust_service(
+            "capital allocation issuance",
+        ));
+    };
     let request: trust_control::CapitalAllocationDecisionRequest = load_json_or_yaml(input_file)?;
 
-    let allocation = if let Some(url) = backend.query.control_url {
+    let allocation = {
         let token = require_control_token(backend.query.control_token)?;
         trust_control::service_runtime::client::build_client(url, token)?
             .issue_capital_allocation_decision(&request)?
-    } else {
-        let receipt_db_path = backend.query.receipt_db_path.ok_or_else(|| {
-            CliError::cli_other_error(
-                "capital allocation issuance requires --receipt-db <path> when --control-url is not set"
-                    .to_string(),
-            )
-        })?;
-        let capital_authority = require_local_capital_authority(capital_authority_keys)?;
-        let receipt_trust = report_trust.local()?;
-        let receipt_store =
-            chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path, receipt_trust.clone())?;
-        crate::trust_commands_cli::provision_local_issuance_authority(
-            backend.authority_seed_path,
-            backend.authority_db_path,
-        )?;
-        trust_control::reports::issue_signed_capital_allocation_decision(
-            &receipt_store,
-            backend.budget_db_path,
-            backend.authority_seed_path,
-            backend.authority_db_path,
-            backend.certification_registry_file,
-            &request,
-            &capital_authority,
-            receipt_trust,
-        )?
     };
 
     if backend.query.json_output {
@@ -926,44 +830,23 @@ pub(crate) fn cmd_trust_credit_facility_evaluate(
 }
 
 pub(crate) fn cmd_trust_credit_facility_issue(
-    report_trust: ReportReceiptTrust,
     args: CreditFacilityIssueArgs<'_>,
     backend: SignedQueryBackend<'_>,
 ) -> Result<(), CliError> {
+    let Some(url) = backend.query.control_url else {
+        return Err(crate::local_export_requires_trust_service(
+            "credit facility issuance",
+        ));
+    };
     let request = trust_control::CreditFacilityIssueRequest {
         query: build_agent_exposure_ledger_query(&args.query),
         supersedes_facility_id: args.supersedes_facility_id.map(ToOwned::to_owned),
     };
 
-    let facility = if let Some(url) = backend.query.control_url {
+    let facility = {
         let token = require_control_token(backend.query.control_token)?;
         trust_control::service_runtime::client::build_client(url, token)?
             .issue_credit_facility(&request)?
-    } else {
-        let receipt_db_path = backend.query.receipt_db_path.ok_or_else(|| {
-            CliError::cli_other_error(
-                "credit facility issuance requires --receipt-db <path> when --control-url is not set"
-                    .to_string(),
-            )
-        })?;
-        let receipt_trust = report_trust.local()?;
-        let receipt_store =
-            chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path, receipt_trust.clone())?;
-        crate::trust_commands_cli::provision_local_issuance_authority(
-            backend.authority_seed_path,
-            backend.authority_db_path,
-        )?;
-        trust_control::issue_signed_credit_facility(trust_control::CreditIssuanceArgs {
-            receipt_trust,
-            receipt_store: &receipt_store,
-            budget_db_path: backend.budget_db_path,
-            authority_seed_path: backend.authority_seed_path,
-            authority_db_path: backend.authority_db_path,
-            certification_registry_file: backend.certification_registry_file,
-            issuance_policy: None,
-            query: &request.query,
-            supersedes_artifact_id: request.supersedes_facility_id.as_deref(),
-        })?
     };
 
     if backend.query.json_output {
@@ -1120,44 +1003,23 @@ pub(crate) fn cmd_trust_credit_bond_evaluate(
 }
 
 pub(crate) fn cmd_trust_credit_bond_issue(
-    report_trust: ReportReceiptTrust,
     args: CreditBondIssueArgs<'_>,
     backend: SignedQueryBackend<'_>,
 ) -> Result<(), CliError> {
+    let Some(url) = backend.query.control_url else {
+        return Err(crate::local_export_requires_trust_service(
+            "credit bond issuance",
+        ));
+    };
     let request = trust_control::CreditBondIssueRequest {
         query: build_agent_exposure_ledger_query(&args.query),
         supersedes_bond_id: args.supersedes_bond_id.map(ToOwned::to_owned),
     };
 
-    let bond = if let Some(url) = backend.query.control_url {
+    let bond = {
         let token = require_control_token(backend.query.control_token)?;
         trust_control::service_runtime::client::build_client(url, token)?
             .issue_credit_bond(&request)?
-    } else {
-        let receipt_db_path = backend.query.receipt_db_path.ok_or_else(|| {
-            CliError::cli_other_error(
-                "credit bond issuance requires --receipt-db <path> when --control-url is not set"
-                    .to_string(),
-            )
-        })?;
-        let receipt_trust = report_trust.local()?;
-        let receipt_store =
-            chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path, receipt_trust.clone())?;
-        crate::trust_commands_cli::provision_local_issuance_authority(
-            backend.authority_seed_path,
-            backend.authority_db_path,
-        )?;
-        trust_control::issue_signed_credit_bond(trust_control::CreditIssuanceArgs {
-            receipt_trust,
-            receipt_store: &receipt_store,
-            budget_db_path: backend.budget_db_path,
-            authority_seed_path: backend.authority_seed_path,
-            authority_db_path: backend.authority_db_path,
-            certification_registry_file: backend.certification_registry_file,
-            issuance_policy: None,
-            query: &request.query,
-            supersedes_artifact_id: request.supersedes_bond_id.as_deref(),
-        })?
     };
 
     if backend.query.json_output {

@@ -214,7 +214,7 @@ fn signed_reservation_binds_the_exact_service_and_proposal_intent() -> Result<()
     assert_eq!(
         body_value
             .get("serviceBindingDigest")
-            .and_then(serde_json::Value::as_str),
+            .and_then(|nonce| nonce.as_str()),
         Some(service_digest.as_str())
     );
 
@@ -1288,6 +1288,148 @@ fn channel_terminal_outcome_commitment_rejects_result_substitution() -> Result<(
     assert_eq!(
         verify_channel_terminal_outcome_commitment(
             &wrong_result,
+            &fixture.trusted_kernel_key,
+            &fixture.reservation,
+            &fixture.signed_receipt,
+            &channel_keys(),
+        )
+        .err(),
+        Some(ChannelError::AuthorityVerification)
+    );
+    Ok(())
+}
+
+/// Builds the commitment body exactly as the kernel does in
+/// `tool_outcome/release/terminal.rs`: the receipt digest is the core receipt
+/// body ref, never a hash of the full signed receipt.
+fn kernel_form_terminal_outcome_commitment(
+    reservation: &VerifiedAdmittedChannelReservationV1,
+    receipt: &ChioReceipt,
+    terminal_result: EconomicTerminalResultV1,
+    terminalized_at_unix_ms: u64,
+    kernel: &Keypair,
+) -> Result<SignedChannelTerminalOutcomeCommitmentV1, ChannelError> {
+    let receipt_digest = chio_core::receipt::receipt_body_ref(receipt)
+        .map_err(|error| ChannelError::Canonicalization(error.to_string()))?
+        .to_hex();
+    let body = ChannelTerminalOutcomeCommitmentBodyV1 {
+        schema: CHANNEL_TERMINAL_OUTCOME_COMMITMENT_SCHEMA.to_owned(),
+        operation_id: reservation.artifact().body.operation_id.clone(),
+        reservation_id: reservation.artifact().body.reservation_id.clone(),
+        reservation_digest: reservation.artifact().digest()?,
+        receipt_id: receipt.id.clone(),
+        receipt_digest,
+        terminal_result,
+        outcome_recorded_at_unix_ms: terminalized_at_unix_ms,
+        terminalized_at_unix_ms,
+    };
+    SignedChannelTerminalOutcomeCommitmentV1::sign(
+        body,
+        &role_signer(AuthorityRole::Receipt, kernel),
+    )
+}
+
+#[test]
+fn channel_terminal_outcome_commitment_binds_the_receipt_body_ref() -> Result<(), ChannelError> {
+    let fixture = terminal_advance_fixture()?;
+    let Some(EconomicEffectTerminalV1::Completed {
+        result_id,
+        result_digest,
+        result,
+    }) = fixture.completed_effect.terminal.as_ref()
+    else {
+        return Err(ChannelError::Canonicalization(
+            "fixture effect is not completed".to_owned(),
+        ));
+    };
+    let terminal_result = EconomicTerminalResultV1 {
+        result_id: result_id.clone(),
+        result_digest: result_digest.clone(),
+        result: result.clone(),
+    };
+    let kernel = Keypair::from_seed(&[36; 32]);
+    let terminalized_at = fixture.advance.batch().issued_at;
+
+    // A kernel-built commitment verifies.
+    let signed = kernel_form_terminal_outcome_commitment(
+        &fixture.reservation,
+        &fixture.signed_receipt,
+        terminal_result.clone(),
+        terminalized_at,
+        &kernel,
+    )?;
+    verify_channel_terminal_outcome_commitment(
+        &signed,
+        &fixture.trusted_kernel_key,
+        &fixture.reservation,
+        &fixture.signed_receipt,
+        &channel_keys(),
+    )
+    .map_err(|error| ChannelError::Canonicalization(format!("kernel-built: {error:?}")))?;
+
+    // A receipt re-signed over the same body keeps the same body ref, so the
+    // commitment still verifies against it. Signing binds the input id as a
+    // nonce and then derives the receipt id, so the same signing input is the
+    // signed body with its id reset to that bound nonce.
+    let mut same_input = fixture.signed_receipt.body();
+    same_input.id = same_input
+        .metadata
+        .as_ref()
+        .and_then(|metadata| {
+            metadata.get(chio_core::receipt::signing::CHIO_RECEIPT_SIGNING_NONCE_METADATA_KEY)
+        })
+        .and_then(|nonce| nonce.as_str())
+        .ok_or_else(|| ChannelError::Canonicalization("receipt has no signing nonce".to_owned()))?
+        .to_owned();
+    let resigned = ChioReceipt::sign(same_input, &role_signer(AuthorityRole::Receipt, &kernel))
+        .map_err(|error| ChannelError::Canonicalization(error.to_string()))?;
+    assert_eq!(resigned.id, fixture.signed_receipt.id);
+    assert_eq!(
+        chio_core::receipt::receipt_body_ref(&resigned)
+            .map_err(|error| ChannelError::Canonicalization(error.to_string()))?,
+        chio_core::receipt::receipt_body_ref(&fixture.signed_receipt)
+            .map_err(|error| ChannelError::Canonicalization(error.to_string()))?,
+    );
+    assert_ne!(resigned.signature, fixture.signed_receipt.signature);
+    verify_channel_terminal_outcome_commitment(
+        &signed,
+        &fixture.trusted_kernel_key,
+        &fixture.reservation,
+        &resigned,
+        &channel_keys(),
+    )
+    .map_err(|error| ChannelError::Canonicalization(format!("re-signed: {error:?}")))?;
+
+    // A receipt with a changed body is refused.
+    let mut changed_body = fixture.signed_receipt.body();
+    changed_body.tool_name = "substituted-tool".to_owned();
+    let changed = ChioReceipt::sign(changed_body, &role_signer(AuthorityRole::Receipt, &kernel))
+        .map_err(|error| ChannelError::Canonicalization(error.to_string()))?;
+    assert_eq!(
+        verify_channel_terminal_outcome_commitment(
+            &signed,
+            &fixture.trusted_kernel_key,
+            &fixture.reservation,
+            &changed,
+            &channel_keys(),
+        )
+        .err(),
+        Some(ChannelError::AuthorityVerification)
+    );
+
+    // A commitment to a hash of the full signed receipt is refused.
+    let mut full_receipt_hash = signed.body.clone();
+    full_receipt_hash.receipt_digest = chio_core::crypto::sha256_hex(
+        &chio_core::canonical::canonical_json_bytes(&fixture.signed_receipt)
+            .map_err(|error| ChannelError::Canonicalization(error.to_string()))?,
+    );
+    let full_receipt_hash = SignedChannelTerminalOutcomeCommitmentV1::sign(
+        full_receipt_hash,
+        &role_signer(AuthorityRole::Receipt, &kernel),
+    )?;
+    assert_eq!(
+        verify_channel_terminal_outcome_commitment(
+            &full_receipt_hash,
             &fixture.trusted_kernel_key,
             &fixture.reservation,
             &fixture.signed_receipt,

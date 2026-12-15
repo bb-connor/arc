@@ -13,9 +13,8 @@
 //!
 //! Three contracts the marketplace preserves:
 //!
-//! - Discovery is gated by tenant reputation tier; publication is gated
-//!   by the cosign bundle path. Tier gating filters output but never
-//!   weakens cosign verification.
+//! - Discovery is gated by tenant reputation tier. Tier gating filters
+//!   output only.
 //! - `install` consults the revocation oracle by way of the
 //!   underwriting credit-limit helper; `publisher_revoked = true`
 //!   denies regardless of tier.
@@ -60,11 +59,6 @@ pub struct MarketCatalogEntry {
     pub price: GuardPrice,
     /// Reputation floor required to discover this guard.
     pub reputation_floor: ReputationTier,
-    /// Cosign bundle status surfaced for `info`. Pre-rendered as a
-    /// short verdict string so the catalog stays decoupled from
-    /// chio-attest-verify.
-    #[serde(default)]
-    pub cosign_status: String,
     /// Recent settlement summary count for the tenant, surfaced by
     /// `info`. Zero when there have been no settlements yet.
     #[serde(default)]
@@ -288,7 +282,6 @@ pub struct MarketInfoReport {
     pub effective_price_units: u64,
     pub currency: String,
     pub reputation_floor: ReputationTier,
-    pub cosign_status: String,
     pub recent_settlement_count: u64,
     pub credit_limit_units: u64,
     pub credit_limit_currency: String,
@@ -345,7 +338,6 @@ fn market_info_with_fiscal(
         effective_price_units: price.units,
         currency: price.currency,
         reputation_floor: entry.reputation_floor,
-        cosign_status: entry.cosign_status,
         recent_settlement_count: entry.recent_settlement_count,
         credit_limit_units: limit.limit_units,
         credit_limit_currency: limit.currency,
@@ -594,7 +586,6 @@ pub fn render_info_text(report: &MarketInfoReport) -> String {
         "reputation_floor",
         report.reputation_floor.as_str().to_owned(),
     );
-    lines.insert("cosign_status", report.cosign_status.clone());
     lines.insert(
         "recent_settlement_count",
         report.recent_settlement_count.to_string(),
@@ -660,7 +651,6 @@ mod tests {
                 name: "pii-mask".to_owned(),
                 price: GuardPrice::new(1_000, "USD"),
                 reputation_floor: ReputationTier::Tier0,
-                cosign_status: "verified".to_owned(),
                 recent_settlement_count: 0,
             },
             MarketCatalogEntry {
@@ -670,7 +660,6 @@ mod tests {
                 name: "exfil-blocker".to_owned(),
                 price: GuardPrice::new(500, "USD"),
                 reputation_floor: ReputationTier::Tier2,
-                cosign_status: "verified".to_owned(),
                 recent_settlement_count: 0,
             },
         ]
@@ -769,7 +758,6 @@ mod tests {
         // Tier1 -> 5% discount, 1000 -> 950.
         assert_eq!(report.effective_price_units, 950);
         assert_eq!(report.credit_limit_units, 50_000);
-        assert_eq!(report.cosign_status, "verified");
     }
 
     #[test]

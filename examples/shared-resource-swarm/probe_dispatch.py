@@ -173,7 +173,7 @@ def main():
             "verify",
             "--input",
             str(directory / "receipts.ndjson"),
-            "--trusted-kernel-pubkey",
+            "--trusted-receipt-key",
             str(directory / "kernel.pub"),
         ],
         check=True,

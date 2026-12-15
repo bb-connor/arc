@@ -337,7 +337,7 @@ async fn subprocess_worker() -> Result {
                     request.approval_token = Some(GovernedApprovalToken::sign(
                         GovernedApprovalTokenBody {
                             id: "read-approval".into(),
-                            approver: support::issuer().public_key(),
+                            approver: support::approver_key().public_key().id(),
                             subject: request.capability.subject.clone(),
                             governed_intent_hash: intent.binding_hash()?,
                             request_id: request.request_id.clone(),
@@ -346,7 +346,10 @@ async fn subprocess_worker() -> Result {
                             expires_at: request.capability.expires_at,
                             decision: GovernedApprovalDecision::Approved,
                         },
-                        &support::issuer(),
+                        &chio_core_types::crypto::RoleSigner::new(
+                            chio_core_types::crypto::AuthorityRole::Subject,
+                            std::sync::Arc::new(support::approver_key()),
+                        ),
                     )?);
                 }
                 request.governed_intent = Some(intent);

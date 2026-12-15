@@ -682,11 +682,17 @@ fn kernel_persists_child_receipts_to_sqlite_store() {
     let agent_kp = make_keypair();
     let scope = make_scope(vec![make_grant("nested", "sample_via_client")]);
     set_capability_trust_root_for_scope(&kernel, &scope);
-    let capability = make_capability(&kernel, &agent_kp, scope, 300);
+    let capability = make_pinned_capability(&kernel, &agent_kp, scope, 300);
     let session_id = kernel
         .open_session(
             agent_kp.public_key().id().to_hex(),
             vec![capability.clone()],
+        )
+        .unwrap();
+    kernel
+        .set_session_auth_context(
+            &session_id,
+            oauth_auth_with_enterprise_tenant("session-tenant"),
         )
         .unwrap();
     kernel.activate_session(&session_id).unwrap();
@@ -794,11 +800,17 @@ fn nested_admission_denied_while_rss_shedding() {
     let agent_kp = make_keypair();
     let scope = make_scope(vec![make_grant("nested", "sample_via_client")]);
     set_capability_trust_root_for_scope(&kernel, &scope);
-    let capability = make_capability(&kernel, &agent_kp, scope, 300);
+    let capability = make_pinned_capability(&kernel, &agent_kp, scope, 300);
     let session_id = kernel
         .open_session(
             agent_kp.public_key().id().to_hex(),
             vec![capability.clone()],
+        )
+        .unwrap();
+    kernel
+        .set_session_auth_context(
+            &session_id,
+            oauth_auth_with_enterprise_tenant("session-tenant"),
         )
         .unwrap();
     kernel.activate_session(&session_id).unwrap();
@@ -1005,11 +1017,17 @@ fn session_tool_call_records_incomplete_terminal_state() {
     let agent_kp = make_keypair();
     let scope = make_scope(vec![make_grant("broken", "drop_stream")]);
     set_capability_trust_root_for_scope(&kernel, &scope);
-    let capability = make_capability(&kernel, &agent_kp, scope, 300);
+    let capability = make_pinned_capability(&kernel, &agent_kp, scope, 300);
     let session_id = kernel
         .open_session(
             agent_kp.public_key().id().to_hex(),
             vec![capability.clone()],
+        )
+        .unwrap();
+    kernel
+        .set_session_auth_context(
+            &session_id,
+            oauth_auth_with_enterprise_tenant("session-tenant"),
         )
         .unwrap();
     kernel.activate_session(&session_id).unwrap();

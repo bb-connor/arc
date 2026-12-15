@@ -16,9 +16,10 @@ from the control-plane dependency. Their implementations own their checks.
 ## Structure
 
 The library contains two explicit reexport groups.
-The control-plane group includes kernel construction, authority-key loading
-and rotation, capability issuance, budget/receipt/revocation store setup,
-enterprise federation, policy, and trust-control modules.
+The control-plane group includes kernel construction, the authority public-key
+reader, the capability issuance policy, budget/receipt/revocation store setup,
+enterprise federation, policy, and trust-control modules. It creates and
+rotates no keys: operators provision role seed files with `chio key generate`.
 The remote group includes the blocking server function and configuration type.
 
 The Cargo manifest declares only these two normal dependencies.

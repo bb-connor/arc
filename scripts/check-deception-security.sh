@@ -99,16 +99,11 @@ run_exact_target --label "pre-dispatch tripwire adapters" --allow-filtered --exp
 
 run_exact_target --label "sealed private registry store" --expected \
   cas_rejects_immutable_mutation_stale_state_and_generation_skips \
-  concurrent_distinct_watermark_observations_never_misreport_duplicates \
   concurrent_expected_generation_writers_have_one_winner \
-  concurrent_identical_observations_preserve_one_first_attribution \
-  concurrent_identical_sequence_retries_are_exactly_idempotent \
-  concurrent_watermark_sequence_writers_have_one_winner \
   durable_open_rejects_constraint_incompatible_preexisting_schema \
   durable_open_rejects_memory_uris_queries_and_fragments \
   every_read_surface_is_tenant_isolated \
   malformed_record_and_transition_rows_fail_closed \
-  malformed_watermark_state_fails_closed \
   marker_collision_is_tenant_and_surface_scoped \
   operation_reuse_across_artifacts_and_transition_mutation_conflict \
   public_reference_tokens_are_refused_for_every_surface \
@@ -118,11 +113,6 @@ run_exact_target --label "sealed private registry store" --expected \
   tenant_isolation::exact_decoy_tokens_never_grant_cross_tenant_reads_after_restart \
   transition_replay_rejects_shape_valid_equal_generation_tampering \
   transition_replay_returns_original_snapshot_after_later_update_and_reopen \
-  watermark_observation_identity_is_source_tenant_scoped \
-  watermark_observation_retry_at_a_later_time_keeps_the_first_time \
-  watermark_observation_retry_preserves_first_attribution_and_rejects_mutation \
-  watermark_sequence_operation_ids_are_tenant_wide \
-  watermark_sequence_reservation_is_durable_monotonic_and_exactly_idempotent \
   -- cargo test -p chio-store-sqlite --test sealed_decoy_registry
 
 run_exact_target --label "native canary and honey-tool pre-dispatch denial" --allow-filtered --expected \

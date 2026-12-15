@@ -7,7 +7,7 @@ use chio_core::canonical_json_bytes;
 use chio_core::capability::anchor::{AnchorKind, RootAnchor};
 use chio_core::capability::scope::{ChioScope, ToolGrant};
 use chio_core::capability::token::CapabilityTokenBody;
-use chio_core::crypto::{Keypair, PublicKey};
+use chio_core::crypto::{KeyId, Keypair, PublicKey};
 use chio_core::receipt::commitment::{commit, ClaimName, CommitmentDomain, Salt};
 use chio_core::rng::Rng;
 use chio_core::root_authority::{
@@ -124,11 +124,11 @@ impl PreparedAnchoredRoot {
         &self.body.id
     }
     #[must_use]
-    pub fn issuer(&self) -> &PublicKey {
+    pub fn issuer(&self) -> &KeyId {
         &self.body.issuer
     }
     #[must_use]
-    pub fn subject(&self) -> &PublicKey {
+    pub fn subject(&self) -> &KeyId {
         &self.body.subject
     }
     #[must_use]
@@ -787,8 +787,8 @@ impl RootExchange {
         };
         let body = CapabilityTokenBody {
             id: format!("cap_{}", hex_lower(&random::<16>(entropy)?)),
-            issuer: self.exchange_key.clone(),
-            subject,
+            issuer: self.exchange_key.id(),
+            subject: subject.id(),
             scope,
             issued_at: now,
             expires_at,

@@ -1,7 +1,7 @@
 # Chio remote MCP edge: the bearer-authenticated HTTP edge that wraps one
 # MCP server under a signed native-launch policy.
 #
-# The four bearer roles arrive as credential files and reach the edge only
+# The three bearer roles arrive as credential files and reach the edge only
 # through the supervisor's environment; the environment file carries the
 # public pins and the wrapped command. Before the edge starts, the preflight
 # proves the host enforces the cage, the roles are distinct and the signed
@@ -29,13 +29,11 @@ EnvironmentFile=/etc/chio/mcp-edge/chio-mcp-edge.env
 LoadCredential=session-token:/etc/chio/credentials/edge-session-token
 LoadCredential=admin-token:/etc/chio/credentials/edge-admin-token
 LoadCredential=control-token:/etc/chio/credentials/edge-control-token
-LoadCredential=workload-token:/etc/chio/credentials/edge-workload-token
 LoadCredential=resume-hmac-keyring:/etc/chio/credentials/edge-resume-hmac-keyring.json
 ExecStartPre=/usr/local/bin/chio security supervise --exec \
   --credential-env CHIO_AUTH_TOKEN=session-token \
   --credential-env CHIO_ADMIN_TOKEN=admin-token \
   --credential-env CHIO_CONTROL_TOKEN=control-token \
-  --credential-env CHIO_REMOTE_AUTHORITY_WORKLOAD_TOKEN=workload-token \
   -- /usr/local/bin/chio \
   --session-db /var/lib/chio-mcp-edge/sessions.sqlite3 \
   security preflight \
@@ -50,7 +48,6 @@ ExecStart=/usr/local/bin/chio security supervise \
   --credential-env CHIO_AUTH_TOKEN=session-token \
   --credential-env CHIO_ADMIN_TOKEN=admin-token \
   --credential-env CHIO_CONTROL_TOKEN=control-token \
-  --credential-env CHIO_REMOTE_AUTHORITY_WORKLOAD_TOKEN=workload-token \
   --ready-http http://127.0.0.1:8931/admin/health \
   --ready-http-bearer-env CHIO_ADMIN_TOKEN \
   --ready-timeout 60 \
@@ -58,7 +55,6 @@ ExecStart=/usr/local/bin/chio security supervise \
   -- /usr/local/bin/chio \
   --control-url http://127.0.0.1:8940 \
   --control-internal-url http://127.0.0.1:8941 \
-  --control-authority-public-key ${CHIO_CONTROL_AUTHORITY_PUBLIC_KEY} \
   mcp serve-http \
   --policy /etc/chio/mcp-edge/policy.yaml \
   --server-id ${CHIO_MCP_SERVER_ID} \

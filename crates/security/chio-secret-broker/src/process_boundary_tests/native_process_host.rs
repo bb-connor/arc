@@ -569,7 +569,7 @@ fn process_host(governed: bool) -> TestResult {
         "verify-call",
         "--artifact",
         path(&artifact),
-        "--trusted-kernel-pubkey",
+        "--trusted-receipt-key",
         path(&kernel_key),
         "--runtime-id",
         descriptor["runtime_id"].as_str().ok_or("runtime")?,
