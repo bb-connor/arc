@@ -410,6 +410,12 @@
       "description": "Public settlement fixture rejected when execution is observed outside the dispatch window"
     },
     {
+      "id": "public-settlement-order-binding-settlement-tx-mismatch",
+      "kind": "negative-transaction-passport",
+      "path": "fixtures/proof-room/public-settlement/order-binding-settlement-tx-mismatch",
+      "description": "Public settlement fixture rejected when the order binding names a different settlement transaction"
+    },
+    {
       "id": "public-settlement-missing-oracle-evidence",
       "kind": "negative-transaction-passport",
       "path": "fixtures/proof-room/public-settlement/missing-oracle-evidence",

@@ -573,7 +573,7 @@ const EXPECTED_REFS: &[ExpectedEvidenceRef] = &[
         claim_ref: "claim.public_settlement.order_binding_verified",
         kind: "negative_fixture",
         expected_ref:
-            "fixtures/proof-room/public-settlement/negatives/missing-commerce-order-binding.json",
+            "fixtures/proof-room/public-settlement/negatives/order-binding-settlement-tx-mismatch.json",
     },
     ExpectedEvidenceRef {
         claim_ref: "claim.public_settlement.chain_context_verified",

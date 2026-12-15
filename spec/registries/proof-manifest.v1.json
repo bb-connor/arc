@@ -1781,6 +1781,10 @@
           "ref": "fixtures/proof-room/public-settlement/valid-offline-finality/settlement-proof-bundle.json"
         },
         {
+          "kind": "negative_fixture",
+          "ref": "fixtures/proof-room/public-settlement/negatives/order-binding-settlement-tx-mismatch.json"
+        },
+        {
           "kind": "schema",
           "ref": "spec/schemas/chio-web3/v1/settlement-proof-bundle.schema.json"
         }

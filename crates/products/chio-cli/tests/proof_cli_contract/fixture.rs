@@ -57,6 +57,7 @@ fn proof_fixture_list_reports_proof_fixtures() {
         "public-settlement-offline-finality",
         "public-settlement-finality-below-threshold",
         "public-settlement-observed-execution-outside-window",
+        "public-settlement-order-binding-settlement-tx-mismatch",
         "public-settlement-missing-oracle-evidence",
         "public-settlement-refunded-posture-without-reversal",
         "public-settlement-deployment-provenance-mismatch",
@@ -1120,6 +1121,11 @@ fn proof_fixture_generate_copies_runnable_negative_passport_fixtures() {
             "public-settlement-observed-execution-outside-window",
             "settlement-proof-bundle.json",
             "observed execution timestamp falls outside dispatch execution window",
+        ),
+        (
+            "public-settlement-order-binding-settlement-tx-mismatch",
+            "settlement-proof-bundle.json",
+            "public settlement order binding settlement tx mismatch",
         ),
         (
             "public-settlement-missing-oracle-evidence",

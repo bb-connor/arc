@@ -370,6 +370,11 @@ const PUBLIC_SETTLEMENT_CHECKS: &[TransactionPassportCheckSpec] = &[
         ),
     },
     TransactionPassportCheckSpec {
+        id: "public_settlement_order_binding_settlement_tx_mismatch",
+        fixture: "order-binding-settlement-tx-mismatch",
+        expected_error: Some("public settlement order binding settlement tx mismatch"),
+    },
+    TransactionPassportCheckSpec {
         id: "public_settlement_missing_oracle_evidence",
         fixture: "missing-oracle-evidence",
         expected_error: Some("receipt requires oracle_evidence for FX-sensitive settlement paths"),
