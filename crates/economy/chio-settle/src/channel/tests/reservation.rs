@@ -214,7 +214,7 @@ fn signed_reservation_binds_the_exact_service_and_proposal_intent() -> Result<()
     assert_eq!(
         body_value
             .get("serviceBindingDigest")
-            .and_then(serde_json::Value::as_str),
+            .and_then(|nonce| nonce.as_str()),
         Some(service_digest.as_str())
     );
 
@@ -1368,9 +1368,28 @@ fn channel_terminal_outcome_commitment_binds_the_receipt_body_ref() -> Result<()
     .map_err(|error| ChannelError::Canonicalization(format!("kernel-built: {error:?}")))?;
 
     // A receipt re-signed over the same body keeps the same body ref, so the
-    // commitment still verifies against it.
-    let resigned = ChioReceipt::sign(fixture.signed_receipt.body(), &kernel)
+    // commitment still verifies against it. Signing binds the input id as a
+    // nonce and then derives the receipt id, so the same signing input is the
+    // signed body with its id reset to that bound nonce.
+    let mut same_input = fixture.signed_receipt.body();
+    same_input.id = same_input
+        .metadata
+        .as_ref()
+        .and_then(|metadata| {
+            metadata.get(chio_core::receipt::signing::CHIO_RECEIPT_SIGNING_NONCE_METADATA_KEY)
+        })
+        .and_then(|nonce| nonce.as_str())
+        .ok_or_else(|| ChannelError::Canonicalization("receipt has no signing nonce".to_owned()))?
+        .to_owned();
+    let resigned = ChioReceipt::sign(same_input, &kernel)
         .map_err(|error| ChannelError::Canonicalization(error.to_string()))?;
+    assert_eq!(resigned.id, fixture.signed_receipt.id);
+    assert_eq!(
+        chio_core::receipt::receipt_body_ref(&resigned)
+            .map_err(|error| ChannelError::Canonicalization(error.to_string()))?,
+        chio_core::receipt::receipt_body_ref(&fixture.signed_receipt)
+            .map_err(|error| ChannelError::Canonicalization(error.to_string()))?,
+    );
     assert_ne!(resigned.signature, fixture.signed_receipt.signature);
     verify_channel_terminal_outcome_commitment(
         &signed,
