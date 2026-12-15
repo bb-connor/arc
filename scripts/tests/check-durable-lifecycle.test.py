@@ -10,7 +10,7 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from formal.durable_lifecycle import canonical_fixture, validate_durable_trace
+from formal.durable_lifecycle import canonical_fixture, key_id, validate_durable_trace
 spec = importlib.util.spec_from_file_location("lifecycle", Path(__file__).resolve().parents[1] / "check-response-lifecycle.py")
 checker = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(checker)
@@ -23,7 +23,7 @@ def validate(value):
 class DurableEvidenceTests(unittest.TestCase):
     def test_real_evidence_and_refusal_controls(self):
         self.assertEqual(set(validate(TRACE)), {"happy", "effect_ack_loss", "receipt_ack_loss"})
-        for mutant in ["missing_commit", "reorder_commit", "missing_receipt", "invalid_signature", "cross_action",
+        for mutant in ["missing_commit", "reorder_commit", "missing_receipt", "signature_form", "signer_key_id", "signer_key", "cross_action",
                        "result_mismatch", "early_effect", "false_completion", "duplicate_command", "missing_restart",
                        "substituted_recovery", "unknown_schema", "unknown_field", "reordered_receipt", "missing_command", "substituted_command", "intermediate_hash", "command_fence", "command_owner", "command_expiry", "command_kind", "command_id", "missing_snapshot", "snapshot_prefix"]:
             document = copy.deepcopy(TRACE)
@@ -34,7 +34,10 @@ class DurableEvidenceTests(unittest.TestCase):
             if mutant == "missing_commit": del events[commits[1]]
             elif mutant == "reorder_commit": events[commits[1]], events[commits[2]] = events[commits[2]], events[commits[1]]
             elif mutant == "missing_receipt": trace["receipts"].pop(next(iter(trace["receipts"])))
-            elif mutant == "invalid_signature": next(iter(trace["receipts"].values()))["signature"] = "00" * 64
+            elif mutant == "signature_form": next(iter(trace["receipts"].values()))["signature"] = "00" * 64
+            elif mutant == "signer_key_id": document["receipt_signer"]["key_id"] = "00" * 32
+            elif mutant == "signer_key":
+                document["receipt_signer"] = {"key_id": key_id(bytes(2592)), "public_key": "pk1." + "A" * 3456}
             elif mutant == "cross_action": events[commits[0]]["action_id"] = "other-action"
             elif mutant == "result_mismatch": events[effects[0]]["resulting_version_hash"] = "00" * 32
             elif mutant == "early_effect": events.insert(0, events.pop(effects[0]))

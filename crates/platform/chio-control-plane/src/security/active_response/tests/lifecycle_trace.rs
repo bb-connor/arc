@@ -543,7 +543,8 @@ fn durable_lifecycle_trace_links_commits_effects_and_signed_receipts() {
                 require_success(
                     serde_json::to_vec_pretty(&json!({
                         "schema": "chio.response-durable-trace.v1", "scenarios": scenarios,
-                        "scope": "SQLite response and throttle commits, native Ed25519 receipts; single worker with store-owner restart"
+                        "receipt_signer": {"key_id": crate::test_keys::key_id(RECEIPT_SEED).to_hex(), "public_key": crate::test_keys::pk1(RECEIPT_SEED)},
+                        "scope": "SQLite response and throttle commits, native ML-DSA-87 receipts; single worker with store-owner restart"
                     })),
                     "trace JSON",
                 ),
