@@ -46,12 +46,11 @@ mod supervise;
 // control-plane modules reachable from the standalone `src/*.rs` command
 // modules.
 pub use chio_control_plane::{
-    authority_public_key_from_seed_file, build_kernel, certify, configure_budget_store,
-    configure_capability_authority, configure_receipt_store, configure_revocation_store,
-    durable_admission_sidecar_path, enterprise_federation, evidence_export, federation_policy,
-    issuance, issue_default_capabilities, load_existing_authority_keypair,
-    load_or_create_authority_keypair, load_schema_role_signer, open_durable_admission_runtime,
-    passport_verifier, policy, reputation, require_control_token, rotate_authority_keypair,
+    build_kernel, certify, configure_budget_store, configure_receipt_store,
+    configure_revocation_store, durable_admission_sidecar_path, enterprise_federation,
+    evidence_export, federation_policy, issuance, issuance::configure_capability_issuance_policy,
+    issue_default_capabilities, load_existing_authority_keypair, load_schema_role_signer,
+    open_durable_admission_runtime, passport_verifier, policy, reputation, require_control_token,
     scim_lifecycle, trust_control, validate_distinct_database_paths,
     validate_durable_admission_participant_paths, CliError, DurableAdmissionRuntime,
 };

@@ -25,7 +25,10 @@ async fn control_socket_redacts_failed_store_appends() -> TestResult {
     let directory = tempfile::tempdir()?;
     std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o700))?;
     let database = directory.path().join("authority.db");
-    let runtime = chio_control_plane::DurableAdmissionRuntime::open(&database)?;
+    let runtime = chio_control_plane::DurableAdmissionRuntime::open(
+        &database,
+        &chio_control_plane::test_keys::durable_kernel_keypair().public_key(),
+    )?;
     let control = runtime.stop_control();
     let connection = rusqlite::Connection::open(&database)?;
     let stop = || {

@@ -293,6 +293,35 @@ impl KernelRoleSeedFiles {
 }
 
 #[cfg(test)]
+impl KernelRoleSeedFiles {
+    /// Fresh Receipt, Dispatch and Capability role seed files under `dir`
+    /// with their enrolled keys, for tests.
+    pub(crate) fn fresh_for_tests(dir: &Path) -> Self {
+        let write = |role: AuthorityRole| {
+            let path = dir.join(format!("kernel-{}.seed", role.as_str()));
+            let seed = chio_keyring::write_new_seed_file(
+                &path,
+                chio_keyring::seed_file::SeedBinding::Role(role),
+            )
+            .expect("write kernel role seed");
+            (Some(path), Some(seed.public_key()))
+        };
+        let (receipt_seed_file, receipt_key) = write(AuthorityRole::Receipt);
+        let (dispatch_seed_file, dispatch_key) = write(AuthorityRole::Dispatch);
+        let (capability_seed_file, capability_key) = write(AuthorityRole::Capability);
+        Self {
+            receipt_seed_file,
+            receipt_key,
+            dispatch_seed_file,
+            dispatch_key,
+            capability_seed_file,
+            capability_key,
+            ..Self::default()
+        }
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
