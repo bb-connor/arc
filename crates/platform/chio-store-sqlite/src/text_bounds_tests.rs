@@ -663,11 +663,9 @@ fn root_exchange_store_refuses_nul_padding() -> TestResult {
         ("root_exchange_roots", "request_digest"),
         ("root_exchange_roots", "root_policy_digest"),
         ("root_exchange_roots", "provider_identity_digest"),
-        ("root_exchange_roots", "key_snapshot_digest"),
         ("root_exchange_roots", "context_digest"),
         ("root_exchange_roots", "authorization_projection_digest"),
         ("root_exchange_bearer_tokens", "token_digest"),
-        ("root_exchange_key_snapshots", "snapshot_digest"),
         ("root_exchange_policies", "root_policy_digest"),
         (
             "root_exchange_provider_identities",
@@ -684,11 +682,6 @@ fn root_exchange_store_refuses_nul_padding() -> TestResult {
         ("root_exchange_roots", "capability_id", "cap-1"),
         ("root_exchange_roots", "root_policy_rule_id", "rule-1"),
         ("root_exchange_roots", "client_id", "client-1"),
-        (
-            "root_exchange_key_snapshots",
-            "issuer",
-            "https://idp.example",
-        ),
         ("root_exchange_openings", "capability_id", "cap-1"),
         ("root_exchange_openings", "salt_ref", "anchor.sub"),
     ] {
@@ -697,7 +690,6 @@ fn root_exchange_store_refuses_nul_padding() -> TestResult {
     for (table, column, len) in [
         ("root_exchange_roots", "delegation_context", 2),
         ("root_exchange_roots", "root_capability", 2),
-        ("root_exchange_key_snapshots", "snapshot", 2),
         ("root_exchange_policies", "policy", 2),
         ("root_exchange_provider_identities", "identity", 2),
     ] {

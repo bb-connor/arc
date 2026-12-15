@@ -17,10 +17,10 @@
 #![forbid(unsafe_code)]
 
 mod admission_loop;
-mod buyer_closure;
 mod evidence_io;
 mod fixture_generation;
 mod kernel;
+mod keys;
 mod proof_assembly;
 mod proof_parity;
 mod scenario;
@@ -58,6 +58,7 @@ impl RuntimeLoopbackError {
 }
 
 pub fn run_runtime_loopback_scenario(
+    seeds: &chio_attest_loopback::LoopbackRoleSeeds,
     scenario: &Path,
     store_dir: &Path,
     now_unix_ms: u64,
@@ -70,6 +71,7 @@ pub fn run_runtime_loopback_scenario(
         RuntimeLoopbackError::message(format!("Chio static verifier report: {error}"))
     })?;
     run_runtime_loopback_scenario_with_static_baseline(
+        seeds,
         scenario,
         store_dir,
         now_unix_ms,
@@ -83,6 +85,7 @@ pub fn run_runtime_loopback_scenario(
 }
 
 pub fn run_runtime_loopback_scenario_with_static_artifacts(
+    seeds: &chio_attest_loopback::LoopbackRoleSeeds,
     scenario: &Path,
     store_dir: &Path,
     now_unix_ms: u64,
@@ -100,6 +103,7 @@ pub fn run_runtime_loopback_scenario_with_static_artifacts(
             |error| RuntimeLoopbackError::message(format!("Chio static verifier report: {error}")),
         )?;
     run_runtime_loopback_scenario_with_static_baseline(
+        seeds,
         scenario,
         store_dir,
         now_unix_ms,
@@ -113,6 +117,7 @@ pub fn run_runtime_loopback_scenario_with_static_artifacts(
 }
 
 fn run_runtime_loopback_scenario_with_static_baseline(
+    seeds: &chio_attest_loopback::LoopbackRoleSeeds,
     scenario: &Path,
     store_dir: &Path,
     now_unix_ms: u64,
@@ -135,6 +140,7 @@ fn run_runtime_loopback_scenario_with_static_baseline(
         RuntimeLoopbackError::message(format!("Chio runtime loopback scenario parse: {error}"))
     })?;
     let (run_id, steps) = normalize_runtime_loopback_steps(scenario)?;
+    let keys = keys::LoopbackStepKeys::for_run(seeds, steps.len())?;
 
     chio_store_sqlite::SqliteAuthorityStore::ensure_serving_supported().map_err(|error| {
         RuntimeLoopbackError::message(format!("Chio runtime loopback authority platform: {error}"))
@@ -208,14 +214,10 @@ fn run_runtime_loopback_scenario_with_static_baseline(
             RuntimeLoopbackError::message(format!("Chio runtime loopback authority open: {error}"))
         })?
     };
-    let receipt_store = std::sync::Arc::new(
-        chio_store_sqlite::SqliteReceiptStore::open(store_dir.join("kernel-receipts.sqlite3"))
-            .map_err(|error| {
-                RuntimeLoopbackError::message(format!(
-                    "Chio runtime loopback receipt store open: {error}"
-                ))
-            })?,
-    );
+    let receipt_store = std::sync::Arc::new(open_runtime_loopback_receipt_store(
+        &store_dir.join("kernel-receipts.sqlite3"),
+        &keys,
+    )?);
     // Evaluation starts only after the receipt writer has verified its durable head.
     receipt_store
         .wait_for_writer_ready(std::time::Duration::from_secs(30))
@@ -225,10 +227,17 @@ fn run_runtime_loopback_scenario_with_static_baseline(
             ))
         })?;
 
-    let admission =
-        execute_runtime_admission_loop(&steps, &authority, &receipt_store, now_unix_ms, out_dir)?;
+    let admission = execute_runtime_admission_loop(
+        &steps,
+        &keys,
+        &authority,
+        &receipt_store,
+        now_unix_ms,
+        out_dir,
+    )?;
     if generate_fixture {
         fixture_generation::assemble_qualified_fixture(
+            seeds,
             &run_id,
             &steps,
             out_dir,
@@ -238,6 +247,7 @@ fn run_runtime_loopback_scenario_with_static_baseline(
         )
     } else {
         assemble_runtime_loopback_outputs(
+            seeds,
             &run_id,
             &steps,
             out_dir,
@@ -246,6 +256,48 @@ fn run_runtime_loopback_scenario_with_static_baseline(
             static_baseline,
         )
     }
+}
+
+/// The receipt store every step's kernel shares. It verifies receipts under
+/// the steps' Receipt pins and capability lineage under their Capability pins.
+fn open_runtime_loopback_receipt_store(
+    path: &Path,
+    keys: &[keys::LoopbackStepKeys],
+) -> Result<chio_store_sqlite::SqliteReceiptStore, RuntimeLoopbackError> {
+    use chio_core::crypto::{AuthorityRole, DisjointRoleKeys};
+    let refused = |error: String| {
+        RuntimeLoopbackError::message(format!("Chio runtime loopback receipt trust: {error}"))
+    };
+    let receipt_keys = keys
+        .iter()
+        .map(|step| keys::public_key(&step.vendor_receipt))
+        .collect::<Result<Vec<_>, _>>()?;
+    let capability_keys = keys
+        .iter()
+        .map(|step| keys::public_key(&step.capability))
+        .collect::<Result<Vec<_>, _>>()?;
+    let enrolled = DisjointRoleKeys::from_pins(
+        receipt_keys
+            .iter()
+            .map(|key| (AuthorityRole::Receipt, key.clone())),
+    )
+    .map_err(|error| refused(error.to_string()))?;
+    let trusted = chio_kernel::receipt_store::TrustedKernelKeys::new(receipt_keys, &enrolled)
+        .map_err(|error| refused(error.to_string()))?;
+    let lineage = DisjointRoleKeys::from_pins(
+        capability_keys
+            .into_iter()
+            .map(|key| (AuthorityRole::Capability, key)),
+    )
+    .map_err(|error| refused(error.to_string()))?;
+    let store = chio_store_sqlite::SqliteReceiptStore::open(
+        path,
+        chio_kernel::receipt_store::ReceiptTrustSource::fixed(trusted),
+    )
+    .map_err(|error| {
+        RuntimeLoopbackError::message(format!("Chio runtime loopback receipt store open: {error}"))
+    })?;
+    Ok(store.with_export_signer_keys(std::sync::Arc::new(lineage)))
 }
 
 fn create_private_directory(path: &Path) -> std::io::Result<()> {
@@ -317,6 +369,29 @@ mod tests {
     };
     use std::path::{Path, PathBuf};
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    /// Deterministic loopback role seeds for these tests only.
+    pub(crate) fn role_seeds(
+    ) -> Result<chio_attest_loopback::LoopbackRoleSeeds, crate::RuntimeLoopbackError> {
+        let hex = |byte: u8| format!("{byte:02x}").repeat(32);
+        let document = serde_json::json!({
+            "schema": chio_attest_loopback::LOOPBACK_ROLE_SEEDS_SCHEMA,
+            "leaseAuthoritySeedHex": hex(11),
+            "governanceAuthoritySeedHex": hex(12),
+            "revocationAuthoritySeedHex": hex(13),
+            "runtimePolicyIssuerSeedHex": hex(42),
+            "buyerDsseSeedHex": hex(14),
+            "buyerReceiptSeedHex": hex(15),
+            "vendors": [
+                {"vendorId": "vendor-a", "dsseSeedHex": hex(21), "receiptSeedHex": hex(24)},
+                {"vendorId": "vendor-b", "dsseSeedHex": hex(22), "receiptSeedHex": hex(25)},
+                {"vendorId": "vendor-c", "dsseSeedHex": hex(23), "receiptSeedHex": hex(26)},
+            ],
+        });
+        chio_attest_loopback::LoopbackRoleSeeds::from_json(&document.to_string()).map_err(|error| {
+            crate::RuntimeLoopbackError::message(format!("test role seeds: {error}"))
+        })
+    }
 
     pub(super) fn temp_root(label: &str) -> Result<PathBuf, crate::RuntimeLoopbackError> {
         let duration = SystemTime::now()
@@ -506,80 +581,25 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn runtime_loopback_outputs_chio_native_buyer_and_federation_schemas(
-    ) -> Result<(), crate::RuntimeLoopbackError> {
-        let root = temp_root("schema-cutover")?;
-        let store_dir = root.join("store");
-        let out_dir = root.join("out");
-        std::fs::create_dir_all(&root).map_err(|error| {
+    fn read_receipt(
+        path: &Path,
+    ) -> Result<chio_core::receipt::body::ChioReceipt, crate::RuntimeLoopbackError> {
+        serde_json::from_value(read_json(path)?).map_err(|error| {
             crate::RuntimeLoopbackError::message(format!(
-                "failed to create runtime loopback temp root {}: {error}",
-                root.display()
+                "failed to decode runtime loopback receipt {}: {error}",
+                path.display()
             ))
-        })?;
-        let fixture_scenario = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../examples/chio-3vendor/fixtures/runtime-spine/scenario.json");
-        let scenario = root.join("scenario.json");
-        write_executable_scenario(&fixture_scenario, &scenario)?;
-
-        let error =
-            match run_runtime_loopback_scenario(&scenario, &store_dir, 1_800_000_001_000, &out_dir)
-            {
-                Ok(_) => panic!("runtime package drift from static fixture must fail closed"),
-                Err(error) => error,
-            };
-        assert!(
-            error
-                .to_string()
-                .contains("runtime_proof_semantic_parity_mismatch"),
-            "{error}"
-        );
-
-        assert_eq!(
-            read_json(&out_dir.join("buyer-attestation-packet.json"))?
-                .get("schema")
-                .and_then(serde_json::Value::as_str),
-            Some(chio_runtime_core::CHIO_ATTEST_BUYER_ATTESTATION_PACKET_SCHEMA)
-        );
-        assert_eq!(
-            read_json(&out_dir.join("cross-kernel-continuation.json"))?
-                .get("schema")
-                .and_then(serde_json::Value::as_str),
-            Some(chio_runtime_core::CHIO_FEDERATION_CROSS_KERNEL_CONTINUATION_SCHEMA)
-        );
-        assert_eq!(
-            read_json(&out_dir.join("receipt-lineage-statement.json"))?
-                .get("schema")
-                .and_then(serde_json::Value::as_str),
-            Some(chio_runtime_core::CHIO_FEDERATION_RECEIPT_LINEAGE_STATEMENT_SCHEMA)
-        );
-        assert_eq!(
-            read_json(&out_dir.join("receipt-lineage-bundle.json"))?
-                .get("schema")
-                .and_then(serde_json::Value::as_str),
-            Some(chio_runtime_core::CHIO_FEDERATION_RECEIPT_LINEAGE_BUNDLE_SCHEMA)
-        );
-        assert_eq!(
-            read_json(&out_dir.join("bilateral-invocation.json"))?
-                .get("schema")
-                .and_then(serde_json::Value::as_str),
-            Some(chio_runtime_core::CHIO_FEDERATION_BILATERAL_INVOCATION_SCHEMA)
-        );
-
-        std::fs::remove_dir_all(&root).map_err(|error| {
-            crate::RuntimeLoopbackError::message(format!(
-                "failed to remove runtime loopback temp output {}: {error}",
-                root.display()
-            ))
-        })?;
-        Ok(())
+        })
     }
 
+    /// The runtime spine's third step is a destructive refund. No
+    /// destructive admission gate exists, so the kernel refuses it and no
+    /// proof package is regenerated. The routine steps before it are
+    /// admitted under the seeded vendor Receipt keys.
     #[test]
-    fn runtime_loopback_rejects_runtime_package_drift_from_static_fixture(
+    fn runtime_loopback_refuses_destructive_admission_before_proof_regeneration(
     ) -> Result<(), crate::RuntimeLoopbackError> {
-        let root = temp_root("runtime-parity-static-baseline")?;
+        let root = temp_root("destructive-refusal")?;
         let store_dir = root.join("store");
         let out_dir = root.join("out");
         std::fs::create_dir_all(&root).map_err(|error| {
@@ -592,40 +612,52 @@ mod tests {
             .join("../../../examples/chio-3vendor/fixtures/runtime-spine/scenario.json");
         let scenario = root.join("scenario.json");
         write_executable_scenario(&fixture_scenario, &scenario)?;
+        let seeds = role_seeds()?;
 
-        let error =
-            match run_runtime_loopback_scenario(&scenario, &store_dir, 1_800_000_001_000, &out_dir)
-            {
-                Ok(_) => panic!("runtime package drift from static fixture must fail closed"),
-                Err(error) => error,
-            };
-        assert!(
-            error
-                .to_string()
-                .contains("runtime_proof_semantic_parity_mismatch"),
-            "{error}"
+        let error = match run_runtime_loopback_scenario(
+            &seeds,
+            &scenario,
+            &store_dir,
+            1_800_000_001_000,
+            &out_dir,
+        ) {
+            Ok(()) => panic!("destructive runtime admission must be refused"),
+            Err(error) => error,
+        };
+        assert_eq!(
+            error.to_string(),
+            "Chio runtime loopback rejected request: destructive_admission_gate_unavailable"
         );
 
-        let parity_report = read_json(&out_dir.join("runtime-proof-parity-report.json"))?;
+        for (index, name) in [
+            "runtime-admission-receipt-1.json",
+            "runtime-admission-receipt-2.json",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let receipt = read_receipt(&out_dir.join(name))?;
+            assert!(
+                matches!(
+                    receipt.decision,
+                    Some(chio_core::receipt::decision::Decision::Allow)
+                ),
+                "{name} was not admitted"
+            );
+            let vendor_receipt = seeds.vendor_receipt_signer(index).map_err(|error| {
+                crate::RuntimeLoopbackError::message(format!("vendor receipt seed: {error}"))
+            })?;
+            assert_eq!(
+                receipt.signer,
+                crate::keys::public_key(&vendor_receipt)?.id()
+            );
+        }
+        let refused = read_json(&out_dir.join("runtime-admission-receipt-3.json"))?;
         assert_eq!(
-            parity_report
-                .get("accepted")
-                .and_then(serde_json::Value::as_bool),
-            Some(false)
-        );
-        assert_eq!(
-            parity_report
-                .get("failureCode")
+            refused
+                .pointer("/metadata/chio_runtime/failure_code")
                 .and_then(serde_json::Value::as_str),
-            Some("runtime_proof_semantic_parity_mismatch")
-        );
-        assert_ne!(
-            parity_report
-                .get("staticProofPackageSha256")
-                .and_then(serde_json::Value::as_str),
-            parity_report
-                .get("runtimeProofPackageSha256")
-                .and_then(serde_json::Value::as_str)
+            Some("destructive_admission_gate_unavailable")
         );
         let proof_report = read_json(&out_dir.join("proof-regeneration-report.json"))?;
         assert_eq!(
@@ -638,74 +670,15 @@ mod tests {
             proof_report
                 .get("failureCode")
                 .and_then(serde_json::Value::as_str),
-            Some("runtime_proof_semantic_parity_mismatch")
+            Some("destructive_admission_gate_unavailable")
         );
-
-        std::fs::remove_dir_all(&root).map_err(|error| {
-            crate::RuntimeLoopbackError::message(format!(
-                "failed to remove runtime loopback temp output {}: {error}",
-                root.display()
-            ))
-        })?;
-        Ok(())
-    }
-
-    #[test]
-    fn runtime_loopback_proof_package_is_semantically_deterministic(
-    ) -> Result<(), crate::RuntimeLoopbackError> {
-        let root = temp_root("runtime-determinism")?;
-        std::fs::create_dir_all(&root).map_err(|error| {
-            crate::RuntimeLoopbackError::message(format!(
-                "failed to create runtime loopback temp root {}: {error}",
-                root.display()
-            ))
-        })?;
-        let fixture_scenario = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../examples/chio-3vendor/fixtures/runtime-spine/scenario.json");
-        let scenario = root.join("scenario.json");
-        write_executable_scenario(&fixture_scenario, &scenario)?;
-
-        let mut parity_reports = Vec::new();
-        for suffix in ["a", "b"] {
-            let out_dir = root.join(format!("out-{suffix}"));
-            let error = match run_runtime_loopback_scenario(
-                &scenario,
-                &root.join(format!("store-{suffix}")),
-                1_766_000_001_000,
-                &out_dir,
-            ) {
-                Ok(()) => {
-                    panic!("source-bound runtime evidence matched a static baseline byte for byte")
-                }
-                Err(error) => error,
-            };
-            assert_eq!(
-                error.to_string(),
-                "Chio runtime loopback rejected request: runtime_proof_semantic_parity_mismatch; \
-                 mismatched fields: []; proof package hash match: false; \
-                 verifier report hash match: false"
-            );
-            let verifier_report = read_json(&out_dir.join("verifier-report.json"))?;
-            assert_eq!(
-                verifier_report
-                    .get("accepted")
-                    .and_then(serde_json::Value::as_bool),
-                Some(true)
-            );
-            let parity = read_json(&out_dir.join("runtime-proof-parity-report.json"))?;
-            assert_eq!(parity.get("mismatches"), Some(&serde_json::json!([])));
-            assert!(parity
-                .get("comparedFields")
-                .and_then(serde_json::Value::as_array)
-                .is_some_and(|fields| !fields.is_empty()));
-            parity_reports.push(parity);
-        }
-        for field in [
-            "comparedFields",
-            "staticProofPackageSha256",
-            "staticVerifierReportSha256",
+        for absent in [
+            "proof-package.json",
+            "verifier-report.json",
+            "runtime-proof-parity-report.json",
+            "runtime-proof-regeneration-input.json",
         ] {
-            assert_eq!(parity_reports[0].get(field), parity_reports[1].get(field));
+            assert!(!out_dir.join(absent).exists(), "{absent} was written");
         }
 
         std::fs::remove_dir_all(&root).map_err(|error| {
