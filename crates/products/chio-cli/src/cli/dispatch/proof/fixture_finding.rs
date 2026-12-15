@@ -1,12 +1,13 @@
 use super::*;
 use chio_core_types::capability::scope::MonetaryAmount;
-use chio_core_types::crypto::{registered_wrapper_schema_role, KeyId, Keypair, RoleSigner};
+use chio_core_types::crypto::{
+    registered_wrapper_schema_role, DisjointRoleKeys, KeyId, Keypair, RoleSigner,
+};
 use chio_core_types::receipt::lineage::{SignedBodyRef, SignedExportEnvelope};
-use std::sync::Arc;
 use chio_finding::{
     compute_admission_id, compute_allocation_id, compute_authorization_id, compute_finding_id,
     compute_profile_id, compute_report_id, compute_terms_id, finding_checkpoint_log_id,
-    sign_finding, Finding, FindingAdmission, FindingAuthorityKeyPolicy, FindingBackingRequirement,
+    sign_finding, verify_finding, Finding, FindingAdmission, FindingAuthorityKeyPolicy, FindingBackingRequirement,
     FindingBondBacking, FindingBondClass, FindingChallengeBondLimit,
     FindingChallengeVerifierProfile, FindingCheckpointLogPolicy, FindingClaimedVerdict,
     FindingCollateralVault, FindingDescriptor, FindingEvidenceClass, FindingFacetKind,
@@ -159,7 +160,7 @@ pub(super) fn schema_signer(schema: &str, seed: u8) -> Result<RoleSigner, CliErr
     let role = registered_wrapper_schema_role(schema).ok_or_else(|| {
         CliError::cli_other_error(format!("schema {schema} has no registered signing role"))
     })?;
-    Ok(RoleSigner::new(role, Arc::new(keypair(seed))))
+    Ok(super::fixture_role_signer(role, &[seed; 32]))
 }
 
 /// Placeholder reference to a signed body the golden does not carry.
@@ -207,6 +208,19 @@ pub(super) fn sign_verified_fix_finding(mut finding: Finding) -> Result<Finding,
     finding.finding_id = compute_finding_id(&finding).map_err(fixture_error)?;
     let issuer = schema_signer(FINDING_SCHEMA_V1, VERIFIED_FIX_ISSUER_SEED[0])?;
     sign_finding(finding, &issuer).map_err(fixture_error)
+}
+
+/// The statement reference of a verified-fix finding, from verifying it
+/// under the fixture issuer pinned for the finding schema's role.
+pub(super) fn verified_fix_finding_ref(finding: &Finding) -> Result<SignedBodyRef, CliError> {
+    let role = registered_wrapper_schema_role(FINDING_SCHEMA_V1).ok_or_else(|| {
+        CliError::cli_other_error(format!(
+            "schema {FINDING_SCHEMA_V1} has no registered signing role"
+        ))
+    })?;
+    let issuer = keypair(VERIFIED_FIX_ISSUER_SEED[0]);
+    let keys = DisjointRoleKeys::from_pins([(role, issuer.public_key())]).map_err(fixture_error)?;
+    verify_finding(finding, &issuer.public_key().id(), &keys).map_err(fixture_error)
 }
 
 fn generate_verified_fix(out: &Path) -> Result<(), CliError> {

@@ -25,9 +25,7 @@ mod fixture_finding_cognition;
 mod fixture_regenerate;
 #[path = "fixture_resign.rs"]
 mod fixture_resign;
-use fixture_resign::{
-    normalize_runtime_reused_nonce_fixture, normalize_runtime_security_signatures,
-};
+use fixture_resign::normalize_fixture_signatures;
 #[path = "fixture_public_settlement_runtime.rs"]
 mod fixture_public_settlement_runtime;
 #[path = "fixture_runtime_check.rs"]
@@ -47,7 +45,6 @@ const PROOF_FIXTURE_CATALOG_FILE: &str = "catalog.json";
 const PROOF_FIXTURE_CATALOG_SCHEMA: &str = "chio.proof-room.fixture-root-catalog.v1";
 const SINGLE_CALL_AUTHORITY_FIXTURE_ID: &str = "single-call-authority";
 const RECURSIVE_RUNTIME_SWARM_FIXTURE_ID: &str = "recursive-runtime-swarm";
-const RUNTIME_SWARM_LOOPBACK_NOW_UNIX_MS: u64 = 1_800_000_001_000;
 /// Fixture web3 operator `Subject` seed: the key its identity binding
 /// certifies and its `operator_key_hash` names.
 const PUBLIC_SETTLEMENT_OPERATOR_SUBJECT_SEED: [u8; 32] = [7; 32];
@@ -107,37 +104,6 @@ const DISCLOSURE_DERIVED_LEAKAGE_FACTS: &[(&str, &str)] = &[
     ("derived.crypto.issuer_status", "runtime_assurance"),
     ("derived.crypto.revocation_freshness", "runtime_assurance"),
     ("derived.crypto.presentation_timing", "timing"),
-];
-const RUNTIME_SWARM_LOOPBACK_SCENARIO: &str = include_str!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../../../examples/chio-3vendor/fixtures/runtime-spine/scenario.json"
-));
-const RUNTIME_SWARM_LOOPBACK_ARTIFACTS: &[(&str, &str)] = &[
-    ("proof-package.json", "runtime-proof-package"),
-    ("verifier-report.json", "runtime-verifier-report"),
-    (
-        "verifier-trust-bundle.json",
-        "runtime-verifier-trust-bundle",
-    ),
-    ("verification-context.json", "runtime-verification-context"),
-    ("workflow-receipt.json", "runtime-workflow-receipt"),
-    (
-        "proof-regeneration-report.json",
-        "runtime-proof-regeneration-report",
-    ),
-    (
-        "runtime-proof-parity-report.json",
-        "runtime-proof-parity-report",
-    ),
-    (
-        "runtime-evidence-manifest.json",
-        "runtime-evidence-manifest",
-    ),
-    (
-        "runtime-proof-regeneration-input.json",
-        "runtime-proof-regeneration-input",
-    ),
-    ("workflow-run-report.json", "runtime-workflow-run-report"),
 ];
 const EMBEDDED_PROOF_FIXTURE_CATALOG: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -258,22 +224,6 @@ struct ProofFixtureGenerateReport {
     preflight_plan_path: Option<String>,
 }
 
-#[derive(serde::Serialize)]
-struct ProofFixtureCheckpointStatementBody {
-    schema: String,
-    checkpoint_seq: u64,
-    batch_start_seq: u64,
-    batch_end_seq: u64,
-    tree_size: u64,
-    merkle_root: chio_web3::hashing::Hash,
-    issued_at: u64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    previous_checkpoint_sha256: Option<String>,
-    kernel_key: chio_core_types::PublicKey,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    chain_root: Option<chio_web3::hashing::Hash>,
-}
-
 pub(super) fn dispatch_proof_fixture(
     command: ProofFixtureCommands,
     json_output: bool,
@@ -347,9 +297,7 @@ fn materialize_proof_fixture(
     out: &Path,
     layout: FixtureLayout,
 ) -> Result<ProofFixtureGenerateReport, CliError> {
-    if descriptor.id == RECURSIVE_RUNTIME_SWARM_FIXTURE_ID {
-        generate_recursive_runtime_swarm_fixture(out)?;
-    } else if let Some((case, _id)) = disclosure_negative_case_for_descriptor(descriptor) {
+    if let Some((case, _id)) = disclosure_negative_case_for_descriptor(descriptor) {
         copy_disclosure_negative_fixture(case, out)?;
     } else if let Some(root) = installed_fixture_root() {
         let source = installed_fixture_source(&root, descriptor)?;
@@ -362,10 +310,9 @@ fn materialize_proof_fixture(
     {
         remove_generated_negative_catalog(out)?;
     }
-    normalize_runtime_security_signatures(descriptor, out)?;
+    normalize_fixture_signatures(out)?;
     normalize_public_settlement_deployment_provenance(descriptor, out)?;
     normalize_disclosure_lineage_material(descriptor, out)?;
-    normalize_runtime_reused_nonce_fixture(descriptor, out)?;
     generate_minimal_receipt_evidence(descriptor, out)?;
     normalize_declared_evidence_graph_node_ids(descriptor, out)?;
     if descriptor.kind != "negative-transaction-passport" {
@@ -902,19 +849,15 @@ pub(super) fn copy_proof_fixture(fixture_id: &str, out: &Path) -> Result<(), Cli
         copy_disclosure_negative_fixture(case, out)?;
         return Ok(());
     }
-    if descriptor.id == RECURSIVE_RUNTIME_SWARM_FIXTURE_ID {
-        return generate_recursive_runtime_swarm_fixture(out);
-    }
     if let Some(root) = installed_fixture_root() {
         let source = installed_fixture_source(&root, &descriptor)?;
         copy_dir_contents(&source, out)?;
     } else {
         copy_embedded_fixture(installed_fixture_path(&descriptor), out)?;
     }
-    normalize_runtime_security_signatures(&descriptor, out)?;
+    normalize_fixture_signatures(out)?;
     normalize_public_settlement_deployment_provenance(&descriptor, out)?;
     normalize_disclosure_lineage_material(&descriptor, out)?;
-    normalize_runtime_reused_nonce_fixture(&descriptor, out)?;
     normalize_declared_evidence_graph_node_ids(&descriptor, out)?;
     if descriptor.kind != "negative-transaction-passport" {
         refresh_proof_room_bundle_source_reports(out)?;
@@ -1037,215 +980,6 @@ fn normalize_disclosure_lineage_material(
         refresh_disclosure_lineage_bundle(out)?;
     }
     Ok(())
-}
-
-fn add_runtime_swarm_parity_evidence(bundle: &Path) -> Result<(), CliError> {
-    let temp_root = runtime_swarm_loopback_temp_root()?;
-    let result = add_runtime_swarm_loopback_evidence(bundle, &temp_root);
-    let cleanup_result = fs::remove_dir_all(&temp_root);
-    match (result, cleanup_result) {
-        (Err(error), _) => Err(error),
-        (Ok(()), Err(error)) if error.kind() != std::io::ErrorKind::NotFound => {
-            Err(CliError::cli_other_error(format!(
-                "proof fixture runtime loopback cleanup failed: {}: {error}",
-                temp_root.display()
-            )))
-        }
-        (Ok(()), _) => Ok(()),
-    }
-}
-
-fn add_runtime_swarm_loopback_evidence(bundle: &Path, temp_root: &Path) -> Result<(), CliError> {
-    create_private_runtime_swarm_directory(temp_root)?;
-    let scenario_path = temp_root.join("scenario.json");
-    write_executable_runtime_swarm_scenario(&scenario_path)?;
-    let store_dir = temp_root.join("store");
-    let out_dir = temp_root.join("out");
-    let static_package_json = crate::input::read_text(bundle.join("proof-package.json"))?;
-    let static_report_json = crate::input::read_text(bundle.join("verifier-report.json"))?;
-    chio_runtime_harness::generate_runtime_loopback_fixture(
-        &scenario_path,
-        &store_dir,
-        RUNTIME_SWARM_LOOPBACK_NOW_UNIX_MS,
-        &out_dir,
-        &static_package_json,
-        &static_report_json,
-    )
-    .map_err(|error| {
-        CliError::cli_other_error(format!("proof fixture runtime loopback failed: {error}"))
-    })?;
-
-    let evidence_graph_path = bundle.join("evidence-graph.json");
-    let mut evidence_graph = read_json_value(&evidence_graph_path)?;
-    let nodes = json_array_mut(&mut evidence_graph, "nodes", &evidence_graph_path)?;
-    for (file_name, role) in RUNTIME_SWARM_LOOPBACK_ARTIFACTS {
-        let source = out_dir.join(file_name);
-        let destination = bundle.join(file_name);
-        fs::write(&destination, crate::input::read(&source)?)?;
-        let artifact = read_json_value(&destination)?;
-        let schema = required_json_string(&artifact, "schema", &destination)?;
-        let artifact_sha256 = sha256_file(&destination)?;
-        upsert_runtime_swarm_graph_node(nodes, file_name, &schema, role, &artifact_sha256);
-    }
-    refresh_graph_node_hashes(bundle, &mut evidence_graph)?;
-    write_json_line_file(&evidence_graph_path, &evidence_graph)?;
-    let evidence_graph_sha256 = sha256_file(&evidence_graph_path)?;
-
-    let passport_path = bundle.join("transaction-passport.json");
-    let mut passport = read_json_value(&passport_path)?;
-    passport["evidence_graph_sha256"] = serde_json::Value::String(evidence_graph_sha256);
-    write_signed_transaction_passport(&passport_path, passport)?;
-    Ok(())
-}
-
-fn create_private_runtime_swarm_directory(path: &Path) -> Result<(), CliError> {
-    let mut builder = fs::DirBuilder::new();
-    builder.recursive(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt;
-        builder.mode(0o700);
-    }
-    builder.create(path)?;
-    Ok(())
-}
-
-fn runtime_swarm_loopback_temp_root() -> Result<PathBuf, CliError> {
-    let duration = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_err(|error| {
-            CliError::cli_other_error(format!(
-                "proof fixture runtime loopback clock failed: {error}"
-            ))
-        })?;
-    Ok(std::env::temp_dir().join(format!(
-        "chio-recursive-runtime-swarm-{}-{}",
-        std::process::id(),
-        duration.as_nanos()
-    )))
-}
-
-fn write_executable_runtime_swarm_scenario(destination: &Path) -> Result<(), CliError> {
-    let mut scenario: serde_json::Value = crate::input::text(RUNTIME_SWARM_LOOPBACK_SCENARIO)?;
-    let arguments = [
-        serde_json::json!({
-            "caseRef": "refund-250",
-            "tool": "read_refund_case",
-            "workflowId": "wf-chio-refund-001"
-        }),
-        serde_json::json!({
-            "caseRef": "refund-250",
-            "tool": "verify_customer",
-            "workflowId": "wf-chio-refund-001"
-        }),
-        serde_json::json!({
-            "caseRef": "refund-250",
-            "tool": "stage_refund",
-            "workflowId": "wf-chio-refund-001"
-        }),
-    ];
-    let tool_arg_sha256s = [
-        "3f31b68cde492ccb216e04bb62d975141dbed7b3c4f96a73d21398eaa88fb5cc",
-        "5e9312cae8fac5f26d60c004f5e371a48d649b1c5fb234803727f478d18a0ccd",
-        "47e6e096b5d5888a3f90d057de3bce595d8ea5dd8624ccde387bb739d5a6464b",
-    ];
-    let host_kernel_ids = [
-        "did:chio:vendor-a",
-        "did:chio:vendor-b",
-        "did:chio:vendor-c",
-    ];
-    let capability_ids = [
-        "lease-vendor-a-read",
-        "lease-vendor-b-kyc",
-        "lease-vendor-c-refund",
-    ];
-    let steps = json_array_mut(&mut scenario, "steps", destination)?;
-    if steps.len() != arguments.len() {
-        return Err(CliError::cli_other_error(format!(
-            "proof fixture runtime loopback scenario has {} steps, expected {}",
-            steps.len(),
-            arguments.len()
-        )));
-    }
-    for (index, step) in steps.iter_mut().enumerate() {
-        let step_object = step.as_object_mut().ok_or_else(|| {
-            CliError::cli_other_error(format!(
-                "proof fixture runtime loopback step {index} is not an object"
-            ))
-        })?;
-        step_object.insert("arguments".to_string(), arguments[index].clone());
-
-        let request = step_object
-            .get_mut("request")
-            .and_then(serde_json::Value::as_object_mut)
-            .ok_or_else(|| {
-                CliError::cli_other_error(format!(
-                    "proof fixture runtime loopback step {index} has no request"
-                ))
-            })?;
-        request.insert(
-            "toolArgsSha256".to_string(),
-            serde_json::Value::String(tool_arg_sha256s[index].to_string()),
-        );
-        request.insert(
-            "hostKernelId".to_string(),
-            serde_json::Value::String(host_kernel_ids[index].to_string()),
-        );
-        request.insert(
-            "capabilityId".to_string(),
-            serde_json::Value::String(capability_ids[index].to_string()),
-        );
-
-        let binding = step_object
-            .get_mut("admissionBundle")
-            .and_then(serde_json::Value::as_object_mut)
-            .and_then(|bundle| bundle.get_mut("binding"))
-            .and_then(serde_json::Value::as_object_mut)
-            .ok_or_else(|| {
-                CliError::cli_other_error(format!(
-                    "proof fixture runtime loopback step {index} has no admission bundle binding"
-                ))
-            })?;
-        binding.insert(
-            "toolArgsSha256".to_string(),
-            serde_json::Value::String(tool_arg_sha256s[index].to_string()),
-        );
-        binding.insert(
-            "hostKernelId".to_string(),
-            serde_json::Value::String(host_kernel_ids[index].to_string()),
-        );
-        binding.insert(
-            "capabilityId".to_string(),
-            serde_json::Value::String(capability_ids[index].to_string()),
-        );
-
-        let profile = step_object
-            .get_mut("admissionProfile")
-            .and_then(serde_json::Value::as_object_mut)
-            .ok_or_else(|| {
-                CliError::cli_other_error(format!(
-                    "proof fixture runtime loopback step {index} has no admission profile"
-                ))
-            })?;
-        profile.insert(
-            "localKernelId".to_string(),
-            serde_json::Value::String(host_kernel_ids[index].to_string()),
-        );
-    }
-    let mut bytes = serde_json::to_vec_pretty(&scenario)?;
-    bytes.push(b'\n');
-    fs::write(destination, bytes)?;
-    Ok(())
-}
-
-fn upsert_runtime_swarm_graph_node(
-    nodes: &mut Vec<serde_json::Value>,
-    path: &str,
-    schema: &str,
-    role: &str,
-    sha256: &str,
-) {
-    upsert_fixture_graph_node(nodes, role, path, schema, role, sha256);
 }
 
 fn upsert_fixture_graph_node(
@@ -1695,28 +1429,23 @@ fn reseal_public_settlement_anchor_receipt(
     statement.batch_end_seq = statement.batch_start_seq;
     statement.tree_size = 1;
     statement.merkle_root = merkle_root;
-    statement.kernel_key = checkpoint_keypair.public_key();
-    let statement_body = ProofFixtureCheckpointStatementBody {
-        schema: statement.schema.clone(),
-        checkpoint_seq: statement.checkpoint_seq,
-        batch_start_seq: statement.batch_start_seq,
-        batch_end_seq: statement.batch_end_seq,
-        tree_size: statement.tree_size,
-        merkle_root: statement.merkle_root,
-        issued_at: statement.issued_at,
-        previous_checkpoint_sha256: statement.previous_checkpoint_sha256.clone(),
-        kernel_key: statement.kernel_key.clone(),
-        chain_root: statement.chain_root,
-    };
-    let signature =
-        fixture_wrapped_signature(&checkpoint_keypair, &statement_body.schema, &statement_body)
-            .map_err(|error| {
-                CliError::cli_other_error(format!(
-                    "public settlement checkpoint statement signing failed: {}: {error}",
-                    settlement_proof_path.display()
-                ))
-            })?;
-    statement.signature = signature;
+    statement.signer = checkpoint_keypair.public_key().id();
+    let checkpoint_signer = fixture_role_signer(
+        chio_core::crypto::AuthorityRole::Checkpoint,
+        &PUBLIC_SETTLEMENT_OPERATOR_CHECKPOINT_SEED,
+    );
+    let (outcome, _) = chio_core::crypto::sign_wrapped(
+        &checkpoint_signer,
+        chio_web3::anchors::CHIO_CHECKPOINT_STATEMENT_SCHEMA,
+        &chio_web3::anchors::checkpoint_statement_body(&statement),
+    )
+    .map_err(|error| {
+        CliError::cli_other_error(format!(
+            "public settlement checkpoint statement signing failed: {}: {error}",
+            settlement_proof_path.display()
+        ))
+    })?;
+    statement.signature = outcome.signature;
 
     *settlement_proof
         .pointer_mut(receipt_pointer)
