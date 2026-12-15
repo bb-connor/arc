@@ -20,7 +20,7 @@ PUBLIC_COPY_BASELINE=(
   "retired-phrases: README.md: contains 'Agents that pay each other' (count 1)"
   "retired-phrases: docs/assets/subhead-mobile.svg: contains 'Agents that pay each other' (count 2)"
   "retired-phrases: docs/assets/subhead.svg: contains 'Agents that pay each other' (count 2)"
-  "retired-phrases: docs/reference/COMPETITIVE_LANDSCAPE.md: contains 'only protocol' (count 1)"
+  "retired-phrases: docs/internal/strategy/COMPETITIVE_LANDSCAPE.md: contains 'only protocol' (count 1)"
 )
 
 work="$(mktemp -d -t chio-native-host-docs-XXXXXX)"
@@ -59,9 +59,9 @@ new_fixture() {
   fixture="$work/$1"
   local spec="$fixture/docs/superpowers/specs/2026-10-07-desktop-integration"
   mkdir -p "$spec/reviews" "$fixture/docs/superpowers/specs/2026-10-07-omarchy-integration/reviews" \
-    "$fixture/docs/superpowers/plans" "$fixture/docs/assets" "$fixture/docs/architecture" \
+    "$fixture/docs/superpowers/plans" "$fixture/docs/assets" "$fixture/docs/internal/architecture" \
     "$fixture/docs/adr" "$fixture/docs/start-here" "$fixture/docs/reference" "$fixture/spec" \
-    "$fixture/docs/operations"
+    "$fixture/docs/operations" "$fixture/docs/internal/strategy"
   cat >"$spec/CASES.md" <<'EOF'
 # Cases
 
@@ -86,11 +86,11 @@ EOF
 **Authority that only narrows. Work that survives. Evidence that travels.**
 EOF
   printf '# Agents\n' >"$fixture/AGENTS.md"
-  printf '# Landscape\n\nChio is compared with other stacks.\n' >"$fixture/docs/reference/COMPETITIVE_LANDSCAPE.md"
+  printf '# Landscape\n\nChio is compared with other stacks.\n' >"$fixture/docs/internal/strategy/COMPETITIVE_LANDSCAPE.md"
   printf '# Protocol\n' >"$fixture/spec/PROTOCOL.md"
   printf '# ADRs\n' >"$fixture/docs/adr/README.md"
   printf '# ADR-0038\n' >"$fixture/docs/adr/ADR-0038-native-host-program.md"
-  printf '# Program map\n' >"$fixture/docs/architecture/PROGRAM-MAP.md"
+  printf '# Program map\n' >"$fixture/docs/internal/architecture/PROGRAM-MAP.md"
   printf '# Unified roadmap\n' >"$fixture/docs/operations/UNIFIED_ROADMAP.md"
   printf '# Design\n' >"$fixture/docs/superpowers/specs/2026-10-07-omarchy-integration-design.md"
   printf '<svg xmlns="http://www.w3.org/2000/svg" aria-label="Evidence that travels"><text>Evidence that travels</text></svg>\n' \
@@ -197,8 +197,8 @@ expect "missing named public document" 1 "retired-phrases: docs/adr/README.md: r
 
 # A plural retired claim is still a retired claim.
 new_fixture plural-retired
-printf 'Chio is one of the only protocols that does this.\n' >>"$fixture/docs/reference/COMPETITIVE_LANDSCAPE.md"
-expect "plural only protocols" 1 "retired-phrases: docs/reference/COMPETITIVE_LANDSCAPE.md: contains 'only protocol' (count 1)" -- --rule retired-phrases
+printf 'Chio is one of the only protocols that does this.\n' >>"$fixture/docs/internal/strategy/COMPETITIVE_LANDSCAPE.md"
+expect "plural only protocols" 1 "retired-phrases: docs/internal/strategy/COMPETITIVE_LANDSCAPE.md: contains 'only protocol' (count 1)" -- --rule retired-phrases
 
 # --scope program ignores the public copy; --scope public ignores the program set.
 new_fixture scopes

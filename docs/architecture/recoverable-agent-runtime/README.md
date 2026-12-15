@@ -97,4 +97,4 @@ Moderate: the proposed recovery participant can be added without broad changes t
 
 Unknown: comparative user completion, integration effort saved, production latency and operational adoption. The evaluation contract specifies how to measure them. There is no universal security or exactly-once claim over arbitrary external providers.
 
-The complete [preceding research](../../research/openappa-2026-10-01/README.md) and [flow/grant prototype](../../../labs/openappa-recovery/README.md) are retained alongside this specification. Research transfer hashes are in the [import manifest](../../research/openappa-2026-10-01/import-manifest.json).
+The complete [preceding research](../../research/openappa-2026-10-01/README.md) is retained alongside this specification; the flow/grant prototype was removed and remains in git history. Research transfer hashes are in the [import manifest](../../research/openappa-2026-10-01/import-manifest.json).

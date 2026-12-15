@@ -9,7 +9,7 @@
 > `PlanProvenance` and obligation-retirement work. Every response plan requires a
 > signed execution binding, including committed recovery. Continue inline with
 > focused checks and no delegated lanes. Current implementation and verification:
-> [production response simulation](../../reviews/2026-09-27-production-response-simulation.md).
+> [production response simulation](../../history/reviews/2026-09-27-production-response-simulation.md).
 
 How the [closeout plan](2026-09-25-security-assurance-closeout.md) and the
 [engineering excellence addendum](2026-09-26-security-engineering-excellence.md)
@@ -27,7 +27,7 @@ The facts and lane assignments below describe September 26. They are retained
 as history, not the current work queue or remote qualification status. Current
 execution is inline on `packet/3-retention-accounting` in `/tmp/arc-security-launch`;
 see the [engineering plan](2026-09-26-security-engineering-excellence.md) and
-[checked accounting record](../../reviews/2026-09-27-checked-budget-accounting.md).
+[checked accounting record](../../history/reviews/2026-09-27-checked-budget-accounting.md).
 
 ### Facts the original dispatch was built on
 
@@ -53,7 +53,7 @@ see the [engineering plan](2026-09-26-security-engineering-excellence.md) and
   audit, Packet 5); `enterprise-security-contract / Build canonical exact merge
   binding` (Packet 5 trusted-capture chain); `nonce-fips-contract / Exact kernel
   caller execution`; `Security contract / Require every security dependency`.
-  Lane E's triage ([record](../../reviews/2026-09-26-ci-triage-3cd73631a1.md))
+  Lane E's triage ([record](../../history/reviews/2026-09-26-ci-triage-3cd73631a1.md))
   found steps 2 and 5 are one code regression (a v4-to-v6 wire-schema bump left two
   pinning tests on v4; reproduced locally), step 1 is a racy new test (a fixed 50 ms
   sleep before a `/proc` identity check), and steps 3, 4 and 6 are Packet 5
@@ -161,7 +161,7 @@ assigned four lanes to the same store files and left parent Packet 4 with no
 owner. Ownership below is by directory, published, and store changes are
 sequenced inside a single owner rather than merged across lanes. The
 requirement-to-lane ledger in
-[the review response](../../reviews/2026-09-26-external-design-review-response.md)
+[the review response](../../history/reviews/2026-09-26-external-design-review-response.md)
 is the authoritative map; nothing in the parent plan is without an owner.
 
 | Lane | Owns (exclusively, for the wave) | Work, in order | Starts after |
@@ -236,7 +236,7 @@ branch. Nothing is merged with a known standard violation to be fixed later.
 ## Wave 1 ledger
 
 **Lane E** delivered its triage (recorded in
-[the triage record](../../reviews/2026-09-26-ci-triage-3cd73631a1.md)).
+[the triage record](../../history/reviews/2026-09-26-ci-triage-3cd73631a1.md)).
 
 **Lane R** merged at `bfe421a6f6`: both regressions repaired, gate 11 of 11, tests
 re-run and the pin mutation-checked by the orchestrator.
@@ -302,7 +302,7 @@ follow-up review observed B and C serializing on the shared directory's lock.
 
 ## Execution review (October 1, 2026)
 
-Reviewed at `a2630c20a1` in the [campaign audit](../../reviews/2026-10-01-execution-review-campaign-audit.md), [response path review](../../reviews/2026-10-01-execution-review-response-path.md). The cross-cutting verdict is in the [pass 9 execution review](../../reviews/2026-10-01-execution-review.md).
+Reviewed at `a2630c20a1` in the [campaign audit](../../history/reviews/2026-10-01-execution-review-campaign-audit.md), [response path review](../../history/reviews/2026-10-01-execution-review-response-path.md). The cross-cutting verdict is in the [pass 9 execution review](../../history/reviews/2026-10-01-execution-review.md).
 
 **Verdict:** Superseding the lanes with inline execution was authorized and recorded. Two of this plan's principles were not kept, and the "independent review" in the records is an executor-dispatched subagent with no re-review of fixes.
 

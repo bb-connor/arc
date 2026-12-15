@@ -12,7 +12,7 @@ Reuse secure IPC, process custody, broker/relay, resource/runner, integrity and 
 
 ## Exact implementation observations
 
-The foundation source alias `F` in [PROGRAM-MAP](../../../../architecture/PROGRAM-MAP.md) was inspected through its exact Git object, independently of concurrent worktree edits. These hashes identify research bytes, not public release/install revisions.
+The foundation source alias `F` in [PROGRAM-MAP](../../../../internal/architecture/PROGRAM-MAP.md) was inspected through its exact Git object, independently of concurrent worktree edits. These hashes identify research bytes, not public release/install revisions.
 
 | Source at F | SHA-256 | Owner delta for the consuming profile |
 | --- | --- | --- |

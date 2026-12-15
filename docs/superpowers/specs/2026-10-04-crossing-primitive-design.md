@@ -67,7 +67,7 @@ Today, durable commits dominate process-mediated calls.
 
 - **Latency.** The steady process-host run reports a `read` median of 130 ms, p95 161 ms (M: `sdks/typescript/packages/ai-sdk-process/BENCHMARK.md:108-110`), against a tool handler of about 0.6 ms (`:175-191`).
 - **Durable writes on the call path.** Per mediated invocation, excluding host setup, the same run issues about 11.0 `authority.db`, 10.5 rollback-anchor, 3.8 `process.db` and 1.2 `receipts.db` fsyncs. That is about 26.5 fsyncs at about 2.3 ms each, roughly 61 ms of the median (`BENCHMARK.md:87-117`; section 2.8).
-- **Where the authority commits come from.** The authority commits are the admission saga's durable states, and each is followed by an anchor sync. The direction document records that going lower "means changing those contracts, which the formal models cover" (M: `docs/architecture/AGENT_PROCESS_DIRECTION.md:166-167`).
+- **Where the authority commits come from.** The authority commits are the admission saga's durable states, and each is followed by an anchor sync. The direction document records that going lower "means changing those contracts, which the formal models cover" (M: `docs/internal/architecture/AGENT_PROCESS_DIRECTION.md:166-167`).
 
 Six decisions:
 

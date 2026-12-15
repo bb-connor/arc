@@ -725,7 +725,7 @@ Hermes Agent plugin. Wires Chio's `CodeAgent` tool surface
 (file/shell/git) into the Hermes tool registry, enforces the bundled
 policy via a `pre_tool_call` hook, and writes per-session signed
 receipts to a JSONL log. Long-form integration guide lives at
-[`docs/integrations/HERMES.md`](../integrations/HERMES.md).
+[`docs/guides/integrations/HERMES.md`](../guides/integrations/HERMES.md).
 
 ### Installation
 
@@ -764,6 +764,6 @@ Receipts surface in-session via `/chio receipts` and are appended to
 session convenience; the canonical audit store is the sidecar's
 `--receipts-db`.
 
-See [`docs/integrations/HERMES.md`](../integrations/HERMES.md) for the
+See [`docs/guides/integrations/HERMES.md`](../guides/integrations/HERMES.md) for the
 full surface (Path A vs Path B, capability lifecycle, failure-mode
 table, custom policy, troubleshooting).

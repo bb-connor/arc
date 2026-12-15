@@ -2,7 +2,7 @@
 
 - Date: 2026-07-10
 - Program: agent-economy program (ten workstreams, three waves)
-- Normative anchors: `spec/PROTOCOL.md` (5.1-5.2, 6.3.4, 9, 14), `spec/CHIO_LADDER.md` 5.2, `spec/METERING.md`, `docs/reference/AGENT_ECONOMY.md`, `docs/standards/CHIO_BOUNDED_OPERATIONAL_PROFILE.md`, `docs/architecture/reliability/RFC-0003-dispatch-intent-journal.md`, `docs/architecture/reliability/RFC-0013-money-path-durability.md`, `2026-07-09-protocol-primitives-design.md`, `2026-07-12-admission-operation-design.md`, `2026-07-12-frost-quorum-substrate-design.md`, `2026-07-12-economic-state-continuity-design.md`, `docs/adr/ADR-0006`, `docs/adr/ADR-0015`, `contracts/release/CHIO_WEB3_CONTRACT_RELEASE.json`
+- Normative anchors: `spec/PROTOCOL.md` (5.1-5.2, 6.3.4, 9, 14), `spec/CHIO_LADDER.md` 5.2, `spec/METERING.md`, `docs/reference/AGENT_ECONOMY.md`, `docs/standards/CHIO_BOUNDED_OPERATIONAL_PROFILE.md`, `docs/internal/architecture/reliability/RFC-0003-dispatch-intent-journal.md`, `docs/internal/architecture/reliability/RFC-0013-money-path-durability.md`, `2026-07-09-protocol-primitives-design.md`, `2026-07-12-admission-operation-design.md`, `2026-07-12-frost-quorum-substrate-design.md`, `2026-07-12-economic-state-continuity-design.md`, `docs/adr/ADR-0006`, `docs/adr/ADR-0015`, `contracts/release/CHIO_WEB3_CONTRACT_RELEASE.json`
 - Branch strategy: one branch and PR per independently landable phase, all off
   current `main`; workstream branch names in spec headers are prefixes, and the
   detailed plan owns the exact phase suffix

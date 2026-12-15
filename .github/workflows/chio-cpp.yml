@@ -220,14 +220,14 @@ jobs:
         env:
           CHIO_CPP_REQUIRE_CBINDGEN: "1"
           CHIO_CPP_REQUIRE_PACKAGERS: "1"
-        run: ./scripts/check-chio-cpp-release.sh
+        run: ./scripts/check-sdk-release.sh cpp
       - name: Drogon release package smoke
         env:
           CHIO_CPP_REQUIRE_PACKAGERS: "1"
         run: |
           CMAKE_PREFIX_PATH="$(./scripts/setup-drogon-test-deps.sh)"
           export CMAKE_PREFIX_PATH
-          ./scripts/check-chio-drogon-release.sh
+          ./scripts/check-sdk-release.sh drogon
 
   guard-and-kernel:
     name: Guard and kernel packages

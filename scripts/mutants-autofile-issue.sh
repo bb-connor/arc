@@ -200,7 +200,7 @@ while IFS= read -r survivor; do
         # shellcheck disable=SC2016
         printf -- '- Skip path: update `mutants.toml` with a rationale and link this issue.\n\n'
         # shellcheck disable=SC2016
-        printf 'See `docs/fuzzing/mutants.md` for survivor triage policy.\n'
+        printf 'See `docs/operations/testing/mutants.md` for survivor triage policy.\n'
     } >"${body_file}"
 
     gh issue create "${repo_args[@]}" \

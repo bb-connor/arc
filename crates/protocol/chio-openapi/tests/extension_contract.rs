@@ -251,10 +251,36 @@ fn f069_flow_publish_vendor_and_nested_bridge_hints_are_preserved() -> TestResul
 #[test]
 fn f069_examples_capture_actual_generated_tool_definitions() -> TestResult {
     let fixtures = [
-        ("coordinator", "0xbb39319d6e56893d14beedb29817a58635a3d48d89dc589ae0e9ca53b91f2f19", include_str!("../../../../examples/internet-of-agents-incident-network/services/coordinator-openapi.yaml"), vec!["health", "process_task"]),
-        ("executor", "0xd4cbcdc362fb0d74f1988f09f07240a9cb735c3029adf0fb2773f18cb8d470d8", include_str!("../../../../examples/internet-of-agents-incident-network/services/executor-openapi.yaml"), vec!["execute", "health"]),
-        ("market_broker", "0x90cc4c68dadb68a52cf483cc4b5ed274b32692f28de569c81acceb485f41cfa4", include_str!("../../../../examples/internet-of-agents-web3-network/services/market-broker-openapi.yaml"), vec!["acceptFulfillment", "requestPaymentRequirements", "requestQuote", "requestRfq", "submitPaymentProof"]),
-        ("settlement_desk", "0x8ae498673d0a393912540b48c179a8d1a53d292c317e90657c011dc48c63fb49", include_str!("../../../../examples/internet-of-agents-web3-network/services/settlement-desk-openapi.yaml"), vec!["assembleDisputePacket", "assembleSettlementPacket"]),
+        (
+            "coordinator",
+            "0xbb39319d6e56893d14beedb29817a58635a3d48d89dc589ae0e9ca53b91f2f19",
+            include_str!("fixtures/example-services/coordinator-openapi.yaml"),
+            vec!["health", "process_task"],
+        ),
+        (
+            "executor",
+            "0xd4cbcdc362fb0d74f1988f09f07240a9cb735c3029adf0fb2773f18cb8d470d8",
+            include_str!("fixtures/example-services/executor-openapi.yaml"),
+            vec!["execute", "health"],
+        ),
+        (
+            "market_broker",
+            "0x90cc4c68dadb68a52cf483cc4b5ed274b32692f28de569c81acceb485f41cfa4",
+            include_str!("fixtures/example-services/market-broker-openapi.yaml"),
+            vec![
+                "acceptFulfillment",
+                "requestPaymentRequirements",
+                "requestQuote",
+                "requestRfq",
+                "submitPaymentProof",
+            ],
+        ),
+        (
+            "settlement_desk",
+            "0x8ae498673d0a393912540b48c179a8d1a53d292c317e90657c011dc48c63fb49",
+            include_str!("fixtures/example-services/settlement-desk-openapi.yaml"),
+            vec!["assembleDisputePacket", "assembleSettlementPacket"],
+        ),
     ];
     for (label, expected_digest, text, expected_names) in fixtures {
         let tools = chio_openapi::tools_from_spec(text)?;

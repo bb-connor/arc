@@ -356,9 +356,8 @@ m08_internal_readiness_draft:
   release_gate: RELEASE_AUDIT
   classification: internal_readiness_draft
   reclassified_from: external_vendor_final_report
-  # No draft_url: the PDF is internal-only and not published on GitHub yet.
-  # draft_path is the repo-relative locator for operators with internal access.
-  draft_path: releases/audit-reports/m08-internal-readiness-draft-2026-05-02.pdf
+  # The PDF is internal-only and is not in this repository or on GitHub;
+  # draft_sha256 identifies the retained copy.
   draft_sha256: abcc1423018d42feb119238b394d196075853e2bd4a23a4ca62c7adedf1e723c
   internal_record: retained outside release bundle
   response_memo: internal-only
@@ -366,19 +365,6 @@ m08_internal_readiness_draft:
   external_vendor_engagement: deferred
   external_review_owner: vendor-evidence-followup
   note: "Self-authored internal readiness draft. No external vendor (e.g., NCC Group, Trail of Bits) has produced a vendor-letterhead crypto-protocol review. Real external review remains deferred. Calendar estimate per realist analysis: 26-44 weeks."
-m09_hitrust_i1_readiness_package:
-  release_gate: QUALIFICATION
-  classification: readiness_package
-  reclassified_from: issued_certificate
-  certificate_id: ""
-  package_path: compliance/hitrust/readiness-package/readiness-package.md
-  package_sha256: 92d00cc1af96047c9116332f0f1467ce2a456fe9c31c64e9a667f6fa72a27cc6
-  internal_record: retained outside release bundle
-  scope: "Chio 0.1.0 baseline plus the healthcare design-partner deployment (readiness scope; not assessor scope)"
-  external_assessor_engagement: deferred
-  external_assessor_owner: hitrust-followup
-  public_landing_page: docs/external-attestation/hitrust-i1/index.md
-  note: "HITRUST i1 readiness package, not an issued certificate. No HITRUST-authorized External Assessor (e.g., A-LIGN, Coalfire, Schellman) has performed an audit. Real HITRUST i1 certification remains deferred. Calendar estimate per realist analysis: 12-36 weeks."
 """
 
 # Retraction record for earlier pre-release tagging attempts. These tags

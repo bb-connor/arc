@@ -57,7 +57,7 @@ identity or credential distribution service.
 
 ## Fault and adversarial results
 
-[The retained comparison](evidence/19-receiver-outcome-graph/graph-comparison.json)
+The retained comparison
 records eleven paired execution scenarios and six paired adversarial scenarios.
 All measured observations match between Chio's gate and the ordinary ledger.
 
@@ -165,7 +165,7 @@ original local comparison execute in the integration suite. The original
 comparison still passes all 28 paired scenarios after the shared kernel-host
 refactor.
 
-[The evidence manifest](evidence/19-receiver-outcome-graph/manifest.json)
+The evidence manifest
 records source and artifact hashes, checks and limits. The two integration
 tests and all-target Clippy passed. This work changes the independent
 experiment and paper, with no production runtime implementation changes in

@@ -152,14 +152,14 @@ confinement, cross-tenant authorization, throughput, or hosted qualification.
 
 ## Compliance and product-truth review (October 1, 2026)
 
-The [compliance and product-truth review](../reviews/2026-10-01-compliance-product-truth-review.md) re-verified at `122414b48e` the product defects behind the repository's compliance, security and supply-chain claims: 69 findings, 3 High. Open findings against this authority boundary:
+The [compliance and product-truth review](../history/reviews/2026-10-01-compliance-product-truth-review.md) re-verified at `122414b48e` the product defects behind the repository's compliance, security and supply-chain claims: 69 findings, 3 High. Open findings against this authority boundary:
 
 - **AP1, High, source repair.** Both mint paths now preserve the caller public
   key and reject labels through their shared parser. The production-router
   `proxy::mediated::tests::subject_identity` controls reproduce the former seed
   attack before the repair and cover caller proof success, derived/wrong key
   rejection, stolen-token rejection and invalid-subject denial without store
-  mutation. The [execution record](../reviews/2026-10-02-identity-authority-release-closure-execution.md)
+  mutation. The [execution record](../history/reviews/2026-10-02-identity-authority-release-closure-execution.md)
   records the accepted router, SDK and lint results. Deployed token replacement
   remains an operator action.
 - **AP4, Medium.** Unmatched routes and `x-chio-side-effects: false` operations are session-allowed

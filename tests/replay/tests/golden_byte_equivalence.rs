@@ -7,7 +7,7 @@
 //! byte-for-byte against the on-disk blessed goldens.
 //!
 //! The synthesis recipe MUST stay byte-identical with the bless flow. Any
-//! change here is a re-bless event: see `docs/replay-compat.md` and the
+//! change here is a re-bless event: see `docs/operations/testing/replay-compat.md` and the
 //! `CHIO_BLESS` rules.
 //!
 //! # Determinism guarantees this test exercises

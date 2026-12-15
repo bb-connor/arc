@@ -3,12 +3,12 @@
 **Status:** Implemented and locally qualified at source
 `0fd0a9d66d60f03d30501ca727569a8069406e46`, from base
 `6cf283c4b9e36485a98275ba6798052b01a5a9d0`. The
-[execution record](../../reviews/2026-10-02-identity-authority-release-closure-execution.md)
+[execution record](../../history/reviews/2026-10-02-identity-authority-release-closure-execution.md)
 owns the evidence, publication handoff and limits. Hosted and deployed acceptance
 remain separate. The original plan was checked at `d7a33ba9341b78458cd639df352ad5618d31e38c`.
 
 **Goal:** Close the three High findings AP1, KG1 and RL1 in the
-[compliance and product-truth review](../../reviews/2026-10-01-compliance-product-truth-review.md),
+[compliance and product-truth review](../../history/reviews/2026-10-01-compliance-product-truth-review.md),
 with executable rejection controls at their actual consumers.
 
 **Architecture:** Agent subject keys remain caller-owned public identities.

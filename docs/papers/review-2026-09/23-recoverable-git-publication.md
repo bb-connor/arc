@@ -80,7 +80,7 @@ guarantee for the runtime.
 
 ## Retained observations
 
-The [comparison](evidence/23-recoverable-git-publication/git-repair-comparison.json)
+The comparison
 contains twelve scenarios for each gate. Each pair has identical observations.
 
 | Scenario | Git publications after recovery | Final gate state |
@@ -188,7 +188,7 @@ are described in the [experiment README](https://github.com/bb-connor/arc/blob/a
 The local Git version is 2.43.0. Offline Cargo needs cached dependencies.
 
 Final validation results and source/artifact hashes are recorded in the
-[evidence manifest](evidence/23-recoverable-git-publication/manifest.json).
+evidence manifest.
 All six integration tests passed in 86.71 seconds. The whitepaper builds at
 12 pages and 4,960 body words. All-target Clippy, Rust formatting and diff checks
 pass. The suite retains all five earlier comparisons. No

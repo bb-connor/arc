@@ -41,7 +41,7 @@ Bubblewrap as evidence of confinement.
 
 ## Boundary probes with positive controls
 
-[The retained comparison](evidence/20-isolated-outcome-graph/graph-comparison.json)
+The retained comparison
 includes one courier and three receiver probes for each outcome gate. The
 probes use the same role-specific launch helpers as the graph operations.
 Their additional read-only input contains the paths and namespace identifiers
@@ -100,7 +100,7 @@ it does not assert that the host has already reaped every zombie.
 The retained run contains 224 RPC traces, including 206 verified replies and
 eighteen receiver checkpoint traces. There are 102 receiver directories with
 distinct test keys and 68 effect-store snapshots. The
-[evidence manifest](evidence/20-isolated-outcome-graph/manifest.json) hashes
+evidence manifest hashes
 source, logs, probe observations, public configuration, signed outputs and
 read-only database snapshots. Private seeds, binary databases and socket files
 are excluded from the review export. The complete generated directory remains
