@@ -6,8 +6,8 @@
 use std::path::Path;
 
 use chio_core_types::root_authority::{
-    DelegationAnchor, DelegationContext, EnterpriseProviderIdentity, IdpKeySnapshot, Jwk,
-    JwsAlgLabel, RootPolicy, RootPolicyDisclosure, RootPolicyRule,
+    DelegationAnchor, DelegationContext, EnterpriseProviderIdentity, Jwk, JwsAlgLabel, RootPolicy,
+    RootPolicyDisclosure, RootPolicyRule,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -161,16 +161,6 @@ fn delegation_context_decode_pins_its_schema() {
     assert_eq!(
         refused!(DelegationContext, context),
         "`schema` must be `chio.delegation-context.v1`"
-    );
-}
-
-#[test]
-fn idp_key_snapshot_decode_pins_its_schema() {
-    let mut snapshot = example("valid", "idp-key-snapshot.spec-5-6-4.json");
-    snapshot["schema"] = json!("chio.idp-key-snapshot.v2");
-    assert_eq!(
-        refused!(IdpKeySnapshot, snapshot),
-        "`schema` must be `chio.idp-key-snapshot.v1`"
     );
 }
 

@@ -32,7 +32,6 @@ pub(super) struct RootRow {
     pub(super) holder: String,
     pub(super) root_policy_digest: Sha256Digest,
     pub(super) provider_identity_digest: Option<Sha256Digest>,
-    pub(super) key_snapshot_digest: Option<Sha256Digest>,
     pub(super) context_digest: Sha256Digest,
     pub(super) delegation_context: Vec<u8>,
     pub(super) root_capability: Vec<u8>,
@@ -57,7 +56,6 @@ struct Projection<'a> {
     anchor_kind: &'a str,
     root_policy_digest: String,
     provider_identity_digest: Option<String>,
-    key_snapshot_digest: Option<String>,
     context_digest: String,
     delegation_context_sha256: String,
     root_capability_sha256: String,
@@ -83,7 +81,6 @@ impl RootRow {
             anchor_kind: &self.anchor_kind,
             root_policy_digest: digest_column(&self.root_policy_digest),
             provider_identity_digest: self.provider_identity_digest.as_ref().map(digest_column),
-            key_snapshot_digest: self.key_snapshot_digest.as_ref().map(digest_column),
             context_digest: digest_column(&self.context_digest),
             delegation_context_sha256: chio_core::sha256_hex(&self.delegation_context),
             root_capability_sha256: chio_core::sha256_hex(&self.root_capability),
@@ -121,7 +118,6 @@ impl RootRow {
             && context.anchor.replay_key_digest == self.replay_key_digest
             && context.exchange.request_digest == self.request_digest
             && context.anchor.provider_identity_digest == self.provider_identity_digest
-            && context.anchor.key_snapshot_digest == self.key_snapshot_digest
             && match context.anchor.artifact_digest {
                 Some(digest) => {
                     context.anchor.kind.is_jws_verified() && digest == self.artifact_digest
@@ -144,21 +140,13 @@ impl RootRow {
 const ROOT_COLUMNS: &str = "capability_id, root_policy_rule_id, tag_key_id, subject_tag, \
     tenant_tag, replay_key_digest, replay_bound_at, client_id, artifact_digest, request_digest, \
     expires_at, anchor_kind, holder, root_policy_digest, provider_identity_digest, \
-    key_snapshot_digest, context_digest, delegation_context, root_capability, minted_at, \
+    context_digest, delegation_context, root_capability, minted_at, \
     authorization_projection_digest";
 
 type RawRoot = (
     (String, String, String, String, String, String, i64),
     (String, String, String, i64, String, String, String),
-    (
-        Option<String>,
-        Option<String>,
-        String,
-        Vec<u8>,
-        Vec<u8>,
-        i64,
-        String,
-    ),
+    (Option<String>, String, Vec<u8>, Vec<u8>, i64, String),
 );
 
 fn raw_root(row: &rusqlite::Row<'_>) -> rusqlite::Result<RawRoot> {
@@ -188,7 +176,6 @@ fn raw_root(row: &rusqlite::Row<'_>) -> rusqlite::Result<RawRoot> {
             row.get(17)?,
             row.get(18)?,
             row.get(19)?,
-            row.get(20)?,
         ),
     ))
 }
@@ -197,7 +184,7 @@ fn root_row(raw: RawRoot) -> Result<RootRow> {
     let (
         (capability_id, rule, key_id, subject_tag, tenant_tag, replay, replay_bound_at),
         (client_id, artifact, request, expires_at, anchor_kind, holder, policy),
-        (provider, snapshot, context_digest, context, capability, minted_at, projection),
+        (provider, context_digest, context, capability, minted_at, projection),
     ) = raw;
     Ok(RootRow {
         capability_id,
@@ -225,7 +212,6 @@ fn root_row(raw: RawRoot) -> Result<RootRow> {
         holder,
         root_policy_digest: parse_digest_column(&policy)?,
         provider_identity_digest: provider.as_deref().map(parse_digest_column).transpose()?,
-        key_snapshot_digest: snapshot.as_deref().map(parse_digest_column).transpose()?,
         context_digest: parse_digest_column(&context_digest)?,
         delegation_context: context,
         root_capability: capability,
@@ -295,7 +281,7 @@ pub(super) fn insert_root_row(connection: &Connection, row: &RootRow) -> Result<
             &format!(
                 "INSERT INTO root_exchange_roots ({ROOT_COLUMNS})
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
-                         ?17, ?18, ?19, ?20, ?21)"
+                         ?17, ?18, ?19, ?20)"
             ),
             rusqlite::params![
                 row.capability_id,
@@ -313,7 +299,6 @@ pub(super) fn insert_root_row(connection: &Connection, row: &RootRow) -> Result<
                 row.holder,
                 digest_column(&row.root_policy_digest),
                 row.provider_identity_digest.as_ref().map(digest_column),
-                row.key_snapshot_digest.as_ref().map(digest_column),
                 digest_column(&row.context_digest),
                 row.delegation_context,
                 row.root_capability,

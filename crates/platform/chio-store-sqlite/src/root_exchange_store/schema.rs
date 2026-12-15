@@ -97,7 +97,7 @@ fn verify_integrity(
     if let Some(capability_id) = restored {
         return Err(RootExchangeIntegrityError::ErasedOpeningPresent { capability_id });
     }
-    for retained in [Retained::Policy, Retained::Identity, Retained::Snapshot] {
+    for retained in [Retained::Policy, Retained::Identity] {
         match verify_retained_table(connection, retained) {
             Ok(()) => {}
             Err(RootExchangeStoreError::RetainedDigestMismatch { kind }) => {

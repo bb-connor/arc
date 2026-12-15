@@ -2113,14 +2113,6 @@
       "title": "Chio http receipt signed body"
     },
     {
-      "schema": "chio.idp-key-snapshot.v1",
-      "artifactKind": "idp_key_snapshot",
-      "introducedBy": "root-authority-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/root_authority/idp-key-snapshot-body.schema.json",
-      "title": "chio.idp-key-snapshot.v1 signed body",
-      "envelopeSchemaFile": "spec/schemas/chio-wire/v1/root_authority/idp-key-snapshot.schema.json"
-    },
-    {
       "schema": "chio.key-binding-certificate.v1",
       "artifactKind": "key_binding_certificate",
       "introducedBy": "signing-wrapper-v1",

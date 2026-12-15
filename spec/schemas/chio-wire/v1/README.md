@@ -44,9 +44,8 @@ Directory layout:
   signed `chio.settlement-closure.v1` (`settlement-closure.schema.json`).
 - `root_authority/` - anchored-root artifacts: `root_anchor` and the shared
   definitions (`root-anchor.schema.json`), the delegation context, the signed
-  root policy, the enterprise provider identity projection, the signed
-  identity-provider key snapshot, the verifier trust file, and the signed
-  caller revocation request. Valid and invalid instances live under
+  root policy, the enterprise provider identity projection, the verifier
+  trust file, and the signed caller revocation request. Valid and invalid instances live under
   `root_authority/examples/`; `scripts/check-root-authority-schema-examples.py`
   checks them, each invalid instance against the error path and keyword in
   `examples/invalid-expectations.json`.
@@ -250,7 +249,6 @@ Signed-artifact bodies generated from recorded examples by
 - `chio.governed-approval-token.v1`: `capability/governed-approval-token-body.schema.json`
 - `chio.guard.decision.v1`: `transaction/guard-decision-body.schema.json`
 - `chio.http-receipt.v1`: `receipt/http-receipt.schema.json`
-- `chio.idp-key-snapshot.v1`: `root_authority/idp-key-snapshot-body.schema.json`
 - `chio.key-binding-certificate.v1`: `trust/key-binding-certificate.schema.json`
 - `chio.key-log.checkpoint.v1`: `security/key-log-checkpoint-body.schema.json`
 - `chio.key-log.witness-statement.v1`: `security/witness-statement.schema.json`

@@ -1,4 +1,4 @@
-2e56a4abc17972e47eb7744a54c310cc82137bfc848a61132f6ad62c54d0ba06  spec/schemas/MANIFEST.sha256
+683aacd0ca39a14bc317f2ed5ad5fa3eefcc541af5d6af551e0eeeb9da84b568  spec/schemas/MANIFEST.sha256
 59854984853104df5c353e2f681a15fc7924742f9a2e468c29af248dce45ce03  spec/schemas/VERSION
 e90c7bc3c555c335559650c71f7fda1e3c13d134a5ff8ceaa0041000536c2ea9  spec/schemas/chio-agent-web/v1/external-projection-manifest.schema.json
 1cd24132ad8f98fad89bb62aa756304c2dee0b51aacd69c922e0f786dce2abec  spec/schemas/chio-agent-web/v1/interop-verifier-report.schema.json
@@ -685,10 +685,8 @@ ec27af1c0736b7b17ac4f7c2f6e4500bdbb754106fbb08247f9458a8a02cb350  spec/schemas/c
 c4e98437611c5857a94e7fd7960c3d7b5e30562494bcd104e4b56962f133870d  spec/schemas/chio-wire/v1/risk/risk-adjudication-jurisdiction-receipt-body.schema.json
 487312ff40e9f20fdcbcf2efe00d53648d5a068f830baa4dc83fa82a0a21df58  spec/schemas/chio-wire/v1/risk/risk-collateral-position-report-body.schema.json
 f4bbb4fbb082f9398e0b308191daf5f73b3ab4855938fc88d3e3d8e5b0655eae  spec/schemas/chio-wire/v1/risk/risk-guarantee-decision-body.schema.json
-a7d41f7d6668be4ef9f4cf3cb374470af7d823f5b937e625cecaa0b961bde0d4  spec/schemas/chio-wire/v1/root_authority/delegation-context.schema.json
+ceb66b8852684843bb0e9f1cecf931102a61eebdf36b1201deedce5dd8740efb  spec/schemas/chio-wire/v1/root_authority/delegation-context.schema.json
 2fc1814b5cc0f4c1c9fed6fee2d1d8871b102967a8819acd63e660725253cc7b  spec/schemas/chio-wire/v1/root_authority/enterprise-provider-identity.schema.json
-5b4ffc64abd1ff38deb89267bc3a9cbb3daee3fb4512c9e7d09fb4aa339f9466  spec/schemas/chio-wire/v1/root_authority/idp-key-snapshot-body.schema.json
-19ed8b0a3c43784fad523dfe6ddb767e0ec8b0e727cf19f2d3b38b74d54e1a14  spec/schemas/chio-wire/v1/root_authority/idp-key-snapshot.schema.json
 2729ad781708aad043fcfc091ae4944ec042de1aefb95a90c8faec843e2196ac  spec/schemas/chio-wire/v1/root_authority/revocation-request-body.schema.json
 1678a708da7508e88a9b18fb3ad84b15dc462bf70c6f24fe7e1c4b8b74713ee1  spec/schemas/chio-wire/v1/root_authority/revocation-request.schema.json
 c27d6dd72376ff4b1415cd4b6138e52cfb19ae7f42180b02cdb112c8a1356034  spec/schemas/chio-wire/v1/root_authority/root-anchor.schema.json
@@ -860,4 +858,4 @@ ffe10315224304ba8a46ba2f9ab553d2d8b6c4e0c2ed0f557178a253f39f6a47  spec/schemas/c
 fbb770c373b9131b308cc12b6ca546da169ec7c65394e2f70fa7427c1784249c  spec/schemas/financial-credential-defs.v1.schema.json
 d73935014aa104f305f1d199d95e25a460bb2762aaacb6270d911e1a52a18b52  spec/schemas/fiscal-defs.v1.schema.json
 216ca7d9c174f728a1931f84791858702bb365cb5f5acba24c5e936bc923955e  spec/schemas/policy/analysis-report.schema.json
-98806408d5f04d6caf3dd2b518057cfe3424c83f4d26a2984e983bc8059f7790  spec/schemas/registry.json
+0fc54d200ee8e8e3a666445fe5822d9c9818f2e2da4dca6c3cc4560a1ec7cec7  spec/schemas/registry.json

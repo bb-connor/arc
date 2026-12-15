@@ -509,7 +509,6 @@ Wrapper schema ids, one per signed artifact type:
 | trust-market artifacts | the registered schema id of each trust-market artifact |
 | agent-web envelope | `chio.agent-web-proof-envelope.v1` |
 | Root policy | `chio.root-policy.v1` |
-| Identity-provider key snapshot | `chio.idp-key-snapshot.v1` |
 | Settlement closure | `chio.settlement-closure.v1` |
 | Caller revocation request | `chio.revocation-request.v1` |
 | Evidence export commitment (`SignedExportEnvelope` payload) | `chio.evidence_export_commitment.v1` |

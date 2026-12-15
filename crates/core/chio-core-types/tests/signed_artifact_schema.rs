@@ -279,10 +279,7 @@ fn fiscal_signed_artifact_schemas_are_registered() {
 
 #[test]
 fn root_authority_signed_artifact_schemas_are_registered() {
-    for (schema, artifact_kind) in [
-        ("chio.root-policy.v1", "root_policy"),
-        ("chio.idp-key-snapshot.v1", "idp_key_snapshot"),
-    ] {
+    for (schema, artifact_kind) in [("chio.root-policy.v1", "root_policy")] {
         assert!(chio_core_types::is_supported_signed_artifact_schema(schema));
         assert!(chio_core_types::built_in_signed_artifact_registry()
             .iter()

@@ -51,7 +51,6 @@ pub const IDS_DELETED_PENDING_REMOVAL: &[(&str, &str, Owner)] = &[
     ("chio.finding-pool.store-identity-proof.v1", "DELETE (D1)", Owner::Wave(5, "chio-store-sqlite")),
     ("chio.finding-status-operator-authorization.v1", "DELETE (D2)", Owner::Wave(5, "chio-control-plane")),
     ("chio.guard.decision.v1", "DELETE (D2)", Owner::Wave(5, "chio-transaction-passport")),
-    ("chio.idp-key-snapshot.v1", "DELETE (D1)", Owner::Wave(3, "chio-core-types")),
     ("chio.lineage.frontier-signature.v1", "DELETE (D1)", Owner::Wave(5, "chio-lineage")),
     ("chio.obligation.status-proof.v1", "DELETE (D1)", Owner::Wave(2, "chio-credit")),
     ("chio.parametric.contest.v1", "DELETE (D1)", Owner::Wave(2, "chio-market")),

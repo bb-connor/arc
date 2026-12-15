@@ -3003,13 +3003,6 @@
       "schemaFile": "spec/schemas/chio-wire/v1/receipt/http-receipt.schema.json"
     },
     {
-      "schema": "chio.idp-key-snapshot.v1",
-      "artifactKind": "idp_key_snapshot",
-      "introducedBy": "root-authority-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/root_authority/idp-key-snapshot.schema.json",
-      "payloadSchemaFile": "spec/schemas/chio-wire/v1/root_authority/idp-key-snapshot-body.schema.json"
-    },
-    {
       "schema": "chio.key-binding-certificate.v1",
       "artifactKind": "key_binding_certificate",
       "introducedBy": "signing-wrapper-v1",

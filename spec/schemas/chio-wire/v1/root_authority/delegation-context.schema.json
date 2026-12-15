@@ -63,10 +63,6 @@
           "$ref": "root-anchor.schema.json#/$defs/Digest",
           "description": "Digest of the record's `chio.enterprise-provider-identity.v1` projection; equals the matched rule's. Present exactly for provider-backed kinds."
         },
-        "key_snapshot_digest": {
-          "$ref": "root-anchor.schema.json#/$defs/Digest",
-          "description": "Digest of the `chio.idp-key-snapshot.v1` in force when the assertion was verified."
-        },
         "kid": {
           "$ref": "root-anchor.schema.json#/$defs/Identifier"
         },
@@ -168,11 +164,6 @@
               "anyOf": [
                 {
                   "required": [
-                    "key_snapshot_digest"
-                  ]
-                },
-                {
-                  "required": [
                     "kid"
                   ]
                 },
@@ -208,7 +199,6 @@
           },
           "then": {
             "required": [
-              "key_snapshot_digest",
               "kid",
               "alg",
               "artifact_digest"

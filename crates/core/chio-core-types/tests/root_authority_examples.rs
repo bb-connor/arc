@@ -10,8 +10,7 @@ use std::path::{Path, PathBuf};
 
 use chio_core_types::capability::anchor::RootAnchor;
 use chio_core_types::root_authority::{
-    CapabilityPresentation, DelegationContext, EnterpriseProviderIdentity, IdpKeySnapshot,
-    RootPolicy,
+    CapabilityPresentation, DelegationContext, EnterpriseProviderIdentity, RootPolicy,
 };
 use serde::{de::DeserializeOwned, Serialize};
 
@@ -151,40 +150,6 @@ const REJECTIONS: &[(&str, &str)] = &[
     (
         "enterprise-provider-identity.subject-mapping-padding.json",
         "unknown field `pad`",
-    ),
-    (
-        "idp-key-snapshot.ec-with-ed25519-curve.json",
-        "`crv` has a value not admitted for EC",
-    ),
-    (
-        "idp-key-snapshot.ec-without-y.json",
-        "`y` is required for EC",
-    ),
-    ("idp-key-snapshot.jwk-padding.json", "unknown field `pad`"),
-    (
-        "idp-key-snapshot.modulus-oversized.json",
-        "`base64url` has 1401 characters, outside 1..=1400",
-    ),
-    (
-        "idp-key-snapshot.okp-with-p256-curve.json",
-        "`crv` has a value not admitted for OKP",
-    ),
-    ("idp-key-snapshot.padding.json", "unknown field `pad`"),
-    (
-        "idp-key-snapshot.private-jwk-member.json",
-        "unknown field `d`",
-    ),
-    (
-        "idp-key-snapshot.rsa-without-modulus.json",
-        "`n` is required for RSA",
-    ),
-    (
-        "idp-key-snapshot.source-http.json",
-        "`source` is not an https:// JWKS URL or registry:<provider_id>",
-    ),
-    (
-        "idp-key-snapshot.source-unknown-scheme.json",
-        "`source` is not an https:// JWKS URL or registry:<provider_id>",
     ),
     ("presentation.missing-leaf.json", "missing field `leaf`"),
     ("presentation.padding.json", "unknown field `pad`"),
@@ -329,7 +294,6 @@ fn decode_example(name: &str, text: &str) -> Option<Result<serde_json::Value, St
         "delegation-context" => round_trip::<DelegationContext>(text),
         "root-policy" => round_trip::<RootPolicy>(text),
         "enterprise-provider-identity" => round_trip::<EnterpriseProviderIdentity>(text),
-        "idp-key-snapshot" => round_trip::<IdpKeySnapshot>(text),
         "presentation" => round_trip::<CapabilityPresentation>(text),
         _ => return None,
     };

@@ -552,10 +552,6 @@ pub(super) const SCHEMAS: &[SignedArtifactSchemaSpec] = &[
         Some(("root_policy", "root-authority-v1")),
     ),
     (
-        "chio.idp-key-snapshot.v1",
-        Some(("idp_key_snapshot", "root-authority-v1")),
-    ),
-    (
         "chio.revocation-request.v1",
         Some(("revocation_request", "root-authority-v1")),
     ),

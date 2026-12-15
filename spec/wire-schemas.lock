@@ -2865,11 +2865,6 @@ files = ["crates/core/chio-core/src/identity_network/types.rs"]
 first_seen = "11e573d2d7"
 
 [[schema]]
-value = "chio.idp-key-snapshot.v1"
-files = ["crates/core/chio-core-types/src/root_authority/idp_key_snapshot.rs"]
-first_seen = "61607d31ad"
-
-[[schema]]
 value = "chio.insurance.claim.v1"
 files = ["crates/economy/chio-market/src/insurance_flow.rs"]
 first_seen = "11e573d2d7"

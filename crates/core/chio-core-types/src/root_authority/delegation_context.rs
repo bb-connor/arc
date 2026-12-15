@@ -58,8 +58,6 @@ pub struct DelegationAnchorFields {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provider_identity_digest: Option<Sha256Digest>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub key_snapshot_digest: Option<Sha256Digest>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kid: Option<Identifier>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub alg: Option<JwsAlgLabel>,
@@ -100,7 +98,6 @@ impl DelegationAnchorFields {
             provider_backed,
         )?;
         let jws = [
-            ("key_snapshot_digest", self.key_snapshot_digest.is_some()),
             ("kid", self.kid.is_some()),
             ("alg", self.alg.is_some()),
             ("artifact_digest", self.artifact_digest.is_some()),
