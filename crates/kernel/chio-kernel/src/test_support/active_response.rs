@@ -22,10 +22,11 @@ use chio_core::capability::scope::{ChioScope, Operation, ToolGrant};
 use chio_core::capability::threshold_approval::ThresholdApproverIdentity;
 use chio_core::capability::token::{CapabilityToken, CapabilityTokenBody};
 use chio_core::{canonical_json_bytes, sha256, Hash, Keypair, PublicKey};
+use chio_core_types::crypto::{AuthorityRole, KeySet, RoleSigner};
 use chio_core_types::receipt::security::{ActiveDefenseReceiptBody, CorrelatedFindingReceiptBody};
 use chio_security_types::ports::{
     derive_attested_finding_action_id, derive_attested_finding_batch_id,
-    derive_attested_finding_reservation_id, ActionId, AdmissionArtifactRef, AlertDeliveryQuery,
+    derive_attested_finding_reservation_id, AdmissionArtifactRef, AlertDeliveryQuery,
     AlertDeliveryStatus, AttestedFindingBatchBinding, AutomaticResponsePreparationClaimOutcome,
     CanonicalBody, Digest32, EffectExecutionStatus, EffectOperation, EffectPort, EffectRequest,
     EffectResult, EffectResultQuery, IssuanceFreezeAdmissionQuery, LeaseOwnerId, OpaqueReceiptRef,
@@ -58,10 +59,11 @@ use crate::{
     ActiveResponseRequirementResolver, ActiveResponseSubmissionProof,
     ActiveResponseSubmissionProofBody, AuthoritativeCorrelatedFindingEvidence,
     AutomaticActiveResponseDispatchFenceOutcome, CapabilityIssuanceAdmissionAuthority, ChioKernel,
-    GovernedSecurityRuntimePublication, HotPathDeadlineConfig, KernelConfig, KernelError,
-    MemoryBudgetConfig, PostInvocationPipeline, SecurityDispatchOutcomeHandle,
-    SecurityPreDispatchContext, SecurityPreDispatchHook, DEFAULT_CHECKPOINT_BATCH_SIZE,
-    DEFAULT_MAX_STREAM_DURATION_SECS, DEFAULT_MAX_STREAM_TOTAL_BYTES,
+    GovernedSecurityRuntimePublication, HotPathDeadlineConfig, KernelAuthorities, KernelConfig,
+    KernelError, LocalRootSeed, MemoryBudgetConfig, PostInvocationPipeline,
+    SecurityDispatchOutcomeHandle, SecurityPreDispatchContext, SecurityPreDispatchHook,
+    DEFAULT_CHECKPOINT_BATCH_SIZE, DEFAULT_MAX_STREAM_DURATION_SECS,
+    DEFAULT_MAX_STREAM_TOTAL_BYTES,
 };
 
 /// Setup failure of the fixture. Tests unwrap it.
@@ -74,7 +76,14 @@ pub const SUBMITTER_SEED: [u8; 32] = [0x83; 32];
 pub const THRESHOLD_POLICY_AUTHORITY_SEED: [u8; 32] = [0x85; 32];
 pub const APPROVER_SEED: [u8; 32] = [0x86; 32];
 
+/// Root of the kernel's own signing slots, distinct from every artifact key.
+pub const KERNEL_ROOT_SEED: [u8; 32] = [0x80; 32];
+
 const SESSION_ID: &str = "real-adapter-session";
+
+fn role_signer(role: AuthorityRole, key: &Keypair) -> RoleSigner {
+    RoleSigner::new(role, Arc::new(key.clone()))
+}
 
 fn record(value: &str) -> FixtureResult<RecordId> {
     Ok(RecordId::new(value)?)
@@ -669,15 +678,15 @@ pub fn capability(
     Ok(CapabilityToken::sign(
         CapabilityTokenBody {
             id: "real-adapter-operator-capability".to_string(),
-            issuer: operator_authority.public_key(),
-            subject: executor_subject.clone(),
+            issuer: operator_authority.public_key().id(),
+            subject: executor_subject.id(),
             scope,
             issued_at: now_unix_seconds.saturating_sub(1),
             expires_at: now_unix_seconds.saturating_add(300),
             delegation_chain: Vec::new(),
             aggregate_invocation_budget: None,
         },
-        operator_authority,
+        &role_signer(AuthorityRole::Capability, operator_authority),
     )?)
 }
 
@@ -833,7 +842,7 @@ impl ActiveResponseArtifacts {
                 capability.id.clone(),
                 capability_hash.clone(),
                 capability.expires_at,
-                capability.subject.clone(),
+                executor_signer.public_key(),
                 canonical_plan_body,
                 plan_body_hash.clone(),
                 serde_json::json!({
@@ -881,14 +890,14 @@ impl ActiveResponseArtifacts {
                     capability.expires_at,
                     Some(response_plan.expires_at_unix_ms / 1_000),
                 )?,
-                policy_authority: threshold_policy_authority.public_key(),
+                policy_authority: threshold_policy_authority.public_key().id(),
             },
-            &threshold_policy_authority,
+            &role_signer(AuthorityRole::Capability, &threshold_policy_authority),
         )?;
         let approval_token = GovernedApprovalToken::sign(
             GovernedApprovalTokenBody {
                 id: "real-adapter-approval-token".to_string(),
-                approver: approver.public_key(),
+                approver: approver.public_key().id(),
                 subject: capability.subject.clone(),
                 governed_intent_hash,
                 threshold_proposal_hash: Some(proposal.proposal_hash()?),
@@ -897,7 +906,7 @@ impl ActiveResponseArtifacts {
                 expires_at: proposal.body().proposal_deadline,
                 decision: GovernedApprovalDecision::Approved,
             },
-            &approver,
+            &role_signer(AuthorityRole::Subject, &approver),
         )?;
         let (approval_tokens, threshold_proposal) = if governed {
             (vec![approval_token], Some(proposal))
@@ -1053,8 +1062,14 @@ pub fn build_kernel(
 
     let mut kernel = ChioKernel::new_with_clock(
         KernelConfig {
-            keypair: artifacts.operator_authority.clone(),
-            ca_public_keys: Vec::new(),
+            authorities: Arc::new(KernelAuthorities::derive_local(&LocalRootSeed::new(
+                KERNEL_ROOT_SEED,
+            ))?),
+            verify_only_keys: BTreeMap::new(),
+            capability_issuers: KeySet::from_untrusted_keys([artifacts
+                .operator_authority
+                .public_key()])?,
+            capability_trust_roots: BTreeMap::new(),
             max_delegation_depth: 5,
             policy_hash,
             allow_sampling: false,
@@ -1071,7 +1086,7 @@ pub fn build_kernel(
             deadlines: HotPathDeadlineConfig::default(),
         },
         chio_test_support::clock::clock(),
-    );
+    )?;
 
     let executor_authority = options.executor_authority.map_or_else(
         || Arc::clone(&stores.executor),
