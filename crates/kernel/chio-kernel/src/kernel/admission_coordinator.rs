@@ -623,33 +623,33 @@ fn cumulative_matching_grant_count(matching_grants: &[MatchingGrant<'_>]) -> usi
 
 /// Participants of a tool admission that its request alone does not decide.
 #[derive(Clone, Copy)]
-pub(crate) struct ToolAdmissionParticipants {
-    pub(crate) execution_nonce: bool,
-    pub(crate) payment: bool,
-    pub(crate) observation_attempt_zero: bool,
+struct ToolAdmissionParticipants {
+    execution_nonce: bool,
+    payment: bool,
+    observation_attempt_zero: bool,
 }
 
 /// The selections that fix one tool admission's durable binding. Admission
 /// and the test pre-enrollment build the binding from these through
 /// [`ChioKernel::tool_admission_binding`] alone.
-pub(crate) struct ToolAdmissionBindingInput<'a, 'g> {
-    pub(crate) request: &'a ToolCallRequest,
-    pub(crate) matching_grants: &'a [MatchingGrant<'g>],
-    pub(crate) post_return_plan: &'a DurablePostReturnPlan,
-    pub(crate) security_binding: Option<&'a crate::admission_operation::AdmissionSecurityBindingV1>,
-    pub(crate) authority_profile: &'a crate::admission_operation::AdmissionAuthorityProfileV1,
-    pub(crate) signing_identity: &'a crate::FrozenSignerIdentityV1,
-    pub(crate) admitted_receipt_metadata:
+struct ToolAdmissionBindingInput<'a, 'g> {
+    request: &'a ToolCallRequest,
+    matching_grants: &'a [MatchingGrant<'g>],
+    post_return_plan: &'a DurablePostReturnPlan,
+    security_binding: Option<&'a crate::admission_operation::AdmissionSecurityBindingV1>,
+    authority_profile: &'a crate::admission_operation::AdmissionAuthorityProfileV1,
+    signing_identity: &'a crate::FrozenSignerIdentityV1,
+    admitted_receipt_metadata:
         Option<&'a crate::admission_operation::AdmittedReceiptMetadata>,
-    pub(crate) namespace: AuthenticatedRequestNamespace,
-    pub(crate) participants: ToolAdmissionParticipants,
-    pub(crate) effect_class: SideEffectClass,
+    namespace: AuthenticatedRequestNamespace,
+    participants: ToolAdmissionParticipants,
+    effect_class: SideEffectClass,
 }
 
 impl ChioKernel {
     /// Build the durable binding and the retained request of one tool
     /// admission. This is the only place either is derived.
-    pub(crate) fn tool_admission_binding(
+    fn tool_admission_binding(
         &self,
         input: ToolAdmissionBindingInput<'_, '_>,
     ) -> Result<
