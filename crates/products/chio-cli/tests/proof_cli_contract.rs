@@ -10,6 +10,8 @@ mod fixture;
 mod fixture_trust_pins;
 #[path = "proof_cli_contract/regenerate.rs"]
 mod regenerate;
+#[path = "support/role_seed.rs"]
+mod role_seed;
 #[path = "proof_cli_contract/serve.rs"]
 mod serve;
 #[path = "proof_cli_contract/support.rs"]

@@ -1,4 +1,4 @@
-use chio_core_types::canonical::{canonical_json_bytes, canonical_json_string};
+use chio_core_types::canonical::canonical_json_bytes;
 use chio_core_types::crypto::sha256_hex;
 use chio_governance::authorization::GovernanceReceiptCaseKind;
 use chio_governance::lease::CapabilityLeaseActionClass;
@@ -125,8 +125,4 @@ pub(crate) fn canonical_sha256<T: Serialize>(value: &T) -> Result<String, ChioPa
     let bytes = canonical_json_bytes(value)
         .map_err(|error| ChioPackageError::Canonical(error.to_string()))?;
     Ok(sha256_hex(&bytes))
-}
-
-pub(crate) fn canonical_string<T: Serialize>(value: &T) -> Result<String, ChioPackageError> {
-    canonical_json_string(value).map_err(|error| ChioPackageError::Canonical(error.to_string()))
 }

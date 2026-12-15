@@ -62,7 +62,6 @@ const PROTOCOL_PRIMITIVES_CORPUS: &str = "tests/bindings/fixtures/protocol-primi
 /// regeneration.
 const WAVE8_PENDING: &[(&str, &str)] = &[
     (MANIFEST_CORPUS, "signer_key"),
-    (PROTOCOL_PRIMITIVES_CORPUS, "kernel_key"),
 ];
 
 const RECEIPT_SEED: u8 = 7;

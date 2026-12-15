@@ -55,6 +55,7 @@ fn load_local(
         dispatch_key: Some(public_pin(DISPATCH)),
         capability_seed_file: file(AuthorityRole::Capability),
         capability_key: Some(public_pin(CAPABILITY)),
+        ..crate::KernelRoleSeedFiles::default()
     }
     .authorities("--strict-execution-nonce")
 }

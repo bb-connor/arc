@@ -4819,10 +4819,16 @@ fn finding_challenge_evaluation_derives_live_collateral_from_the_signed_snapshot
             NOW + 1,
         ))
         .expect_err("a caller cannot lower the live balance inside a signed snapshot");
-    assert!(matches!(
-        refused,
-        ChallengeCoordinatorError::CollateralSnapshot(_)
-    ));
+    assert!(
+        matches!(
+            &refused,
+            ChallengeCoordinatorError::CollateralSnapshotVerification(
+                chio_settle::SettlementError::Verification(detail)
+            ) if *detail
+                == "finalized bond snapshot rejected: envelope signature invalid: finalized_bond_snapshot"
+        ),
+        "{refused:?}"
+    );
     Ok(())
 }
 
@@ -6175,13 +6181,6 @@ fn finding_challenge_exhausted_collateral_keeps_the_verdict_quarantine() -> Test
     Ok(())
 }
 
-/// The refusal the coordinator surfaces when settlement cannot
-/// authenticate the live collateral. Settlement refuses every snapshot
-/// with `FindingAllocationHoldUnavailable` because no qualified allocation
-/// hold source exists, and the coordinator reports that refusal under
-/// this one collateral-snapshot reason.
-const COLLATERAL_HOLD_REFUSAL: &str = "snapshot signature, finality, freshness, or balance is invalid";
-
 #[test]
 fn finding_challenge_uphold_refuses_while_the_allocation_hold_is_unavailable() -> TestResult {
     let deployment = deployment()?;
@@ -6211,8 +6210,9 @@ fn finding_challenge_uphold_refuses_while_the_allocation_hold_is_unavailable() -
     assert!(
         matches!(
             &refused,
-            ChallengeCoordinatorError::CollateralSnapshot(detail)
-                if *detail == COLLATERAL_HOLD_REFUSAL
+            ChallengeCoordinatorError::CollateralSnapshotVerification(
+                chio_settle::SettlementError::FindingAllocationHoldUnavailable
+            )
         ),
         "{refused:?}"
     );
@@ -6270,8 +6270,9 @@ fn finding_challenge_upheld_evaluation_refuses_a_penalty_while_the_allocation_ho
     assert!(
         matches!(
             &refused,
-            ChallengeCoordinatorError::CollateralSnapshot(detail)
-                if *detail == COLLATERAL_HOLD_REFUSAL
+            ChallengeCoordinatorError::CollateralSnapshotVerification(
+                chio_settle::SettlementError::FindingAllocationHoldUnavailable
+            )
         ),
         "{refused:?}"
     );
@@ -6325,8 +6326,9 @@ fn finding_challenge_claim_sealing_refuses_while_the_allocation_hold_is_unavaila
     assert!(
         matches!(
             &refused,
-            ChallengeCoordinatorError::CollateralSnapshot(detail)
-                if *detail == COLLATERAL_HOLD_REFUSAL
+            ChallengeCoordinatorError::CollateralSnapshotVerification(
+                chio_settle::SettlementError::FindingAllocationHoldUnavailable
+            )
         ),
         "{refused:?}"
     );

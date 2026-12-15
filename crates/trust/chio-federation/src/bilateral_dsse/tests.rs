@@ -65,10 +65,8 @@ fn strict_treaty_extensions(receipt: &ChioReceipt) -> BilateralPredicateExtensio
         governance_receipt_ref: Some(GovernanceReceiptRef {
             receipt_id: "gov-receipt-1".to_string(),
             kernel_id: "kernel.org-b".to_string(),
-            digest: HashRecord {
-                alg: "sha256".to_string(),
-                value: "d".repeat(64),
-            },
+            body_ref: chio_core_types::receipt::lineage::SignedBodyRef::from_hex(&"dd".repeat(32))
+                .unwrap(),
         }),
         consistency_anchor: Some("anchor-live".to_string()),
         consistency_model: Some("totally-ordered".to_string()),
@@ -243,10 +241,10 @@ fn strict_chio_signer_binds_treaty_runtime_refs() {
             governance_receipt_ref: Some(GovernanceReceiptRef {
                 receipt_id: "gov-receipt-1".to_string(),
                 kernel_id: "kernel.org-b".to_string(),
-                digest: HashRecord {
-                    alg: "sha256".to_string(),
-                    value: "d".repeat(64),
-                },
+                body_ref: chio_core_types::receipt::lineage::SignedBodyRef::from_hex(
+                    &"dd".repeat(32),
+                )
+                .unwrap(),
             }),
             consistency_anchor: Some("anchor-live".to_string()),
             consistency_model: Some("totally-ordered".to_string()),
@@ -359,10 +357,10 @@ fn strict_chio_signer_rejects_treaty_request_hash_mismatch() {
             governance_receipt_ref: Some(GovernanceReceiptRef {
                 receipt_id: "gov-receipt-1".to_string(),
                 kernel_id: "kernel.org-b".to_string(),
-                digest: HashRecord {
-                    alg: "sha256".to_string(),
-                    value: "d".repeat(64),
-                },
+                body_ref: chio_core_types::receipt::lineage::SignedBodyRef::from_hex(
+                    &"dd".repeat(32),
+                )
+                .unwrap(),
             }),
             consistency_anchor: Some("anchor-live".to_string()),
             consistency_model: Some("totally-ordered".to_string()),
@@ -480,10 +478,10 @@ fn strict_chio_signer_rejects_treaty_runtime_ref_mismatch() {
             governance_receipt_ref: Some(GovernanceReceiptRef {
                 receipt_id: "gov-receipt-1".to_string(),
                 kernel_id: "kernel.org-b".to_string(),
-                digest: HashRecord {
-                    alg: "sha256".to_string(),
-                    value: "d".repeat(64),
-                },
+                body_ref: chio_core_types::receipt::lineage::SignedBodyRef::from_hex(
+                    &"dd".repeat(32),
+                )
+                .unwrap(),
             }),
             consistency_anchor: Some("anchor-live".to_string()),
             consistency_model: Some("totally-ordered".to_string()),

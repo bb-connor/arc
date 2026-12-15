@@ -32,7 +32,7 @@ pub use chio_attest_buyer_core::trust_bundle::{
     ChioVerifierTrustBundleDocument, VERIFIER_TRUST_BUNDLE_SCHEMA,
     WORKFLOW_AGGREGATE_PUBLISH_ACTION_CLASS_ID, WORKFLOW_GRANT_ISSUE_ACTION_CLASS_ID,
 };
-use chio_core_types::canonical::{canonical_json_bytes, canonical_json_string};
+use chio_core_types::canonical::canonical_json_bytes;
 use chio_core_types::capability::scope::MonetaryAmount;
 use chio_core_types::crypto::{sha256_hex, PublicKey, Signer};
 use chio_core_types::receipt::{
@@ -156,16 +156,8 @@ fn canonical_sha256<T: Serialize>(value: &T) -> Result<String, ChioPackageError>
     Ok(sha256_hex(&bytes))
 }
 
-fn canonical_string<T: Serialize>(value: &T) -> Result<String, ChioPackageError> {
-    canonical_json_string(value).map_err(|error| ChioPackageError::Canonical(error.to_string()))
-}
-
 fn key_id(public_key: &PublicKey) -> String {
     public_key.id().to_hex()
-}
-
-fn signed_governance_digest(receipt: &SignedGovernanceReceipt) -> Result<String, ChioPackageError> {
-    Ok(sha256_hex(canonical_string(receipt)?.as_bytes()))
 }
 
 fn ladder_ref(manifest_id: &str, kernel_id: &str) -> LadderManifestRef {

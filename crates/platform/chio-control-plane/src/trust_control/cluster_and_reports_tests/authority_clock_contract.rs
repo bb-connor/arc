@@ -201,7 +201,7 @@ async fn final_f11_failed_snapshot_fetch_invalidates_authority_confirmation() {
     assert!(matches!(&snapshot_refusal, CliError::Chio(_)));
     assert_eq!(
         snapshot_refusal.to_string(),
-        CliError::cli_other_error(json!({"error": "snapshot unavailable"}).to_string()).to_string()
+        CliError::cli_other_error("peer cluster snapshot unavailable").to_string()
     );
     assert_authority_status_refused(
         load_authority_status_for_state(&pair.importer),

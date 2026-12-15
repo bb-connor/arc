@@ -1,7 +1,7 @@
 use super::*;
 use chio_core::{
     capability::token::CapabilityTokenBody,
-    crypto::Keypair,
+    crypto::{AuthorityRole, PublicKey, RoleSigner, Signer},
     receipt::{body::ChioReceiptBody, decision::ToolCallAction},
 };
 use chio_kernel::admission_operation::runtime_participant::{
@@ -42,7 +42,7 @@ fn assert_signed_dispatch_commit_without_launch_is_refused(
         AdmissionOperationState::OutcomeUnknownAfterDispatch,
         decision,
     )?;
-    receipt(&fixture.call, &fixture.key.public_key())?;
+    receipt(&fixture.call, &fixture.receipt_key)?;
     let mut operation = serde_json::to_value(&fixture.operation).map_err(error)?;
     let _: Operation = serde_json::from_value(operation.clone()).map_err(error)?;
     let commit = operation["dispatch_commit"]
@@ -58,7 +58,7 @@ fn assert_signed_dispatch_commit_without_launch_is_refused(
     let signed = ChioReceipt::sign(body, &fixture.key).map_err(error)?;
     let signed = crate::receipt_verify::verify_original_receipt(
         &serde_json::to_string(&signed).map_err(error)?,
-        &fixture.key.public_key(),
+        &fixture.receipt_key,
     )?;
     assert_eq!(
         serde_json::from_value::<Operation>(signed.action.parameters)
@@ -105,24 +105,31 @@ struct SemanticRefusal {
     operation: Operation,
     call: ChioReceipt,
     cap: CapabilityToken,
-    key: Keypair,
+    /// The kernel Receipt signer and its key; the capability is issued by
+    /// a separate Capability key.
+    key: RoleSigner,
+    receipt_key: PublicKey,
+    capability_key: PublicKey,
 }
 
 impl SemanticRefusal {
     fn new(state: AdmissionOperationState, decision: Decision) -> Result<Self, CliError> {
-        let key = Keypair::generate();
+        let key = chio_control_plane::test_keys::role_signer(71, AuthorityRole::Receipt);
+        let receipt_key = key.public_key().map_err(error)?;
+        let capability = chio_control_plane::test_keys::role_signer(72, AuthorityRole::Capability);
+        let capability_key = capability.public_key().map_err(error)?;
         let cap = CapabilityToken::sign(
             CapabilityTokenBody {
                 id: "semantic-refusal-capability".into(),
-                issuer: key.public_key(),
-                subject: key.public_key(),
+                issuer: capability_key.id(),
+                subject: chio_control_plane::test_keys::key_id(73),
                 scope: Default::default(),
                 issued_at: OBSERVED_AT / 1_000,
                 expires_at: OBSERVED_AT / 1_000 + 60,
                 delegation_chain: Vec::new(),
                 aggregate_invocation_budget: None,
             },
-            &key,
+            &capability,
         )
         .map_err(error)?;
         let action =
@@ -244,8 +251,8 @@ impl SemanticRefusal {
                 })),
                 trust_level: TrustLevel::default(),
                 tenant_id: None,
-                kernel_key: key.public_key(),
-                bbs_projection_version: None,
+                signer: receipt_key.id(),
+                subject: None,
             },
             &key,
         )
@@ -273,6 +280,8 @@ impl SemanticRefusal {
             call,
             cap,
             key,
+            receipt_key,
+            capability_key,
         })
     }
 
@@ -284,7 +293,7 @@ impl SemanticRefusal {
             projection_digest: AdmissionDigest::try_new("projection_digest", "b".repeat(64))
                 .map_err(error)?,
         });
-        receipt(&self.call, &self.key.public_key())
+        receipt(&self.call, &self.receipt_key)
     }
 
     fn metadata(&mut self) -> Result<&mut Value, CliError> {
@@ -330,8 +339,11 @@ fn semantic_refusals_accept_bound_signed_denials_and_cancellations() -> Result<(
             },
         ] {
             let fixture = SemanticRefusal::new(state, decision)?;
-            receipt(&fixture.call, &fixture.key.public_key())?;
-            assert!(fixture.cap.verify_integrity_embedded_key().map_err(error)?);
+            receipt(&fixture.call, &fixture.receipt_key)?;
+            assert!(fixture
+                .cap
+                .verify_signature(&fixture.capability_key)
+                .map_err(error)?);
             fixture.verify()?;
         }
     }
@@ -564,7 +576,7 @@ impl SemanticRefusal {
 fn canonical_unknown_receipts_retain_live_and_recovery_custody() -> Result<(), CliError> {
     for reference_in_receipt in [false, true] {
         let fixture = SemanticRefusal::with_runtime(reference_in_receipt)?;
-        receipt(&fixture.call, &fixture.key.public_key())?;
+        receipt(&fixture.call, &fixture.receipt_key)?;
         fixture.verify_runtime()?;
     }
     Ok(())
@@ -628,7 +640,7 @@ fn signed_evidence_refuses_a_repeated_parameter_key_before_projection() -> Resul
     body.content_hash = hash(&body.action.parameters)?;
     let text = serde_json::to_string(&ChioReceipt::sign(body, &fixture.key).map_err(error)?)
         .map_err(error)?;
-    let key = fixture.key.public_key();
+    let key = fixture.receipt_key.clone();
     crate::receipt_verify::verify_original_receipt(&text, &key)?;
 
     let member = r#""root":"cap""#;

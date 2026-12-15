@@ -386,7 +386,7 @@ fn trust_service_scim_delete_revokes_capabilities_without_a_tool_receipt() {
         .post(format!("{base_url}/v1/capabilities/issue"))
         .header(AUTHORIZATION, bearer(service_token))
         .json(&json!({
-            "subjectPublicKey": subject_keypair.public_key().to_hex(),
+            "subjectPublicKey": subject_keypair.public_key().to_text(),
             "scope": scope,
             "ttlSeconds": 3600
         }))

@@ -480,6 +480,8 @@ pub enum ChallengeCoordinatorError {
     CollateralAllocation,
     #[error("authenticated collateral snapshot rejected: {0}")]
     CollateralSnapshot(&'static str),
+    #[error("authenticated collateral snapshot rejected: snapshot signature, finality, freshness, or balance is invalid")]
+    CollateralSnapshotVerification(#[source] chio_settle::SettlementError),
     #[error("signed market terms rejected: {0}")]
     TermsEnvelope(String),
     #[error("market terms do not bind this liability: {0}")]

@@ -296,20 +296,13 @@ fn verify_chio_receipt_payload(
     let pinned = keys
         .resolve(AuthorityRole::Receipt, &receipt.signer)
         .ok_or(BundleError::UnresolvedReceiptSigner)?;
-    let is_valid = receipt
-        .verify_signature(&pinned)
-        .map_err(|_| BundleError::InvalidReceiptSignature(scenario_id.to_owned()))?;
-    if !is_valid {
-        return Err(BundleError::InvalidReceiptSignature(scenario_id.to_owned()));
+    match receipt.verify_signature(&pinned) {
+        Ok(true) => Ok(()),
+        Err(chio_core_types::Error::ReceiptParameterHashMismatch) => Err(
+            BundleError::InvalidReceiptParameterHash(scenario_id.to_owned()),
+        ),
+        Ok(false) | Err(_) => Err(BundleError::InvalidReceiptSignature(scenario_id.to_owned())),
     }
-    // The signature binds parameter_hash, not the parameters themselves, so the
-    // hash must also match the parameters the receipt carries.
-    if !matches!(receipt.action.verify_hash(), Ok(true)) {
-        return Err(BundleError::InvalidReceiptParameterHash(
-            scenario_id.to_owned(),
-        ));
-    }
-    Ok(())
 }
 
 fn is_allowed_local_fixture_receipt(scenario_id: &str, payload: &str) -> bool {

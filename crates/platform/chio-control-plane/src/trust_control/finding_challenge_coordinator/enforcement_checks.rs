@@ -146,11 +146,7 @@ impl FindingChallengeCoordinator {
             now,
             &self.market_config,
         )
-        .map_err(|_| {
-            ChallengeCoordinatorError::CollateralSnapshot(
-                "snapshot signature, finality, freshness, or balance is invalid",
-            )
-        })
+        .map_err(ChallengeCoordinatorError::CollateralSnapshotVerification)
     }
 
     /// Require the caller's identity to be exactly the one the durable
