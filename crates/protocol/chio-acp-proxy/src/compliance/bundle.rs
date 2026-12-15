@@ -67,6 +67,7 @@ impl ComplianceProfile {
     pub fn into_config(
         self,
         trusted_kernel_keys: Option<chio_kernel::receipt_store::TrustedKernelKeys>,
+        trusted_checkpoint_keys: Option<chio_core::crypto::KeySet>,
     ) -> ComplianceConfig {
         ComplianceConfig {
             budget_limit: self.budget_limit,
@@ -75,6 +76,7 @@ impl ComplianceProfile {
             authorized_scopes: self.authorized_tool_prefixes,
             expected_tenant_id: self.expected_tenant_id,
             trusted_kernel_keys,
+            trusted_checkpoint_keys,
         }
     }
 }
@@ -180,6 +182,33 @@ pub(crate) struct BundleSummary {
 pub(crate) struct ReceiptVerificationReport {
     pub reverified: u64,
     pub failures: u64,
+}
+
+/// The configured Receipt and Checkpoint pins as one resolver. A key pinned
+/// under both roles is refused.
+pub(crate) fn coverage_keys(
+    config: &ComplianceConfig,
+) -> Result<chio_core::crypto::DisjointRoleKeys, ComplianceBundleError> {
+    let receipt_keys = config
+        .trusted_kernel_keys
+        .as_ref()
+        .ok_or(ComplianceBundleError::CoverageMismatch)?;
+    let checkpoint_keys = config
+        .trusted_checkpoint_keys
+        .as_ref()
+        .map(|keys| keys.iter().map(|(_, key)| key))
+        .into_iter()
+        .flatten();
+    chio_core::crypto::DisjointRoleKeys::from_pins(
+        receipt_keys
+            .keys()
+            .map(|key| (chio_core::crypto::AuthorityRole::Receipt, key.clone()))
+            .chain(
+                checkpoint_keys
+                    .map(|key| (chio_core::crypto::AuthorityRole::Checkpoint, key.clone())),
+            ),
+    )
+    .map_err(|_| ComplianceBundleError::CoverageMismatch)
 }
 
 pub(crate) fn validate_set(
@@ -310,14 +339,10 @@ pub(crate) fn validate_set_with_report(
             limit: config.budget_limit,
         });
     }
-    // Receipt verification above resolved this signer among the configured
-    // Receipt keys. The retained checkpoint still validates under that key.
-    let receipt_key = config
-        .trusted_kernel_keys
-        .as_ref()
-        .and_then(|trusted| trusted.keys().find(|key| key.id() == first.receipt.signer))
-        .ok_or(ComplianceBundleError::CoverageMismatch)?;
-    coverage.validate(session_id, entries, receipt_key, issued_at)?;
+    // Receipt verification above resolved the receipt signers among the
+    // configured Receipt keys. The retained checkpoint validates under the
+    // separately pinned Checkpoint keys, which may share no key with them.
+    coverage.validate(session_id, entries, &coverage_keys(config)?, issued_at)?;
     let applicable_status = |configured: bool| {
         if !configured {
             ComplianceCheckStatus::NotEvaluated

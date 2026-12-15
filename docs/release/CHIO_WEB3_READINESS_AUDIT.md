@@ -156,7 +156,7 @@ until:
 - `.github/workflows/release-qualification.yml`
 - `./scripts/stage-web3-release-artifacts.sh`
 - `target/web3-e2e-qualification/partner-qualification.json`
-- `target/web3-e2e-qualification/scenarios/fx-dual-sign-settlement.json`
+- `target/web3-e2e-qualification/scenarios/release-authorization-settlement.json`
 - `target/web3-e2e-qualification/scenarios/reorg-recovery.json`
 - `target/web3-ops-qualification/incident-audit.json`
 - `target/web3-ops-qualification/runtime-reports/chio-link-runtime-report.json`
