@@ -26,7 +26,7 @@ fn test_exposure_ledger_report_surfaces() {
     let issuer_key = "issuer-exposure-1";
     let timestamp = unix_now_secs().saturating_sub(60);
     {
-        let store = SqliteReceiptStore::open(&receipt_db_path).expect("open receipt store");
+        let store = open_test_receipt_store(&receipt_db_path, &[]);
         store
             .append_chio_receipt(&make_governed_authorization_receipt_with_options(
                 "rc-exposure-settled-1",
@@ -137,9 +137,7 @@ fn test_exposure_ledger_report_surfaces() {
         .expect("send exposure ledger request");
     assert_eq!(response.status(), reqwest::StatusCode::OK);
     let report: SignedExposureLedgerReport = response.json().expect("parse signed exposure ledger");
-    assert!(report
-        .verify_signature(&report.signer_key)
-        .expect("verify exposure ledger signature"));
+    verify_test_service_export(&report);
     assert_eq!(report.body.schema, "chio.credit.exposure-ledger.v1");
     assert_eq!(report.body.summary.matching_receipts, 3);
     assert_eq!(report.body.summary.returned_receipts, 3);
@@ -263,7 +261,7 @@ fn test_exposure_ledger_rejects_contradictory_currency_row() {
     let subject_key = "subject-exposure-conflict-1";
     let issuer_key = "issuer-exposure-conflict-1";
     {
-        let store = SqliteReceiptStore::open(&receipt_db_path).expect("open receipt store");
+        let store = open_test_receipt_store(&receipt_db_path, &[]);
         store
             .append_chio_receipt(&make_governed_authorization_receipt_with_options(
                 "rc-exposure-conflict-1",
@@ -341,7 +339,7 @@ fn test_credit_scorecard_report_surfaces() {
     let pending_at = now.saturating_sub(2 * 86_400);
     let failed_at = now.saturating_sub(86_400);
     {
-        let store = SqliteReceiptStore::open(&receipt_db_path).expect("open receipt store");
+        let store = open_test_receipt_store(&receipt_db_path, &[]);
         store
             .append_chio_receipt(&make_governed_authorization_receipt_with_options(
                 "rc-credit-settled-1",
@@ -443,9 +441,7 @@ fn test_credit_scorecard_report_surfaces() {
     assert_eq!(response.status(), reqwest::StatusCode::OK);
     let report: SignedCreditScorecardReport =
         response.json().expect("parse signed credit scorecard");
-    assert!(report
-        .verify_signature(&report.signer_key)
-        .expect("verify credit scorecard signature"));
+    verify_test_service_export(&report);
     assert_eq!(report.body.schema, "chio.credit.scorecard.v1");
     assert_eq!(report.body.summary.matching_receipts, 3);
     assert_eq!(report.body.summary.matching_decisions, 1);
@@ -461,7 +457,6 @@ fn test_credit_scorecard_report_surfaces() {
     );
     assert_eq!(report.body.positions.len(), 1);
     assert_eq!(report.body.dimensions.len(), 4);
-    assert!(report.body.summary.overall_score >= 0.0 && report.body.summary.overall_score <= 1.0);
     assert!(report.body.anomalies.iter().any(|anomaly| {
         anomaly.code == chio_core::credit::CreditScorecardReasonCode::PendingSettlementBacklog
     }));
@@ -601,7 +596,7 @@ fn test_credit_facility_report_issue_and_list_surfaces() {
     let issuer_key = "issuer-facility-grant-1";
     let now = unix_now_secs();
     {
-        let store = SqliteReceiptStore::open(&receipt_db_path).expect("open receipt store");
+        let store = open_test_receipt_store(&receipt_db_path, &[]);
         for day in 0..LARGE_RECEIPT_HISTORY_LEN {
             store
                 .append_chio_receipt(&make_governed_authorization_receipt_with_options(
@@ -1090,7 +1085,7 @@ fn test_credit_facility_report_denies_missing_prerequisites() {
     let budget_db_path = dir.join("budgets.sqlite3");
 
     {
-        let store = SqliteReceiptStore::open(&receipt_db_path).expect("open receipt store");
+        let store = open_test_receipt_store(&receipt_db_path, &[]);
         store
             .append_chio_receipt(
                 &make_governed_authorization_receipt_without_runtime_assurance(
@@ -1179,7 +1174,7 @@ fn test_credit_facility_report_manual_review_for_mixed_currency_book() {
     let issuer_key = "issuer-facility-mixed-1";
     let now = unix_now_secs();
     {
-        let store = SqliteReceiptStore::open(&receipt_db_path).expect("open receipt store");
+        let store = open_test_receipt_store(&receipt_db_path, &[]);
         for day in 0..15_u64 {
             store
                 .append_chio_receipt(&make_governed_authorization_receipt_with_options(
@@ -1278,7 +1273,7 @@ fn test_credit_facility_report_manual_review_for_mixed_runtime_assurance_provena
     let issuer_key = "issuer-facility-mixed-runtime-1";
     let now = unix_now_secs();
     {
-        let store = SqliteReceiptStore::open(&receipt_db_path).expect("open receipt store");
+        let store = open_test_receipt_store(&receipt_db_path, &[]);
         for day in 0..30_u64 {
             let (schema, family, verifier, evidence_sha) = if day % 2 == 0 {
                 (

@@ -23,7 +23,7 @@ fn receipt_query_surfaces_financial_hold_lineage_and_guarantee_level() {
     let budget_db_path = dir.join("budgets.sqlite3");
 
     {
-        let store = SqliteReceiptStore::open(&receipt_db_path).expect("open receipt store");
+        let store = open_test_receipt_store(&receipt_db_path, &[]);
         store
             .append_chio_receipt(&make_financial_receipt_with_budget_authority(
                 "r-budget-lineage-1",
@@ -132,8 +132,8 @@ fn test_lineage_get_capability_snapshot() {
     let issuer_kp = Keypair::generate();
     let subject_kp = Keypair::generate();
     let token = make_capability_token("cap-lineage-1", &subject_kp, &issuer_kp);
-    let subject_hex = subject_kp.public_key().to_hex();
-    let issuer_hex = issuer_kp.public_key().to_hex();
+    let subject_hex = subject_kp.public_key().id().to_hex();
+    let issuer_hex = issuer_kp.public_key().id().to_hex();
 
     prepopulate_lineage(&receipt_db_path, &[(&token, None)]);
 
@@ -320,15 +320,18 @@ fn test_cost_attribution_report_endpoint() {
     let issuer_kp = Keypair::generate();
     let root_kp = Keypair::generate();
     let leaf_kp = Keypair::generate();
-    let root_hex = root_kp.public_key().to_hex();
-    let leaf_hex = leaf_kp.public_key().to_hex();
-    let issuer_hex = issuer_kp.public_key().to_hex();
+    let root_hex = root_kp.public_key().id().to_hex();
+    let leaf_hex = leaf_kp.public_key().id().to_hex();
+    let issuer_hex = issuer_kp.public_key().id().to_hex();
 
     let root = make_capability_token("cap-cost-root", &root_kp, &issuer_kp);
     let child = make_delegated_capability_token("cap-cost-child", &leaf_kp, &root_kp, &root);
 
     {
-        let store = SqliteReceiptStore::open(&receipt_db_path).expect("open store");
+        let store = open_test_receipt_store(
+            &receipt_db_path,
+            &[issuer_kp.public_key(), root_kp.public_key()],
+        );
         store
             .record_capability_snapshot(&root, None)
             .expect("record root");

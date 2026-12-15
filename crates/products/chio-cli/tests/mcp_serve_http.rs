@@ -19,6 +19,10 @@ use serde_json::{json, Value};
 
 #[path = "support/closed_denial.rs"]
 mod closed_denial;
+#[path = "support/trust_access.rs"]
+mod trust_access;
+#[path = "support/trust_health.rs"]
+mod trust_health;
 use closed_denial::assert_closed_denial;
 #[path = "support/mcp_security.rs"]
 mod mcp_security;
@@ -676,11 +680,10 @@ fn write_oidc_discovery_fixture(
         issuer_path,
         json!({
             "keys": [{
-                "kty": "OKP",
-                "crv": "Ed25519",
-                "alg": "EdDSA",
+                "kty": "AKP",
+                "alg": "ML-DSA-87",
                 "use": "sig",
-            "x": URL_SAFE_NO_PAD.encode(signing_key.public_key_bytes()),
+            "pub": URL_SAFE_NO_PAD.encode(signing_key.public_key().as_bytes()),
             }]
         }),
     )
@@ -1225,6 +1228,120 @@ fn get_admin_tool_receipts(
         .expect("send admin tool receipts request")
 }
 
+/// A trust-control service the edges in a test share for receipts,
+/// revocations and durable admission.
+fn spawn_trust_control_service(
+    listen: SocketAddr,
+    service_token: &str,
+    receipt_db_path: &Path,
+    authority_db_path: &Path,
+    joint_authority_db_path: &Path,
+) -> ServerGuard {
+    let child = Command::new(env!("CARGO_BIN_EXE_chio"))
+        .args([
+            "--receipt-db",
+            receipt_db_path.to_str().expect("receipt db path"),
+            "--authority-db",
+            authority_db_path.to_str().expect("authority db path"),
+            "--session-db",
+            joint_authority_db_path
+                .to_str()
+                .expect("joint authority db path"),
+            "trust",
+            "serve",
+            "--listen",
+            &listen.to_string(),
+            "--access-config",
+            &trust_access::write_access_config_for(&listen.to_string(), service_token, &[]),
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn chio trust control service");
+
+    ServerGuard { child }
+}
+
+/// An edge whose receipts, revocations and durable admission live in the
+/// trust-control service at `control_url`, reached with the kernel-host
+/// preset credential.
+fn spawn_http_server_with_control_plane(
+    dir: &Path,
+    listen: SocketAddr,
+    token: &str,
+    admin_token: &str,
+    control_url: &str,
+    control_token: &str,
+) -> ServerGuard {
+    let policy_path = write_policy(dir);
+    let script_path = write_mock_server_script(dir);
+    let session_db_path = default_session_db_path(dir, listen);
+    let kernel_host_token = trust_access::kernel_host_token(control_token);
+
+    let mut command = Command::new(env!("CARGO_BIN_EXE_chio"));
+    command.args([
+        "--control-url",
+        control_url,
+        "--control-internal-url",
+        &trust_access::internal_url_for(control_url),
+        "--control-token",
+        &kernel_host_token,
+        "mcp",
+        "serve-http",
+        "--policy",
+        policy_path.to_str().expect("policy path"),
+        "--server-id",
+        "wrapped-http-mock",
+        "--server-name",
+        "Wrapped HTTP Mock",
+        "--listen",
+        &listen.to_string(),
+        "--auth-token",
+        token,
+        "--admin-token",
+        admin_token,
+    ]);
+    add_remote_session_state(&mut command, dir, &session_db_path);
+    spawn_secured_http_command(
+        command,
+        dir,
+        &script_path,
+        "spawn control-backed chio mcp serve-http",
+    )
+}
+
+fn wait_for_control_service_result(
+    client: &Client,
+    base_url: &str,
+    guard: &mut ServerGuard,
+) -> Result<(), StartupError> {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while Instant::now() < deadline {
+        if let Some(status) = guard.child.try_wait().expect("poll trust control child") {
+            return Err(StartupError::from_child_exit(
+                status,
+                read_child_stderr(&mut guard.child),
+            ));
+        }
+        if trust_health::trust_service_ready(client, base_url) {
+            return Ok(());
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    Err(StartupError::Timeout(
+        "trust control service did not become ready",
+    ))
+}
+
+fn get_control_authority(client: &Client, base_url: &str, token: &str) -> Response {
+    client
+        .get(format!("{base_url}/v1/authority"))
+        .header(AUTHORIZATION, format!("Bearer {token}"))
+        .send()
+        .expect("send control authority get request")
+}
+
 fn get_control_tool_receipts(
     client: &Client,
     base_url: &str,
@@ -1397,7 +1514,7 @@ fn read_next_sse_message(reader: &mut impl BufRead) -> Option<Value> {
 fn sign_jwt(keypair: &Keypair, claims: &Value) -> String {
     let header = URL_SAFE_NO_PAD.encode(
         serde_json::to_vec(&json!({
-            "alg": "EdDSA",
+            "alg": "ML-DSA-87",
             "typ": "JWT"
         }))
         .expect("serialize JWT header"),
@@ -1407,7 +1524,8 @@ fn sign_jwt(keypair: &Keypair, claims: &Value) -> String {
     let signature = URL_SAFE_NO_PAD.encode(
         keypair
             .sign_exempt(ExemptFormat::JwsSigningInput, signing_input.as_bytes())
-            .to_bytes(),
+            .expect("sign JWT")
+            .as_bytes(),
     );
     format!("{signing_input}.{signature}")
 }
@@ -2619,7 +2737,7 @@ fn mcp_serve_http_drops_restored_sessions_when_auth_mode_changes() {
         &dir,
         &policy_path,
         listen,
-        &auth_kp.public_key().to_hex(),
+        &auth_kp.public_key().to_text(),
         issuer,
         audience,
         admin_token,
@@ -4148,7 +4266,7 @@ fn mcp_serve_http_dedicated_jwt_sessions_require_exact_bearer_continuity_and_sep
     let _server = spawn_http_server_with_jwt_auth(
         &dir,
         listen,
-        &jwt_signing_key.public_key().to_hex(),
+        &jwt_signing_key.public_key().to_text(),
         issuer,
         audience,
         admin_token,
@@ -4256,7 +4374,7 @@ fn mcp_serve_http_shared_owner_jwt_sessions_keep_weak_compatibility_continuity()
             spawn_http_server_with_shared_owner_and_jwt_auth(
                 &dir,
                 candidate,
-                &jwt_signing_key.public_key().to_hex(),
+                &jwt_signing_key.public_key().to_text(),
                 issuer,
                 audience,
                 admin_token,
@@ -4347,7 +4465,7 @@ fn mcp_serve_http_identity_federation_derives_stable_subjects_from_jwt_principal
     let _server = spawn_http_server_with_jwt_auth_and_identity_federation(
         &dir,
         listen,
-        &jwt_signing_key.public_key().to_hex(),
+        &jwt_signing_key.public_key().to_text(),
         issuer,
         audience,
         admin_token,
@@ -4567,7 +4685,7 @@ fn mcp_serve_http_admin_health_reports_runtime_state() {
     let _server = spawn_http_server_with_jwt_auth_and_identity_federation(
         &dir,
         listen,
-        &jwt_signing_key.public_key().to_hex(),
+        &jwt_signing_key.public_key().to_text(),
         issuer,
         audience,
         admin_token,
@@ -5083,7 +5201,7 @@ fn mcp_serve_http_rejects_session_reuse_when_authenticated_principal_changes() {
     let _server = spawn_http_server_with_jwt_auth(
         &dir,
         listen,
-        &jwt_signing_key.public_key().to_hex(),
+        &jwt_signing_key.public_key().to_text(),
         issuer,
         audience,
         admin_token,
@@ -5156,7 +5274,7 @@ fn mcp_serve_http_rejects_jwt_with_wrong_audience() {
     let _server = spawn_http_server_with_jwt_auth(
         &dir,
         listen,
-        &jwt_signing_key.public_key().to_hex(),
+        &jwt_signing_key.public_key().to_text(),
         issuer,
         audience,
         admin_token,
@@ -5248,7 +5366,7 @@ fn mcp_serve_http_serves_oauth_authorization_server_metadata_for_local_issuer() 
     let _server = spawn_http_server_with_jwt_auth_and_local_discovery(
         &dir,
         listen,
-        &jwt_signing_key.public_key().to_hex(),
+        &jwt_signing_key.public_key().to_text(),
         &issuer,
         audience,
         admin_token,
@@ -5534,6 +5652,7 @@ fn spawn_http_server_with_unbound_upstream(dir: &Path, token: &str) -> Child {
     ]);
     add_remote_session_state(&mut command, dir, &session_db_path);
     command
+        .args(security::kernel_role_args(dir))
         .arg("--")
         .arg(&security.target_command)
         .arg(&unbound_script)

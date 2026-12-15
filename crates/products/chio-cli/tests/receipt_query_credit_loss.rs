@@ -26,7 +26,7 @@ fn test_credit_loss_lifecycle_issue_and_list_surfaces() {
     let issuer_key = "issuer-credit-loss-1";
     let now = unix_now_secs();
     {
-        let store = SqliteReceiptStore::open(&receipt_db_path).expect("open receipt store");
+        let store = open_test_receipt_store(&receipt_db_path, &[]);
         for day in 0..LARGE_RECEIPT_HISTORY_LEN {
             store
                 .append_chio_receipt(&make_governed_authorization_receipt_with_options(
@@ -99,7 +99,7 @@ fn test_credit_loss_lifecycle_issue_and_list_surfaces() {
     let bond_id = bond.body.bond_id.clone();
 
     {
-        let store = SqliteReceiptStore::open(&receipt_db_path).expect("reopen receipt store");
+        let store = open_test_receipt_store(&receipt_db_path, &[]);
         store
             .append_chio_receipt(&make_credit_history_receipt(
                 "rc-loss-failed-1",
@@ -268,7 +268,7 @@ fn test_credit_loss_lifecycle_recovery_write_off_and_release_fail_closed() {
     let issuer_key = "issuer-credit-loss-release-1";
     let now = unix_now_secs();
     {
-        let store = SqliteReceiptStore::open(&receipt_db_path).expect("open receipt store");
+        let store = open_test_receipt_store(&receipt_db_path, &[]);
         for day in 0..LARGE_RECEIPT_HISTORY_LEN {
             store
                 .append_chio_receipt(&make_governed_authorization_receipt_with_options(
@@ -348,7 +348,7 @@ fn test_credit_loss_lifecycle_recovery_write_off_and_release_fail_closed() {
         .clone();
 
     {
-        let store = SqliteReceiptStore::open(&receipt_db_path).expect("reopen receipt store");
+        let store = open_test_receipt_store(&receipt_db_path, &[]);
         store
             .append_chio_receipt(&make_credit_history_receipt(
                 "rc-loss-release-failed-1",
@@ -639,7 +639,7 @@ fn test_credit_loss_lifecycle_reserve_slash_requires_valid_execution_metadata() 
     let issuer_key = "issuer-credit-loss-slash-1";
     let now = unix_now_secs();
     {
-        let store = SqliteReceiptStore::open(&receipt_db_path).expect("open receipt store");
+        let store = open_test_receipt_store(&receipt_db_path, &[]);
         for day in 0..LARGE_RECEIPT_HISTORY_LEN {
             store
                 .append_chio_receipt(&make_governed_authorization_receipt_with_options(
@@ -712,7 +712,7 @@ fn test_credit_loss_lifecycle_reserve_slash_requires_valid_execution_metadata() 
     let bond_id = bond.body.bond_id.clone();
 
     {
-        let store = SqliteReceiptStore::open(&receipt_db_path).expect("reopen receipt store");
+        let store = open_test_receipt_store(&receipt_db_path, &[]);
         store
             .append_chio_receipt(&make_credit_history_receipt(
                 "rc-loss-slash-failed-1",
@@ -923,7 +923,7 @@ fn test_provider_risk_package_export_surfaces() {
     let issuer_key = "issuer-provider-risk-1";
     let now = unix_now_secs();
     {
-        let store = SqliteReceiptStore::open(&receipt_db_path).expect("open receipt store");
+        let store = open_test_receipt_store(&receipt_db_path, &[]);
         for day in 0..LARGE_RECEIPT_HISTORY_LEN {
             store
                 .append_chio_receipt(&make_credit_history_receipt(
@@ -993,7 +993,7 @@ fn test_provider_risk_package_export_surfaces() {
         true,
     );
     {
-        let store = SqliteReceiptStore::open(&receipt_db_path).expect("reopen receipt store");
+        let store = open_test_receipt_store(&receipt_db_path, &[]);
         store
             .append_chio_receipt(&rc_risk_loss_1)
             .expect("append provider risk loss receipt");
@@ -1016,21 +1016,11 @@ fn test_provider_risk_package_export_surfaces() {
     assert_eq!(response.status(), reqwest::StatusCode::OK);
     let report: SignedCreditProviderRiskPackage =
         response.json().expect("parse signed provider risk package");
-    assert!(report
-        .verify_signature(&report.signer_key)
-        .expect("verify provider risk package signature"));
+    verify_test_service_export(&report);
     assert_eq!(report.body.schema, "chio.credit.provider-risk-package.v1");
     assert_eq!(report.body.subject_key, subject_key);
-    assert!(report
-        .body
-        .exposure
-        .verify_signature(&report.body.exposure.signer_key)
-        .expect("verify nested exposure signature"));
-    assert!(report
-        .body
-        .scorecard
-        .verify_signature(&report.body.scorecard.signer_key)
-        .expect("verify nested scorecard signature"));
+    verify_test_service_export(&report.body.exposure);
+    verify_test_service_export(&report.body.scorecard);
     assert!(report.body.recent_loss_history.summary.returned_loss_events >= 1);
     assert_eq!(
         report.body.recent_loss_history.entries[0].receipt_id,

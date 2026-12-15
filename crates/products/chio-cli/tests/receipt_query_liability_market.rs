@@ -33,7 +33,7 @@ fn test_liability_market_quote_and_bind_workflow_surfaces_inner() {
     let issuer_key = "issuer-liability-market-1";
     let now = unix_now_secs();
     {
-        let store = SqliteReceiptStore::open(&receipt_db_path).expect("open receipt store");
+        let store = open_test_receipt_store(&receipt_db_path, &[]);
         for day in 0..LARGE_RECEIPT_HISTORY_LEN {
             store
                 .append_chio_receipt(&make_credit_history_receipt(
@@ -198,9 +198,7 @@ fn test_liability_market_quote_and_bind_workflow_surfaces_inner() {
     assert_eq!(quote_request_response.status(), reqwest::StatusCode::OK);
     let quote_request: SignedLiabilityQuoteRequest =
         quote_request_response.json().expect("parse quote request");
-    assert!(quote_request
-        .verify_signature(&quote_request.signer_key)
-        .expect("verify quote request signature"));
+    verify_test_service_export(&quote_request);
 
     let quote_response_response = client
         .post(format!("{base_url}/v1/liability/quote-responses/issue"))
@@ -231,9 +229,7 @@ fn test_liability_market_quote_and_bind_workflow_surfaces_inner() {
     );
     let quote_response: SignedLiabilityQuoteResponse =
         serde_json::from_str(&quote_response_body).expect("parse quote response");
-    assert!(quote_response
-        .verify_signature(&quote_response.signer_key)
-        .expect("verify quote response signature"));
+    verify_test_service_export(&quote_response);
 
     let placement_response = client
         .post(format!("{base_url}/v1/liability/placements/issue"))
@@ -253,9 +249,7 @@ fn test_liability_market_quote_and_bind_workflow_surfaces_inner() {
         .expect("issue liability placement");
     assert_eq!(placement_response.status(), reqwest::StatusCode::OK);
     let placement: SignedLiabilityPlacement = placement_response.json().expect("parse placement");
-    assert!(placement
-        .verify_signature(&placement.signer_key)
-        .expect("verify placement signature"));
+    verify_test_service_export(&placement);
 
     let bound_coverage_response = client
         .post(format!("{base_url}/v1/liability/bound-coverages/issue"))
@@ -278,9 +272,7 @@ fn test_liability_market_quote_and_bind_workflow_surfaces_inner() {
     let bound_coverage: SignedLiabilityBoundCoverage = bound_coverage_response
         .json()
         .expect("parse bound coverage");
-    assert!(bound_coverage
-        .verify_signature(&bound_coverage.signer_key)
-        .expect("verify bound coverage signature"));
+    verify_test_service_export(&bound_coverage);
 
     let workflow_response = client
         .get(format!("{base_url}/v1/reports/liability-market"))
@@ -349,7 +341,7 @@ fn test_liability_market_pricing_authority_and_auto_bind_surfaces_inner() {
     let issuer_key = "issuer-liability-market-auto-bind-1";
     let now = unix_now_secs();
     {
-        let store = SqliteReceiptStore::open(&receipt_db_path).expect("open receipt store");
+        let store = open_test_receipt_store(&receipt_db_path, &[]);
         for day in 0..LARGE_RECEIPT_HISTORY_LEN {
             store
                 .append_chio_receipt(&make_governed_authorization_receipt_with_options(
@@ -635,9 +627,7 @@ fn test_liability_market_pricing_authority_and_auto_bind_surfaces_inner() {
     let pricing_authority: SignedLiabilityPricingAuthority = pricing_authority_response
         .json()
         .expect("parse pricing authority");
-    assert!(pricing_authority
-        .verify_signature(&pricing_authority.signer_key)
-        .expect("verify pricing authority signature"));
+    verify_test_service_export(&pricing_authority);
 
     let quote_response_response = client
         .post(format!("{base_url}/v1/liability/quote-responses/issue"))
@@ -695,9 +685,7 @@ fn test_liability_market_pricing_authority_and_auto_bind_surfaces_inner() {
     );
     let auto_bind: SignedLiabilityAutoBindDecision =
         serde_json::from_str(&auto_bind_body).expect("parse auto-bind decision");
-    assert!(auto_bind
-        .verify_signature(&auto_bind.signer_key)
-        .expect("verify auto-bind signature"));
+    verify_test_service_export(&auto_bind);
     assert_eq!(
         auto_bind.body.disposition,
         chio_kernel::LiabilityAutoBindDisposition::AutoBound
@@ -769,7 +757,7 @@ fn test_liability_market_auto_bind_rejects_stale_provider_and_out_of_envelope_qu
     let issuer_key = "issuer-liability-market-auto-bind-negative-1";
     let now = unix_now_secs();
     {
-        let store = SqliteReceiptStore::open(&receipt_db_path).expect("open receipt store");
+        let store = open_test_receipt_store(&receipt_db_path, &[]);
         for day in 0..LARGE_RECEIPT_HISTORY_LEN {
             let exposure_units = if day < 10 { 100 } else { 5_000 };
             store
@@ -848,9 +836,15 @@ fn test_liability_market_auto_bind_rejects_stale_provider_and_out_of_envelope_qu
             supersedes_facility_id: Some(initial_facility.body.facility_id.clone()),
             report,
         };
-        let signed = SignedCreditFacility::sign(artifact, &Keypair::generate())
-            .expect("sign controlled grant facility");
-        let store = SqliteReceiptStore::open(&receipt_db_path).expect("reopen receipt store");
+        let signed = SignedCreditFacility::sign(
+            artifact,
+            &role_signer(
+                AuthorityRole::TrustServiceAttestation,
+                &test_trust_service_attestation_keypair(),
+            ),
+        )
+        .expect("sign controlled grant facility");
+        let store = open_test_receipt_store(&receipt_db_path, &[]);
         store
             .record_credit_facility(&signed)
             .expect("record controlled grant facility");
@@ -1223,7 +1217,7 @@ fn test_liability_market_rejects_stale_provider_expired_quote_and_placement_mism
     let issuer_key = "issuer-liability-market-negative-1";
     let now = unix_now_secs();
     {
-        let store = SqliteReceiptStore::open(&receipt_db_path).expect("open receipt store");
+        let store = open_test_receipt_store(&receipt_db_path, &[]);
         for day in 0..LARGE_RECEIPT_HISTORY_LEN {
             store
                 .append_chio_receipt(&make_credit_history_receipt(
