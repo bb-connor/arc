@@ -1151,15 +1151,15 @@ fn finding_market_configuration_validates_listing_and_snapshot_pins() -> TestRes
     let mut duplicate_listing = market_config();
     duplicate_listing
         .listing
-        .key_hex
-        .clone_from(&duplicate_listing.venue.key_hex);
+        .public_key
+        .clone_from(&duplicate_listing.venue.public_key);
     assert!(duplicate_listing.validate().is_err());
 
     let mut circular_status_authority = market_config();
     circular_status_authority
         .authority_status
-        .key_hex
-        .clone_from(&circular_status_authority.governance_root.key_hex);
+        .public_key
+        .clone_from(&circular_status_authority.governance_root.public_key);
     assert!(circular_status_authority.validate().is_err());
 
     let mut unbounded_snapshot = market_config();

@@ -17,7 +17,6 @@ name = "chio_control_plane"
 
 [features]
 default = []
-fuzz = []
 
 [dependencies]
 async-trait = { workspace = true }
@@ -64,10 +63,9 @@ chio-mcp-adapter = { workspace = true }
 chio-store-sqlite = { workspace = true }
 chio-security-kernel = { workspace = true }
 chio-security-types = { workspace = true, features = ["std"] }
-chio-secure-ipc = { workspace = true }
 chio-settle = { workspace = true }
 chio-siem = { workspace = true }
-chio-signing-remote = { workspace = true }
+chio-tls = { workspace = true }
 chio-transaction-passport = { workspace = true }
 chio-underwriting = { workspace = true }
 serde = { workspace = true }
@@ -83,7 +81,7 @@ hex = { workspace = true }
 subtle = "2.6"
 futures-util = "0.3"
 axum = "0.8"
-ureq = { version = "2.10", features = ["json"] }
+ureq = { workspace = true }
 serde_urlencoded = "0.7"
 percent-encoding = "2"
 rusqlite = { workspace = true }
@@ -113,6 +111,7 @@ windows-sys = { version = "0.60.2", features = [
 ] }
 
 [dev-dependencies]
+chio-pki = { workspace = true, features = ["fixtures"] }
 reqwest = { workspace = true, features = ["form", "json", "query", "rustls"] }
 tracing-subscriber = { workspace = true }
 chio-anchor = { workspace = true }
@@ -125,7 +124,7 @@ chio-store-sqlite = { workspace = true, features = ["receipt-query-test-support"
 chio-test-support = { workspace = true }
 jsonschema = { workspace = true }
 proptest = { workspace = true }
-rcgen = "0.13"
+rcgen = { workspace = true }
 tempfile = { workspace = true }
 tower = { workspace = true }
 

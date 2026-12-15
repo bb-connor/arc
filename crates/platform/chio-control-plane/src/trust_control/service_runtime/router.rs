@@ -127,47 +127,7 @@ pub(crate) fn build_router(state: TrustServiceState) -> Router {
             PUBLIC_CERTIFICATION_TRANSPARENCY_PATH,
             get(handle_public_certification_transparency),
         )
-        .route(
-            PUBLIC_GENERIC_NAMESPACE_PATH,
-            get(handle_public_generic_namespace),
-        )
-        .route(
-            PUBLIC_GENERIC_LISTINGS_PATH,
-            get(handle_public_generic_listings),
-        )
-        .route(
-            GENERIC_TRUST_ACTIVATION_ISSUE_PATH,
-            post(handle_issue_generic_trust_activation),
-        )
-        .route(
-            GENERIC_TRUST_ACTIVATION_EVALUATE_PATH,
-            post(handle_evaluate_generic_trust_activation),
-        )
-        .route(
-            GENERIC_GOVERNANCE_CHARTER_ISSUE_PATH,
-            post(handle_issue_generic_governance_charter),
-        )
-        .route(
-            GENERIC_GOVERNANCE_CASE_ISSUE_PATH,
-            post(handle_issue_generic_governance_case),
-        )
-        .route(
-            GENERIC_GOVERNANCE_CASE_EVALUATE_PATH,
-            post(handle_evaluate_generic_governance_case),
-        )
         .merge(finding_market_routes())
-        .route(
-            OPEN_MARKET_FEE_SCHEDULE_ISSUE_PATH,
-            post(handle_issue_open_market_fee_schedule),
-        )
-        .route(
-            OPEN_MARKET_PENALTY_ISSUE_PATH,
-            post(handle_issue_open_market_penalty),
-        )
-        .route(
-            OPEN_MARKET_PENALTY_EVALUATE_PATH,
-            post(handle_evaluate_open_market_penalty),
-        )
         .route(
             FISCAL_RUNTIME_STATUS_PATH,
             get(handle_fiscal_runtime_status),

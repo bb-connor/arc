@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-use chio_core::crypto::{sha256_hex, Keypair};
+use chio_core::crypto::{sha256_hex, AuthorityRole, DisjointRoleKeys, Keypair, RoleSigner};
 use chio_core::economic_continuity::{
     verify_economic_effect_cancellation_advance, verify_economic_state_batch_advance,
     verify_economic_state_view, EconomicAdmissionHandoffStateV1, EconomicAdmissionHandoffV1,
@@ -39,14 +39,24 @@ fn keypair() -> Keypair {
     Keypair::from_seed(&[0x41; 32])
 }
 
+fn anchor_signer() -> RoleSigner {
+    RoleSigner::new(AuthorityRole::EconomicAnchor, Arc::new(keypair()))
+}
+
+#[allow(clippy::expect_used, reason = "fixture pins are fixed and valid")]
 fn pins() -> EconomicStateAnchorPins {
-    EconomicStateAnchorPins {
-        anchor_id: "anchor-1".to_owned(),
-        namespace: "economy-prod".to_owned(),
-        signer_key_id: "anchor-key-1".to_owned(),
-        signer_key_epoch: 1,
-        signer_public_key: keypair().public_key(),
-    }
+    let key = keypair().public_key();
+    let id = key.id();
+    let keys = DisjointRoleKeys::from_pins([(AuthorityRole::EconomicAnchor, key)])
+        .expect("fixture anchor role pin");
+    EconomicStateAnchorPins::new(
+        "anchor-1".to_owned(),
+        "economy-prod".to_owned(),
+        id,
+        1,
+        &keys,
+    )
+    .expect("fixture anchor pins")
 }
 
 fn config() -> RemoteEconomicStateAnchorConfig {
@@ -173,7 +183,7 @@ fn ready_slot() -> TestResult<EconomicEffectSlotV1> {
         action_digest: digest("action"),
         parameters_digest: digest("parameters"),
         resource_head_digest: digest("resource-head"),
-        frost: None,
+        quorum: None,
         idempotency_key: digest("idempotency-key"),
         state: EconomicEffectStateV1::Ready,
         terminal: None,
@@ -208,7 +218,7 @@ fn effect_head(
         state,
         operation_id: Some(slot.operation_id.clone()),
         effect_idempotency_key: Some(slot.idempotency_key.clone()),
-        frost: None,
+        quorum: None,
         terminal_result: None,
         trusted_clock_high_water: 100 + version,
         predecessor_digest,
@@ -233,11 +243,11 @@ fn signed_view(
         request_replays: Vec::new(),
         absent_request_keys: Vec::new(),
         observed_at: 100 + sequence,
-        signer_key_id: "anchor-key-1".to_owned(),
+        signer_key_id: keypair().public_key().id(),
         signer_key_epoch: 1,
         anchor_signature: String::new(),
     };
-    view.seal(&keypair())?;
+    view.seal(&anchor_signer(), &pins())?;
     Ok(view)
 }
 
@@ -287,11 +297,11 @@ fn cancellation_advance(
         request_replays: Vec::new(),
         operation_id: Some(cancelled.operation_id.clone()),
         issued_at: 102,
-        signer_key_id: "anchor-key-1".to_owned(),
+        signer_key_id: keypair().public_key().id(),
         signer_key_epoch: 1,
         anchor_signature: String::new(),
     };
-    batch.seal(&keypair())?;
+    batch.seal(&anchor_signer(), &pins())?;
     let advance =
         verify_economic_state_batch_advance(&current, batch, &pins(), transition_verifier)?;
     let advance = verify_economic_effect_cancellation_advance(

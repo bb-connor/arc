@@ -103,10 +103,13 @@ pub(super) struct SecretSeedsCustody {
     venue: SecretText,
     listing: SecretText,
     governance_root: SecretText,
+    governance_authority: SecretText,
     authority_status: SecretText,
     verifier_report: SecretText,
     collateral: SecretText,
     purchase: SecretText,
+    reservation_authority: SecretText,
+    seller_capability_issuer: SecretText,
     failed_delivery: SecretText,
     challenge_evaluator: SecretText,
     venue_finalization: SecretText,
@@ -118,6 +121,8 @@ pub(super) struct SecretSeedsCustody {
     status_feed_operator: SecretText,
     fee_schedule_operator: SecretText,
     kernel: SecretText,
+    dispatch: SecretText,
+    checkpoint: SecretText,
 }
 impl From<SecretSeedsCustody> for FindingOperatorSecretSeeds {
     fn from(value: SecretSeedsCustody) -> Self {
@@ -125,10 +130,13 @@ impl From<SecretSeedsCustody> for FindingOperatorSecretSeeds {
             venue: value.venue.into_owned(),
             listing: value.listing.into_owned(),
             governance_root: value.governance_root.into_owned(),
+            governance_authority: value.governance_authority.into_owned(),
             authority_status: value.authority_status.into_owned(),
             verifier_report: value.verifier_report.into_owned(),
             collateral: value.collateral.into_owned(),
             purchase: value.purchase.into_owned(),
+            reservation_authority: value.reservation_authority.into_owned(),
+            seller_capability_issuer: value.seller_capability_issuer.into_owned(),
             failed_delivery: value.failed_delivery.into_owned(),
             challenge_evaluator: value.challenge_evaluator.into_owned(),
             venue_finalization: value.venue_finalization.into_owned(),
@@ -140,6 +148,8 @@ impl From<SecretSeedsCustody> for FindingOperatorSecretSeeds {
             status_feed_operator: value.status_feed_operator.into_owned(),
             fee_schedule_operator: value.fee_schedule_operator.into_owned(),
             kernel: value.kernel.into_owned(),
+            dispatch: value.dispatch.into_owned(),
+            checkpoint: value.checkpoint.into_owned(),
         }
     }
 }
@@ -148,10 +158,13 @@ impl Zeroize for FindingOperatorSecretSeeds {
         self.venue.zeroize();
         self.listing.zeroize();
         self.governance_root.zeroize();
+        self.governance_authority.zeroize();
         self.authority_status.zeroize();
         self.verifier_report.zeroize();
         self.collateral.zeroize();
         self.purchase.zeroize();
+        self.reservation_authority.zeroize();
+        self.seller_capability_issuer.zeroize();
         self.failed_delivery.zeroize();
         self.challenge_evaluator.zeroize();
         self.venue_finalization.zeroize();
@@ -163,6 +176,8 @@ impl Zeroize for FindingOperatorSecretSeeds {
         self.status_feed_operator.zeroize();
         self.fee_schedule_operator.zeroize();
         self.kernel.zeroize();
+        self.dispatch.zeroize();
+        self.checkpoint.zeroize();
     }
 }
 impl Drop for FindingOperatorSecretSeeds {

@@ -39,16 +39,6 @@ pub(crate) const PUBLIC_CERTIFICATION_RESOLVE_PATH: &str =
 pub(crate) const PUBLIC_CERTIFICATION_SEARCH_PATH: &str = "/v1/public/certifications/search";
 pub(crate) const PUBLIC_CERTIFICATION_TRANSPARENCY_PATH: &str =
     "/v1/public/certifications/transparency";
-pub(crate) const PUBLIC_GENERIC_NAMESPACE_PATH: &str = "/v1/public/registry/namespace";
-pub(crate) const PUBLIC_GENERIC_LISTINGS_PATH: &str = "/v1/public/registry/listings/search";
-pub(crate) const GENERIC_TRUST_ACTIVATION_ISSUE_PATH: &str = "/v1/registry/trust-activations/issue";
-pub(crate) const GENERIC_TRUST_ACTIVATION_EVALUATE_PATH: &str =
-    "/v1/registry/trust-activations/evaluate";
-pub(crate) const GENERIC_GOVERNANCE_CHARTER_ISSUE_PATH: &str =
-    "/v1/registry/governance/charters/issue";
-pub(crate) const GENERIC_GOVERNANCE_CASE_ISSUE_PATH: &str = "/v1/registry/governance/cases/issue";
-pub(crate) const GENERIC_GOVERNANCE_CASE_EVALUATE_PATH: &str =
-    "/v1/registry/governance/cases/evaluate";
 pub(crate) const FINDINGS_PUBLISH_PATH: &str = "/v1/findings/publish";
 pub(crate) const FINDING_PATH: &str = "/v1/findings/{finding_id}";
 pub(crate) const FINDINGS_SEARCH_PATH: &str = "/v1/findings/search";
@@ -72,9 +62,6 @@ pub(crate) const FINDING_CHALLENGE_PATH: &str =
 pub(crate) const FINDING_STATUS_ROOT_PATH: &str = "/v1/findings/status/{feed}/root";
 pub(crate) const FINDING_STATUS_PROOF_PATH: &str = "/v1/findings/status/{feed}/proof/{finding_id}";
 pub(crate) const FINDING_STATUS_INTENTS_PATH: &str = "/v1/findings/status/{feed}/intents";
-pub(crate) const OPEN_MARKET_FEE_SCHEDULE_ISSUE_PATH: &str = "/v1/registry/market/fees/issue";
-pub(crate) const OPEN_MARKET_PENALTY_ISSUE_PATH: &str = "/v1/registry/market/penalties/issue";
-pub(crate) const OPEN_MARKET_PENALTY_EVALUATE_PATH: &str = "/v1/registry/market/penalties/evaluate";
 pub(crate) const FISCAL_RUNTIME_STATUS_PATH: &str = "/v1/fiscal/runtime";
 pub(crate) const FISCAL_PROPOSALS_PATH: &str = "/v1/fiscal/proposals";
 pub(crate) const FISCAL_PROPOSAL_PREVIEW_PATH: &str = "/v1/fiscal/proposals/preview";
@@ -249,7 +236,6 @@ pub(crate) const DASHBOARD_DIST_DIR: &str = "dashboard/dist";
 pub(crate) const DEFAULT_LIST_LIMIT: usize = 50;
 pub(crate) const MAX_LIST_LIMIT: usize = 200;
 pub(crate) const BUDGET_DELTA_MAX_RECORDS: usize = MAX_LIST_LIMIT * 2;
-pub(crate) const AUTHORITY_CACHE_TTL: Duration = Duration::from_secs(2);
 pub(crate) const CONTROL_HTTP_TIMEOUT: Duration = Duration::from_secs(15);
 /// Hard cap on a single peer-response body the cluster client will buffer and
 /// decode. Matches the HTTP relay body-size posture; an oversized or

@@ -18,6 +18,7 @@ use super::{
 use crate::passport_revocation::{passport_revocation_oracle_path, revoke_passport_status};
 use crate::passport_verifier::test_fixtures::passport_from_issuers;
 use crate::passport_verifier::PassportStatusRegistry;
+use crate::passport_verifier::test_fixtures::fixture_issuer_keys;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 type Fallible<T> = Result<T, Box<dyn std::error::Error>>;
@@ -68,18 +69,21 @@ fn the_signed_root_covers_the_oracle_and_carries_the_signing_time() -> TestResul
         .oracle
         .revoke(passport_revocation_key("passport-a"), 1_000)?;
     let signed = sign_passport_revocation_root(&feed.oracle, &feed.registry, authority(), 9_000)?;
-    signed.verify(&passport_revocation_root_verifier(
-        &authority().public_key(),
-    ))?;
+    chio_revocation_oracle::verify_epoch_root(
+        &signed,
+        &passport_revocation_root_verifier(&authority().public_key()),
+    )?;
     assert_eq!(signed.root.epoch, committed.epoch);
     assert_eq!(signed.root.root_hash, committed.root_hash);
     assert_eq!(signed.root.leaf_count, 1);
     assert_eq!(signed.root.issued_at_unix_ms, 9_000);
     assert_eq!(
-        signed.verify(&passport_revocation_root_verifier(
-            &Keypair::from_seed(&[12; 32]).public_key()
-        )),
-        Err(RevocationOracleError::SignatureVerificationFailed)
+        chio_revocation_oracle::verify_epoch_root(
+            &signed,
+            &passport_revocation_root_verifier(&Keypair::from_seed(&[12; 32]).public_key())
+        )
+        .map(|_| ()),
+        Err(RevocationOracleError::UnknownSigner)
     );
     Ok(())
 }
@@ -165,7 +169,12 @@ fn revoked_passport() -> Fallible<Revoked> {
     let feed = feed()?;
     let passport = passport_from_issuers(3, &[4, 5], ISSUED_AT)?;
     let record = PassportStatusRegistry::update(&feed.registry, |registry| {
-        registry.publish(&passport, ISSUED_AT, PassportStatusDistribution::default())
+        registry.publish(
+            &passport,
+            ISSUED_AT,
+            PassportStatusDistribution::default(),
+            &fixture_issuer_keys(),
+        )
     })?;
     let record = revoke_passport_status(
         &feed.registry,

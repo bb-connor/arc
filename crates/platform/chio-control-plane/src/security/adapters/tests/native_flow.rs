@@ -61,13 +61,13 @@ fn registry_with_description(
         }],
         server_tools: Vec::new(),
         required_permissions: None,
-        public_key: signer.public_key().to_hex(),
+        signer: signer.public_key().id(),
     };
     let policy =
         AuthoritativeToolPolicy::new(vec![clearance], InformationLabel::bottom(), BTreeSet::new())?;
     let mut registry = VerifiedManifestRegistry::default();
     registry.register(
-        sign_manifest(&manifest, &signer)?,
+        sign_manifest(&manifest, &manifest_signer(&signer))?,
         &signer.public_key(),
         &BTreeMap::from([("send".into(), policy)]),
         &BTreeMap::from([(
