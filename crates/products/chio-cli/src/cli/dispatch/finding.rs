@@ -204,6 +204,7 @@ pub(crate) fn dispatch_finding(
             id,
             feed,
             operator_authorization,
+            status_operator_key,
             service_bond,
             rollback_floor,
             max_epoch_age_secs,
@@ -211,6 +212,7 @@ pub(crate) fn dispatch_finding(
             &id,
             &feed,
             &operator_authorization,
+            &status_operator_key,
             &service_bond,
             &rollback_floor,
             max_epoch_age_secs,
@@ -221,6 +223,7 @@ pub(crate) fn dispatch_finding(
             finding,
             class,
             evidence,
+            trusted_finding_issuer_key,
             challenger_key,
             venue_audit,
             dry_run,
@@ -228,6 +231,7 @@ pub(crate) fn dispatch_finding(
             &finding,
             class,
             &evidence,
+            &trusted_finding_issuer_key,
             challenger_key.as_deref(),
             venue_audit,
             dry_run,
@@ -236,6 +240,15 @@ pub(crate) fn dispatch_finding(
             control_token.as_deref(),
         ),
     }
+}
+
+/// A Finding operator key as the Subject role signer that operator
+/// artifacts (findings, status epochs, retractions, authority status) use.
+fn operator_subject_signer(key: chio_core::Keypair) -> chio_core::crypto::RoleSigner {
+    chio_core::crypto::RoleSigner::new(
+        chio_core::crypto::AuthorityRole::Subject,
+        std::sync::Arc::new(key),
+    )
 }
 
 /// The venue base URL every finding surface resolves against.
@@ -687,7 +700,7 @@ fn emit_purchase_result(result: &FindingPurchaseResult, json_output: bool) -> Re
     println!("request_id:        {}", result.request_id);
     println!("finding_id:        {}", result.finding_id);
     println!("payer:             {}", result.payer);
-    println!("payer_key:         {}", result.payer_key.to_hex());
+    println!("payer_key:         {}", result.payer_key.to_text());
     println!(
         "verdict:           {}",
         match result.verdict {
@@ -831,6 +844,7 @@ fn load_status_service_bond(
     path: &Path,
     expected_feed: &str,
     authorization: &chio_finding::FindingStatusOperatorAuthorization,
+    status_operator_key: &chio_core::crypto::PublicKey,
     authorization_sha256: &str,
     now: u64,
 ) -> Result<chio_control_plane::trust_control::FindingStatusServiceBond, CliError> {
@@ -863,7 +877,7 @@ fn load_status_service_bond(
         role: chio_control_plane::trust_control::FINDING_STATUS_OPERATOR_ROLE.to_owned(),
         authority: chio_control_plane::trust_control::FindingAuthorityPin {
             authority_id: authorization.operator.authority_id.clone(),
-            key_hex: authorization.operator.key.to_hex(),
+            public_key: status_operator_key.to_text(),
             key_epoch: authorization.operator.key_epoch,
             valid_from: authorization.operator.valid_from,
             valid_until: authorization.operator.valid_until,
@@ -895,6 +909,7 @@ fn verify_status_projection(
     expected_service_bond_evidence_sha256: &str,
     max_epoch_age_secs: u64,
     trusted_now: u64,
+    keys: &dyn chio_core::crypto::RoleKeyResolver,
 ) -> Result<(), CliError> {
     if response.feed_id != expected_feed || response.finding_id != expected_finding {
         return Err(CliError::cli_other_error(
@@ -937,7 +952,6 @@ fn verify_status_projection(
         map_epoch,
         finding_id,
         epoch_id,
-        epoch_sha256,
         epoch_b64,
         root_hash,
         checked_at,
@@ -949,7 +963,6 @@ fn verify_status_projection(
             value.map_epoch,
             value.finding_id.as_str(),
             value.status_epoch_id.as_str(),
-            value.status_epoch_sha256.as_str(),
             value.signed_status_epoch_b64.as_str(),
             value.root_hash.as_str(),
             value.checked_at,
@@ -961,7 +974,6 @@ fn verify_status_projection(
             value.map_epoch,
             value.finding_id.as_str(),
             value.status_epoch_id.as_str(),
-            value.status_epoch_sha256.as_str(),
             value.signed_status_epoch_b64.as_str(),
             value.root_hash.as_str(),
             value.checked_at,
@@ -973,7 +985,6 @@ fn verify_status_projection(
         || response.map_epoch != map_epoch
         || response.finding_id != finding_id
         || response.epoch_id != epoch_id
-        || response.signed_epoch_sha256 != epoch_sha256
         || response.signed_epoch_b64 != epoch_b64
         || response.root_hash != root_hash
         || response.checked_at != checked_at
@@ -1001,14 +1012,8 @@ fn verify_status_projection(
         || epoch.body.status_epoch_id != response.epoch_id
         || epoch.body.root_hash != response.root_hash
         || epoch.body.valid_until != response.valid_until
-        || epoch.signer_key != epoch.body.operator_key
-        || !epoch
-            .verify_signature(&epoch.body.operator_key)
-            .map_err(|error| {
-                CliError::cli_other_error(format!(
-                    "finding status epoch signature check failed: {error}"
-                ))
-            })?
+        || epoch.signer != epoch.body.operator_key
+        || epoch.clone().verify(keys).is_err()
     {
         return Err(CliError::cli_other_error(
             "finding status epoch signature or response binding is invalid".to_string(),
@@ -1021,6 +1026,7 @@ fn verify_status_projection(
             now: trusted_now,
             max_epoch_age_secs,
         },
+        keys,
     )
     .map_err(|error| {
         CliError::cli_other_error(format!(
@@ -1039,6 +1045,7 @@ fn cmd_finding_status(
     finding_id: &str,
     feed_id: &str,
     operator_authorization: &Path,
+    status_operator_key: &chio_core::crypto::PublicKey,
     service_bond: &Path,
     rollback_floor: &Path,
     max_epoch_age_secs: u64,
@@ -1054,6 +1061,20 @@ fn cmd_finding_status(
         ));
     }
     let authorization = load_status_operator_authorization(operator_authorization, feed_id)?;
+    if status_operator_key.id() != authorization.operator.key {
+        return Err(CliError::cli_other_error(
+            "--status-operator-key is not the operator the authorization names".to_owned(),
+        ));
+    }
+    let keys = crate::pinned_keys::schema_role_keys(
+        &Default::default(),
+        &[(
+            chio_finding::FINDING_STATUS_EPOCH_SCHEMA_V1,
+            status_operator_key,
+        )],
+        "--status-operator-key",
+    )
+    .map_err(CliError::cli_other_error)?;
     let authorization_sha256 =
         chio_core::sha256_hex(&chio_core::canonical_json_bytes(&authorization)?);
     let _floor_lock = FindingStatusFloorLock::acquire(rollback_floor)?;
@@ -1063,6 +1084,7 @@ fn cmd_finding_status(
         service_bond,
         feed_id,
         &authorization,
+        status_operator_key,
         &authorization_sha256,
         now,
     )?;
@@ -1108,6 +1130,7 @@ fn cmd_finding_status(
         &service_bond.evidence_sha256,
         max_epoch_age_secs,
         post_fetch_now,
+        &keys,
     )?;
     status_floor::advance_status_floor_locked(
         rollback_floor,

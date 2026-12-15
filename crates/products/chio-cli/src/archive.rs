@@ -2,7 +2,6 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::CliError;
 
@@ -23,12 +22,6 @@ pub(crate) struct SafeArchiveEntry {
     pub path: String,
     pub bytes: Vec<u8>,
     pub mode: u32,
-}
-
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct SafeArchiveWriteEntry<'a> {
-    pub path: &'a str,
-    pub bytes: &'a [u8],
 }
 
 pub(crate) fn read_tar_gz_file(
@@ -175,164 +168,6 @@ fn read_tar_archive_entries<R: Read>(
     Ok(entries_out)
 }
 
-pub(crate) fn write_tar_gz_file(
-    out: &Path,
-    label: &str,
-    entries: &[SafeArchiveWriteEntry<'_>],
-    limits: SafeArchiveLimits,
-) -> Result<(), CliError> {
-    if out.exists() {
-        return Err(CliError::cli_other_error(format!(
-            "{label} output {} already exists",
-            out.display()
-        )));
-    }
-    if entries.is_empty() {
-        return Err(CliError::cli_other_error(format!("{label} has no members")));
-    }
-    if entries.len() > limits.max_member_count {
-        return Err(CliError::cli_other_error(format!(
-            "{label} has too many members"
-        )));
-    }
-    let mut seen = BTreeSet::new();
-    let mut seen_casefold = BTreeSet::new();
-    let mut total_bytes = 0_u64;
-    for entry in entries {
-        let path = safe_archive_member_path(entry.path, label)?;
-        if !seen.insert(path.clone()) {
-            return Err(CliError::cli_other_error(format!(
-                "{label} duplicate member {path}"
-            )));
-        }
-        if !seen_casefold.insert(path.to_ascii_lowercase()) {
-            return Err(CliError::cli_other_error(format!(
-                "{label} member has a casefold collision"
-            )));
-        }
-        let len = u64::try_from(entry.bytes.len())
-            .map_err(|_| CliError::cli_other_error(format!("{label} member size overflow")))?;
-        if len > limits.max_member_bytes {
-            return Err(CliError::cli_other_error(format!(
-                "{label} member {path} exceeds byte limit"
-            )));
-        }
-        total_bytes = total_bytes
-            .checked_add(len)
-            .ok_or_else(|| CliError::cli_other_error(format!("{label} byte count overflow")))?;
-        if total_bytes > limits.max_total_bytes {
-            return Err(CliError::cli_other_error(format!(
-                "{label} exceeds decompressed byte limit"
-            )));
-        }
-    }
-    if let Some(parent) = out.parent() {
-        if !parent.as_os_str().is_empty() {
-            fs::create_dir_all(parent).map_err(|error| {
-                CliError::cli_io_error(format!(
-                    "failed to create {label} parent {}: {error}",
-                    parent.display()
-                ))
-            })?;
-        }
-    }
-    let file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(out)
-        .map_err(|error| {
-            CliError::cli_io_error(format!(
-                "failed to create {label} {}: {error}",
-                out.display()
-            ))
-        })?;
-    let encoder = flate2::write::GzEncoder::new(file, flate2::Compression::default());
-    let mut builder = tar::Builder::new(encoder);
-    for entry in entries {
-        append_regular_file(&mut builder, entry.path, entry.bytes, label)?;
-    }
-    builder.finish().map_err(|error| {
-        CliError::cli_io_error(format!(
-            "failed to finish {label} {}: {error}",
-            out.display()
-        ))
-    })?;
-    let encoder = builder.into_inner().map_err(|error| {
-        CliError::cli_io_error(format!(
-            "failed to finish {label} encoder {}: {error}",
-            out.display()
-        ))
-    })?;
-    encoder.finish().map_err(|error| {
-        CliError::cli_io_error(format!(
-            "failed to finish {label} gzip {}: {error}",
-            out.display()
-        ))
-    })?;
-    let compressed_len = fs::metadata(out)
-        .map_err(|error| {
-            CliError::cli_io_error(format!(
-                "failed to inspect written {label} {}: {error}",
-                out.display()
-            ))
-        })?
-        .len();
-    if compressed_len > limits.max_compressed_bytes {
-        let _ = fs::remove_file(out);
-        return Err(CliError::cli_other_error(format!(
-            "{label} {} exceeds compressed byte limit after writing",
-            out.display()
-        )));
-    }
-    Ok(())
-}
-
-pub(crate) fn write_entries_to_fresh_dir(
-    out_dir: &Path,
-    label: &str,
-    entries: &[SafeArchiveEntry],
-) -> Result<u64, CliError> {
-    namespace::validate(entries)?;
-    if out_dir.exists() {
-        return Err(CliError::cli_other_error(format!(
-            "{label} output {} must not exist",
-            out_dir.display()
-        )));
-    }
-    let parent = out_dir
-        .parent()
-        .filter(|path| !path.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    fs::create_dir_all(parent).map_err(|error| {
-        CliError::cli_io_error(format!(
-            "failed to create {label} parent {}: {error}",
-            parent.display()
-        ))
-    })?;
-    let staging = parent.join(staging_dir_name(label));
-    fs::create_dir(&staging).map_err(|error| {
-        CliError::cli_io_error(format!(
-            "failed to create {label} staging {}: {error}",
-            staging.display()
-        ))
-    })?;
-    let result = write_entries_to_existing_dir(&staging, label, entries);
-    if let Err(error) = result {
-        let _ = fs::remove_dir_all(&staging);
-        return Err(error);
-    }
-    fs::rename(&staging, out_dir).map_err(|error| {
-        let _ = fs::remove_dir_all(&staging);
-        CliError::cli_io_error(format!(
-            "failed to promote {label} staging {} to {}: {error}",
-            staging.display(),
-            out_dir.display()
-        ))
-    })?;
-    u64::try_from(entries.len())
-        .map_err(|_| CliError::cli_other_error(format!("{label} member count overflow")))
-}
-
 pub(crate) fn write_entries_to_existing_dir(
     root: &Path,
     label: &str,
@@ -397,29 +232,6 @@ pub(crate) fn safe_archive_member_path(relative: &str, label: &str) -> Result<St
         }
     }
     Ok(relative.to_string())
-}
-
-fn append_regular_file<W: Write>(
-    builder: &mut tar::Builder<W>,
-    path: &str,
-    bytes: &[u8],
-    label: &str,
-) -> Result<(), CliError> {
-    let safe_path = safe_archive_member_path(path, label)?;
-    let size = u64::try_from(bytes.len())
-        .map_err(|_| CliError::cli_other_error(format!("{label} member size overflow")))?;
-    let mut header = tar::Header::new_ustar();
-    header.set_size(size);
-    header.set_mode(0o600);
-    header.set_uid(0);
-    header.set_gid(0);
-    header.set_mtime(0);
-    header.set_cksum();
-    builder
-        .append_data(&mut header, safe_path, std::io::Cursor::new(bytes))
-        .map_err(|error| {
-            CliError::cli_io_error(format!("failed to append {label} member: {error}"))
-        })
 }
 
 fn write_entry(
@@ -600,19 +412,6 @@ fn enforce_decompression_ratio(
     Ok(())
 }
 
-fn staging_dir_name(label: &str) -> String {
-    let safe_label: String = label
-        .chars()
-        .filter(|ch| ch.is_ascii_alphanumeric() || *ch == '-')
-        .take(24)
-        .collect();
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_nanos())
-        .unwrap_or(0);
-    format!(".chio-{safe_label}-{}-{nanos}", std::process::id())
-}
-
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
@@ -642,17 +441,7 @@ mod tests {
     fn safe_archive_helper_roundtrips_regular_files() {
         let temp = tempfile::tempdir().unwrap();
         let archive = temp.path().join("bundle.tar.gz");
-        let entries = [
-            SafeArchiveWriteEntry {
-                path: "one.txt",
-                bytes: b"one",
-            },
-            SafeArchiveWriteEntry {
-                path: "nested/two.txt",
-                bytes: b"two",
-            },
-        ];
-        write_tar_gz_file(&archive, "test archive", &entries, TEST_LIMITS).unwrap();
+        write_tar_gz(&archive, &[("one.txt", b"one"), ("nested/two.txt", b"two")]);
         let read = read_tar_gz_file(&archive, "test archive", TEST_LIMITS).unwrap();
         assert_eq!(read.len(), 2);
         assert_eq!(read[0].path, "one.txt");
@@ -674,17 +463,23 @@ mod tests {
             .unwrap();
     }
 
+    /// A gzip tar of regular members, written with no path checks so tests
+    /// can feed the reader hostile archives.
+    fn write_tar_gz(archive: &Path, members: &[(&str, &[u8])]) {
+        let file = fs::File::create(archive).unwrap();
+        let encoder = flate2::write::GzEncoder::new(file, flate2::Compression::default());
+        let mut builder = tar::Builder::new(encoder);
+        for (path, bytes) in members {
+            append_regular_tar_member(&mut builder, path, bytes);
+        }
+        builder.into_inner().unwrap().finish().unwrap();
+    }
+
     #[test]
     fn safe_archive_helper_rejects_duplicate_member() {
         let temp = tempfile::tempdir().unwrap();
         let archive = temp.path().join("duplicate.tar.gz");
-        let file = fs::File::create(&archive).unwrap();
-        let encoder = flate2::write::GzEncoder::new(file, flate2::Compression::default());
-        let mut builder = tar::Builder::new(encoder);
-        append_regular_tar_member(&mut builder, "member.txt", b"one");
-        append_regular_tar_member(&mut builder, "member.txt", b"two");
-        let encoder = builder.into_inner().unwrap();
-        encoder.finish().unwrap();
+        write_tar_gz(&archive, &[("member.txt", b"one"), ("member.txt", b"two")]);
 
         let err = read_tar_gz_file(&archive, "test archive", TEST_LIMITS).unwrap_err();
 
@@ -695,13 +490,7 @@ mod tests {
     fn safe_archive_helper_rejects_casefold_collision() {
         let temp = tempfile::tempdir().unwrap();
         let archive = temp.path().join("casefold.tar.gz");
-        let file = fs::File::create(&archive).unwrap();
-        let encoder = flate2::write::GzEncoder::new(file, flate2::Compression::default());
-        let mut builder = tar::Builder::new(encoder);
-        append_regular_tar_member(&mut builder, "File.txt", b"one");
-        append_regular_tar_member(&mut builder, "file.txt", b"two");
-        let encoder = builder.into_inner().unwrap();
-        encoder.finish().unwrap();
+        write_tar_gz(&archive, &[("File.txt", b"one"), ("file.txt", b"two")]);
 
         let err = read_tar_gz_file(&archive, "test archive", TEST_LIMITS).unwrap_err();
 
@@ -713,15 +502,11 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let archive = temp.path().join("ratio.tar.gz");
         let payload = vec![0_u8; 16_384];
-        let entries = [SafeArchiveWriteEntry {
-            path: "zeros.bin",
-            bytes: payload.as_slice(),
-        }];
         let limits = SafeArchiveLimits {
             max_decompression_ratio: 2,
             ..TEST_LIMITS
         };
-        write_tar_gz_file(&archive, "test archive", &entries, limits).unwrap();
+        write_tar_gz(&archive, &[("zeros.bin", payload.as_slice())]);
 
         let err = read_tar_gz_file(&archive, "test archive", limits).unwrap_err();
 

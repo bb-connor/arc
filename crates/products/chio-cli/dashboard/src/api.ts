@@ -13,9 +13,6 @@ import type {
   ReceiptQueryResponse as LegacyReceiptQueryResponse,
   ProofRoomBundleManifest,
   ProofRoomCanonicalVerifierReport,
-  ProofRoomAgentWebEnvelope,
-  ProofRoomAgentWebProjection,
-  ProofRoomAgentWebProjectionManifest,
   ProofRoomFixtureCatalog,
   ProofRoomFixtureCatalogNegativeCase,
   ProofRoomLoadReport,
@@ -28,10 +25,8 @@ import type {
   ProofRoomWorkflowPreflightReport,
 } from './types'
 import {
-  COMMERCE_EVIDENCE_SPECS,
   CRYPTO_CONTEXT_EVIDENCE_SPECS,
   DISCLOSURE_EVIDENCE_SPECS,
-  ENTERPRISE_EVIDENCE_SPECS,
   assertProofRoomBundleDsseSignature,
   assertProofRoomBundleRelativePath,
   assertProofRoomArtifactDigest,
@@ -41,11 +36,9 @@ import {
   proofRoomArtifactReader,
   readProofRoomArtifact,
   readProofRoomArtifactEvidence,
-  readProofRoomArtifacts,
   RUNTIME_EVIDENCE_SPECS,
   sha256Hex,
   SWARM_EVIDENCE_SPECS,
-  TRUST_MARKET_EVIDENCE_SPECS,
   type ProofRoomArtifactReader,
   type ProofRoomArtifactEvidenceSpec,
   type ProofRoomArtifactSourceRef,
@@ -368,15 +361,11 @@ function assertProofRoomManifestAssetPaths(manifest: ProofRoomBundleManifest): v
 const PROOF_ROOM_FIXTURE_VERIFIER_REPORT_SCHEMAS = new Set([
   'chio.transaction.verifier-report.v1',
   'chio.proof-room.fixture-error.v1',
-  'chio.commerce.order-passport.v1',
   'chio.transaction.runtime-security-report.v1',
   'chio.disclosure.crypto-context-report.v1',
   'chio.disclosure.lineage-verifier-report.v1',
   'chio.swarm.authority-verifier-report.v1',
   'chio.public-settlement-verifier-report.v1',
-  'chio.enterprise.export-verifier-report.v1',
-  'chio.trust-market.context-verifier-report.v1',
-  'chio.agent-web.interop-verifier-report.v1',
   'chio.workflow.preflight-report.v1',
 ])
 
@@ -504,77 +493,21 @@ function readPublicSettlementVerifierReport(
   return familyReports.find(isPublicSettlementVerifierReport)
 }
 
-async function readAgentWebProjections(
-  manifest: ProofRoomBundleManifest,
-  sourceLabel: ProofRoomArtifactSourceLabel,
-  readArtifact: ProofRoomArtifactReader,
-): Promise<ProofRoomAgentWebProjection[]> {
-  const artifacts = manifest.artifacts ?? []
-  const envelopeSchemas = ['chio.agent-web-proof-envelope.v1'] as const
-  const envelopeArtifacts = artifacts.filter(
-    (artifact) =>
-      envelopeSchemas.some((schema) => schema === artifact.schema)
-      || artifact.renderer_hint === 'agent-web-proof-envelope',
-  )
-  if (envelopeArtifacts.length === 0) {
-    return []
-  }
-
-  const projectionManifests = await readProofRoomArtifacts<ProofRoomAgentWebProjectionManifest>(
-    manifest,
-    'chio.agent-web.external-projection-manifest.v1',
-    'agent-web-projection-manifest',
-    'Agent Web projection manifest',
-    sourceLabel,
-    readArtifact,
-  )
-  const preserveServedProjectionMatching = sourceLabel === 'served'
-  const projectionById = new Map(
-    projectionManifests
-      .filter((report) => preserveServedProjectionMatching || typeof report.projection_id === 'string')
-      .map((report) => [report.projection_id, report]),
-  )
-
-  const envelopes = await readProofRoomArtifacts<ProofRoomAgentWebEnvelope>(
-    manifest,
-    envelopeSchemas,
-    'agent-web-proof-envelope',
-    'Agent Web proof envelope',
-    sourceLabel,
-    readArtifact,
-  )
-  return envelopes.map((envelope) => ({
-    envelope,
-    projectionManifest: preserveServedProjectionMatching
-      ? projectionById.get(envelope.projection_manifest_ref)
-      : envelope.projection_manifest_ref
-        ? projectionById.get(envelope.projection_manifest_ref)
-        : undefined,
-  }))
-}
-
 type ProofRoomBundleEvidence = Pick<
   ProofRoomStaticBundle,
-  | 'commerceEvidence'
   | 'disclosureEvidence'
   | 'swarmEvidence'
   | 'workflowPreflightEvidence'
-  | 'enterpriseEvidence'
-  | 'trustMarketEvidence'
   | 'runtimeEvidence'
   | 'cryptoContextEvidence'
   | 'publicSettlementProof'
   | 'publicSettlementVerifierReport'
   | 'riskReport'
-  | 'agentWebProjections'
 >
 
 type ProofRoomArtifactEvidenceKey =
-  | 'commerceEvidence'
   | 'disclosureEvidence'
   | 'swarmEvidence'
-  | 'enterpriseEvidence'
-  | 'trustMarketEvidence'
   | 'runtimeEvidence'
   | 'cryptoContextEvidence'
 
@@ -584,11 +517,8 @@ type ProofRoomArtifactEvidenceReader = {
 }
 
 const PROOF_ROOM_ARTIFACT_EVIDENCE_READERS: readonly ProofRoomArtifactEvidenceReader[] = [
-  { key: 'commerceEvidence', specs: COMMERCE_EVIDENCE_SPECS },
   { key: 'disclosureEvidence', specs: DISCLOSURE_EVIDENCE_SPECS },
   { key: 'swarmEvidence', specs: SWARM_EVIDENCE_SPECS },
-  { key: 'enterpriseEvidence', specs: ENTERPRISE_EVIDENCE_SPECS },
-  { key: 'trustMarketEvidence', specs: TRUST_MARKET_EVIDENCE_SPECS },
   { key: 'runtimeEvidence', specs: RUNTIME_EVIDENCE_SPECS },
   { key: 'cryptoContextEvidence', specs: CRYPTO_CONTEXT_EVIDENCE_SPECS },
 ]
@@ -623,7 +553,6 @@ export async function readProofRoomBundleEvidence(
     workflowPreflightEvidence,
     publicSettlementProof,
     riskReport,
-    agentWebProjections,
   ] = await Promise.all([
     readProofRoomArtifactEvidenceGroups(manifest, sourceLabel, readArtifact),
     readWorkflowPreflightEvidence(manifest, verifierReport, sourceLabel, readArtifact),
@@ -636,7 +565,6 @@ export async function readProofRoomBundleEvidence(
       sourceLabel,
       readArtifact,
     ),
-    readAgentWebProjections(manifest, sourceLabel, readArtifact),
   ])
 
   return {
@@ -645,7 +573,6 @@ export async function readProofRoomBundleEvidence(
     publicSettlementProof,
     publicSettlementVerifierReport: readPublicSettlementVerifierReport(verifierReport),
     riskReport,
-    agentWebProjections,
   }
 }
 

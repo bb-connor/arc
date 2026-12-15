@@ -36,6 +36,11 @@ pub(crate) enum ChioRuntimeCommands {
         #[arg(long, value_name = "PATH")]
         scenario: PathBuf,
 
+        /// Owner-only `chio.attest-loopback.role-seeds.v1` file: one seed
+        /// per loopback role holder.
+        #[arg(long, value_name = "PATH")]
+        role_seeds_file: PathBuf,
+
         /// Static proof package used as the parity baseline.
         #[arg(
             long = "static-package",

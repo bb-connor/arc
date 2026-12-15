@@ -3,7 +3,7 @@ use std::fs;
 use std::path::Path;
 
 use chio_core::receipt::evidence::{EvidenceChildReceiptScope, EvidenceExportQuery};
-use chio_core::{Keypair, PublicKey};
+use chio_core::PublicKey;
 use chio_credentials::{
     create_passport_presentation_challenge_with_reference, create_signed_passport_verifier_policy,
     ensure_signed_passport_verifier_policy_active, evaluate_agent_passport, passport_artifact_id,
@@ -74,6 +74,16 @@ impl PassportPinArgs {
             ))
         })?;
         chio_control_plane::load_pinned_key_file(path, chio_core::crypto::AuthorityRole::Subject)
+    }
+}
+
+fn passport_status_distribution(
+    resolve_urls: &[String],
+    cache_ttl_secs: Option<u64>,
+) -> chio_credentials::PassportStatusDistribution {
+    chio_credentials::PassportStatusDistribution {
+        resolve_urls: resolve_urls.to_vec(),
+        cache_ttl_secs,
     }
 }
 
@@ -1035,6 +1045,8 @@ fn resolve_challenge_policy_local(
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod passport_error_classification_tests {
+    use chio_core::Keypair;
+
     use super::*;
     use chio_credentials::CredentialError;
 

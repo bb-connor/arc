@@ -138,6 +138,7 @@ fn an_unopenable_receipt_database_refuses_before_any_cluster_snapshot_apply() {
         Some(&authority_db_path),
         receipt_trust,
         &selected,
+        &service_runtime::ServiceReceiptStoreKeys::default(),
     ) {
         Ok(_) => panic!("an unopenable receipt database must refuse the service store"),
         Err(error) => error.to_string(),

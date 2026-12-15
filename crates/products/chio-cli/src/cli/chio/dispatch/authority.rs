@@ -131,7 +131,6 @@ pub(crate) fn cmd_chio_federation_authority_trust_bundle_assemble(
     profile: &Path,
     peer_pins: &Path,
     workflow_intersection: &Path,
-    disclosure_policy: &Path,
     checkpoint: &Path,
     out: &Path,
 ) -> Result<(), CliError> {
@@ -154,11 +153,6 @@ pub(crate) fn cmd_chio_federation_authority_trust_bundle_assemble(
             workflow_intersection,
             "Chio workflow intersection",
         )?)?;
-    let disclosure_policy: chio_attest_buyer_core::disclosure::ChioDisclosurePolicy =
-        crate::input::text(&read_utf8_json_file(
-            disclosure_policy,
-            "Chio disclosure policy",
-        )?)?;
     let checkpoint: chio_attest_buyer_core::revocation::SignedChioRevocationCheckpoint =
         crate::input::text(&read_utf8_json_file(
             checkpoint,
@@ -168,7 +162,6 @@ pub(crate) fn cmd_chio_federation_authority_trust_bundle_assemble(
         &profile,
         &peer_pins,
         &workflow_intersection,
-        disclosure_policy,
         checkpoint,
     )
     .map_err(|error| {

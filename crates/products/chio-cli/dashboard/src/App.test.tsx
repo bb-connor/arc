@@ -811,28 +811,17 @@ describe('App operator paths', () => {
                 },
               },
               {
-                id: 'commerce-offline-psp',
-                kind: 'transaction-passport',
-                path: 'fixtures/proof-room/commerce-payments/offline-psp-valid',
-                description: 'Commerce payment fixture with order replay evidence',
-                verifier_report: {
-                  path: '/proof-room-fixtures/commerce-offline-psp/verifier-report.json',
-                  status: 200,
-                  verdict: 'verified',
-                },
-              },
-              {
-                id: 'agent-web-external-digest-mismatch',
+                id: 'minimal-passport-evidence-graph-digest-mismatch',
                 kind: 'negative-transaction-passport',
-                path: 'fixtures/proof-room/agent-web/external-digest-mismatch',
-                description: 'Agent Web fixture rejected when the external subject digest changes',
+                path: 'fixtures/proof-room/minimal-passport/evidence-graph-digest-mismatch',
+                description: 'Minimal passport fixture rejected when the evidence graph digest changes',
                 verifier_report: {
-                  path: '/proof-room-fixtures/agent-web-external-digest-mismatch/verifier-report.json',
+                  path: '/proof-room-fixtures/minimal-passport-evidence-graph-digest-mismatch/verifier-report.json',
                   status: 422,
                   verdict: 'failed',
                   failure_code: 'proof-room.fixture.verify-failed',
                   error:
-                    'proof-room.fixture.verify-failed: agent-web-external-digest-mismatch: external subject digest mismatch',
+                    'proof-room.fixture.verify-failed: minimal-passport-evidence-graph-digest-mismatch: evidence graph digest mismatch',
                 },
               },
             ],
@@ -859,10 +848,9 @@ describe('App operator paths', () => {
     expect(container.textContent).toContain('proof verify: verifier policy digest mismatch')
     expect(container.textContent).toContain('Fixture Catalog')
     expect(container.textContent).toContain('minimal-passport-valid')
-    expect(container.textContent).toContain('Commerce payment fixture with order replay evidence')
-    expect(container.textContent).toContain('agent-web-external-digest-mismatch')
+    expect(container.textContent).toContain('minimal-passport-evidence-graph-digest-mismatch')
     expect(container.textContent).toContain('proof-room.fixture.verify-failed')
-    expect(container.textContent).toContain('external subject digest mismatch')
+    expect(container.textContent).toContain('evidence graph digest mismatch')
     expect(
       container.querySelector(
         'a[href="/proof-room-fixtures/minimal-passport-valid/transaction-passport.json"]',
@@ -1006,30 +994,30 @@ describe('App operator paths', () => {
             fixtures: [],
             available_fixtures: [
               {
-                id: 'agent-web-external-digest-mismatch',
+                id: 'minimal-passport-evidence-graph-digest-mismatch',
                 kind: 'negative-transaction-passport',
-                path: 'fixtures/proof-room/agent-web/external-digest-mismatch',
-                description: 'Agent Web fixture rejected when the external subject digest changes',
+                path: 'fixtures/proof-room/minimal-passport/evidence-graph-digest-mismatch',
+                description: 'Minimal passport fixture rejected when the evidence graph digest changes',
                 verifier_report: {
-                  path: '/proof-room-fixtures/agent-web-external-digest-mismatch/verifier-report.json',
+                  path: '/proof-room-fixtures/minimal-passport-evidence-graph-digest-mismatch/verifier-report.json',
                   status: 422,
                   verdict: 'failed',
                   failure_code: 'proof-room.fixture.verify-failed',
                   error:
-                    'proof-room.fixture.verify-failed: agent-web-external-digest-mismatch: external subject digest mismatch',
+                    'proof-room.fixture.verify-failed: minimal-passport-evidence-graph-digest-mismatch: evidence graph digest mismatch',
                 },
               },
             ],
           }),
-      '/proof-room-fixtures/agent-web-external-digest-mismatch/verifier-report.json': jsonResponse(
+      '/proof-room-fixtures/minimal-passport-evidence-graph-digest-mismatch/verifier-report.json': jsonResponse(
         {
             schema: 'chio.transaction.verifier-report.v1',
-            id: 'verifier-report-agent-web-external-digest-mismatch',
-            fixture_id: 'agent-web-external-digest-mismatch',
+            id: 'verifier-report-minimal-passport-evidence-graph-digest-mismatch',
+            fixture_id: 'minimal-passport-evidence-graph-digest-mismatch',
             verdict: 'failed',
             failure_code: 'proof-room.fixture.verify-failed',
             error:
-              'proof-room.fixture.verify-failed: agent-web-external-digest-mismatch: external subject digest mismatch',
+              'proof-room.fixture.verify-failed: minimal-passport-evidence-graph-digest-mismatch: evidence graph digest mismatch',
             verified_claims: [],
           },
         {
@@ -1041,7 +1029,7 @@ describe('App operator paths', () => {
     })
 
     const container = await renderIntoDocument(<App />)
-    await waitForText(container, 'agent-web-external-digest-mismatch')
+    await waitForText(container, 'minimal-passport-evidence-graph-digest-mismatch')
 
     await act(async () => {
       buttonWithText(container, 'Inspect report').click()
@@ -1050,12 +1038,12 @@ describe('App operator paths', () => {
 
     await waitForText(container, 'chio.transaction.verifier-report.v1')
     expect(fetchMock).toHaveBeenCalledWith(
-      '/proof-room-fixtures/agent-web-external-digest-mismatch/verifier-report.json',
+      '/proof-room-fixtures/minimal-passport-evidence-graph-digest-mismatch/verifier-report.json',
     )
     expect(container.textContent).toContain('Selected Fixture Report')
     expect(container.textContent).toContain('chio.transaction.verifier-report.v1')
     expect(container.textContent).toContain('proof-room.fixture.verify-failed')
-    expect(container.textContent).toContain('external subject digest mismatch')
+    expect(container.textContent).toContain('evidence graph digest mismatch')
     expect(container.textContent).not.toContain('Static asset request failed')
   })
 
@@ -1068,17 +1056,6 @@ describe('App operator paths', () => {
         schema: 'chio.proof-room.fixture-catalog.v1',
         fixtures: [],
         available_fixtures: [
-          {
-            id: 'commerce-offline-psp',
-            kind: 'transaction-passport',
-            path: 'fixtures/proof-room/commerce-payments/offline-psp-valid',
-            description: 'Commerce payment fixture with order replay evidence',
-            verifier_report: {
-              path: '/proof-room-fixtures/commerce-offline-psp/verifier-report.json',
-              status: 200,
-              verdict: 'verified',
-            },
-          },
           {
             id: 'runtime-side-effecting-call',
             kind: 'transaction-passport',
@@ -1097,17 +1074,6 @@ describe('App operator paths', () => {
             description: 'Crypto context fixture with BBS verification context',
             verifier_report: {
               path: '/proof-room-fixtures/crypto-context-valid-bbs/verifier-report.json',
-              status: 200,
-              verdict: 'verified',
-            },
-          },
-          {
-            id: 'agent-web-interop',
-            kind: 'transaction-passport',
-            path: 'fixtures/proof-room/agent-web/valid-webhook-cloudevents',
-            description: 'Agent Web interop fixture with external protocol projections',
-            verifier_report: {
-              path: '/proof-room-fixtures/agent-web-interop/verifier-report.json',
               status: 200,
               verdict: 'verified',
             },
@@ -1136,17 +1102,6 @@ describe('App operator paths', () => {
           },
         ],
       }),
-      '/proof-room-fixtures/commerce-offline-psp/verifier-report.json': jsonResponse({
-        schema: 'chio.commerce.order-passport.v1',
-        id: 'commerce-order-passport-order-commerce-001',
-        verdict: 'verified',
-        order_id: 'order-commerce-001',
-        current_state: 'completed',
-        verified_claims: [
-          'claim.commerce.order_replay_consistent',
-          'claim.commerce.payment_lifecycle_bound',
-        ],
-      }),
       '/proof-room-fixtures/runtime-side-effecting-call/verifier-report.json': jsonResponse({
         schema: 'chio.transaction.runtime-security-report.v1',
         id: 'runtime-security-report-runtime-passport-valid',
@@ -1165,16 +1120,6 @@ describe('App operator paths', () => {
         verified_claims: [
           'claim.disclosure.crypto_context_bound',
           'claim.disclosure.profile_context_policy_enforced',
-        ],
-      }),
-      '/proof-room-fixtures/agent-web-interop/verifier-report.json': jsonResponse({
-        schema: 'chio.agent-web.interop-verifier-report.v1',
-        id: 'agent-web-interop-report-passport-agent-web-valid',
-        verdict: 'verified',
-        passport_id: 'passport-agent-web-valid',
-        verified_claims: [
-          'claim.agent_web.external_subject_digest_bound',
-          'claim.agent_web.unsupported_claims_limited',
         ],
       }),
       '/proof-room-fixtures/recursive-runtime-swarm/verifier-report.json': jsonResponse({
@@ -1199,20 +1144,7 @@ describe('App operator paths', () => {
     })
 
     const container = await renderIntoDocument(<App />)
-    await waitForText(container, 'commerce-offline-psp')
-
-    const commerceRow = Array.from(container.querySelectorAll('.proof-room-row')).find((row) =>
-      row.textContent?.includes('commerce-offline-psp'),
-    )
-    if (!(commerceRow instanceof HTMLElement)) {
-      throw new Error('missing commerce fixture row')
-    }
-    await act(async () => {
-      buttonWithText(commerceRow, 'Inspect report').click()
-      await Promise.resolve()
-    })
-    await waitForText(container, 'chio.commerce.order-passport.v1')
-    expect(container.textContent).toContain('claim.commerce.order_replay_consistent')
+    await waitForText(container, 'runtime-side-effecting-call')
 
     const runtimeRow = Array.from(container.querySelectorAll('.proof-room-row')).find((row) =>
       row.textContent?.includes('runtime-side-effecting-call'),
@@ -1240,20 +1172,6 @@ describe('App operator paths', () => {
     })
     await waitForText(container, 'chio.disclosure.crypto-context-report.v1')
     expect(container.textContent).toContain('claim.disclosure.crypto_context_bound')
-    expect(container.textContent).not.toContain('fixture verifier report has unsupported schema')
-
-    const agentWebRow = Array.from(container.querySelectorAll('.proof-room-row')).find((row) =>
-      row.textContent?.includes('agent-web-interop'),
-    )
-    if (!(agentWebRow instanceof HTMLElement)) {
-      throw new Error('missing Agent Web fixture row')
-    }
-    await act(async () => {
-      buttonWithText(agentWebRow, 'Inspect report').click()
-      await Promise.resolve()
-    })
-    await waitForText(container, 'chio.agent-web.interop-verifier-report.v1')
-    expect(container.textContent).toContain('claim.agent_web.external_subject_digest_bound')
     expect(container.textContent).not.toContain('fixture verifier report has unsupported schema')
 
     const swarmRow = Array.from(container.querySelectorAll('.proof-room-row')).find((row) =>
@@ -1292,149 +1210,6 @@ describe('App operator paths', () => {
     await waitForText(container, 'chio.workflow.preflight-report.v1')
     expect(container.textContent).toContain('planning')
     expect(container.textContent).toContain('claim.workflow.preflight_child_scope_bounded')
-  })
-
-  it('renders selected catalog transaction fixture in the main Proof Room evidence view', async () => {
-    sessionStorage.clear()
-    window.history.replaceState({}, '', '/?view=proof-room')
-    const fetchMock = mockFetch({
-      ...servedProofRoomRoutes(),
-      '/proof-room-fixture-catalog.json': jsonResponse({
-        schema: 'chio.proof-room.fixture-catalog.v1',
-        fixtures: [],
-        available_fixtures: [
-          {
-            id: 'commerce-offline-psp',
-            kind: 'transaction-passport',
-            path: 'fixtures/proof-room/commerce-payments/offline-psp-valid',
-            description: 'Commerce payment fixture with order replay evidence',
-            verifier_report: {
-              path: '/proof-room-fixtures/commerce-offline-psp/verifier-report.json',
-              status: 200,
-              verdict: 'verified',
-            },
-            negative_cases: [
-              {
-                id: 'commerce-payment-wrong-merchant',
-                path: '/proof-room-fixtures/commerce-payment-wrong-merchant/transaction-passport.json',
-                expected_failure_code: 'payment merchant mismatch',
-                observed_failure_code: 'commerce payment failed: payment merchant mismatch',
-              },
-            ],
-          },
-        ],
-      }),
-      '/proof-room-fixtures/commerce-offline-psp/transaction-passport.json': jsonResponse({
-        schema: 'chio.transaction-passport.v1',
-        id: 'passport-commerce-001',
-        evidence_graph_path: 'evidence-graph.json',
-        evidence_graph_sha256: 'commerce-evidence-graph-digest',
-        verifier_policy_path: 'verifier-policy.json',
-        verifier_policy_sha256: 'commerce-policy-digest',
-      }),
-      '/proof-room-fixtures/commerce-offline-psp/evidence-graph.json': jsonResponse({
-        schema: 'chio.transaction.evidence-graph.v1',
-        nodes: [
-          {
-            id: 'commerce-order-context',
-            role: 'commerce-order-context',
-            schema: 'chio.commerce.order-context.v1',
-            path: 'order-context.json',
-            sha256: 'order-context-digest',
-          },
-          {
-            id: 'commerce-payment-lifecycle',
-            role: 'commerce-payment-lifecycle',
-            schema: 'chio.commerce.payment-lifecycle.v1',
-            path: 'payment-lifecycle.json',
-            sha256: 'payment-lifecycle-digest',
-          },
-          {
-            id: 'commerce-event-log',
-            role: 'commerce-event-log',
-            schema: 'chio.commerce.event-log.v1',
-            path: 'event-log.json',
-            sha256: 'event-log-digest',
-          },
-        ],
-      }),
-      '/proof-room-fixtures/commerce-offline-psp/verifier-policy.json': jsonResponse({
-        schema: 'chio.verifier-policy.v1',
-        required_claims: [
-          'claim.commerce.order_replay_consistent',
-          'claim.commerce.payment_lifecycle_bound',
-        ],
-      }),
-      '/proof-room-fixtures/commerce-offline-psp/verifier-report.json': jsonResponse({
-        schema: 'chio.commerce.order-passport.v1',
-        id: 'commerce-order-passport-order-commerce-001',
-        verdict: 'verified',
-        order_id: 'order-commerce-001',
-        current_state: 'completed',
-        verified_claims: [
-          'claim.commerce.order_replay_consistent',
-          'claim.commerce.payment_lifecycle_bound',
-        ],
-      }),
-      '/proof-room-fixtures/commerce-offline-psp/order-context.json': jsonResponse({
-        schema: 'chio.commerce.order-context.v1',
-        id: 'commerce-order-context',
-        order_id: 'order-commerce-001',
-        buyer_subject: 'did:chio:buyer',
-        merchant_subject: 'did:chio:merchant',
-        quote_amount_minor: 1250,
-        quote_currency: 'USD',
-        current_state: 'completed',
-      }),
-      '/proof-room-fixtures/commerce-offline-psp/payment-lifecycle.json': jsonResponse({
-        schema: 'chio.commerce.payment-lifecycle.v1',
-        id: 'payment-lifecycle-commerce-001',
-        order_id: 'order-commerce-001',
-        psp: 'offline-psp',
-        payment_intent_id: 'pi_offline_001',
-        amount_minor: 1250,
-        currency: 'USD',
-        payment_status: 'captured',
-      }),
-      '/proof-room-fixtures/commerce-offline-psp/event-log.json': jsonResponse({
-        schema: 'chio.commerce.event-log.v1',
-        id: 'commerce-event-log-001',
-        order_id: 'order-commerce-001',
-        events: [
-          {
-            event_id: 'commerce-event-authorized',
-            transition: 'authorize',
-            next_state: 'authorized',
-          },
-        ],
-      }),
-    })
-
-    const container = await renderIntoDocument(<App />)
-    await waitForText(container, 'commerce-offline-psp')
-
-    const commerceRow = Array.from(container.querySelectorAll('.proof-room-row')).find((row) =>
-      row.textContent?.includes('commerce-offline-psp'),
-    )
-    if (!(commerceRow instanceof HTMLElement)) {
-      throw new Error('missing commerce fixture row')
-    }
-    await act(async () => {
-      buttonWithText(commerceRow, 'Render fixture').click()
-      await Promise.resolve()
-    })
-
-    await waitForText(container, 'Source: fixture: commerce-offline-psp')
-    expect(container.textContent).toContain('proof-room-commerce-offline-psp')
-    expect(container.textContent).toContain('Commerce Order')
-    expect(container.textContent).toContain('order-commerce-001')
-    expect(container.textContent).toContain('offline-psp')
-    expect(container.textContent).toContain('claim.commerce.payment_lifecycle_bound')
-    expect(container.textContent).toContain('commerce-payment-wrong-merchant')
-    expect(container.textContent).toContain('payment merchant mismatch')
-    expect(fetchMock).toHaveBeenCalledWith(
-      '/proof-room-fixtures/commerce-offline-psp/order-context.json',
-    )
   })
 
   it('rejects fixture rendering when the verifier report omits a verifier-policy claim', async () => {
@@ -2044,789 +1819,6 @@ describe('App operator paths', () => {
     expect(container.textContent).not.toContain('risk-comptroller-unsupported-schema')
   })
 
-  it('renders manifest-bound enterprise export evidence from Proof Room artifacts', async () => {
-    sessionStorage.clear()
-    window.history.replaceState({}, '', '/?view=proof-room')
-    const exportBundleJson = JSON.stringify({
-      schema: 'chio.enterprise.evidence-export-bundle.v1',
-      id: 'evidence-export-enterprise-valid',
-      issued_at: '2026-06-10T00:00:00Z',
-      passport_id: 'passport-enterprise-valid',
-      risk_comptroller_report_ref: 'risk-comptroller-enterprise-valid',
-      approval_case_ref: 'approval-case-enterprise-valid',
-      bundle_digest: '4b77ac58cde860e81faca2e4eed641f7dbf44febe6200aa3a3d6aab369e070f7',
-      artifacts: [
-        {
-          role: 'transaction_passport',
-          path: 'transaction-passport-export.json',
-          sha256: '4946ad8e5db82236a5c3c6a372340c786db1b78b0d590a45c7632469101528e7',
-        },
-        {
-          role: 'data_governance_report',
-          path: 'data-governance-report.json',
-          sha256: 'c2f94c5995b13409b3712e9ab62b53decef273324a244c4e3d3efaa66e751ef5',
-        },
-      ],
-    })
-    const governanceJson = JSON.stringify({
-      schema: 'chio.enterprise.data-governance-report.v1',
-      id: 'data-governance-enterprise-valid',
-      issued_at: '2026-06-10T00:00:00Z',
-      passport_id: 'passport-enterprise-valid',
-      risk_comptroller_report_ref: 'risk-comptroller-enterprise-valid',
-      allowed_regions: ['US'],
-      observed_region: 'US',
-      retention_class: 'audit-365d',
-      legal_hold_status: 'not_held',
-      redaction_profile_ref: 'redaction-profile-enterprise-valid',
-      disclosure_capsule_ref: 'disclosure-report-enterprise-valid',
-      leakage_ledger_ref: 'leakage-ledger-enterprise-valid',
-      field_classifications: [
-        {
-          field: 'customer_email',
-          classification: 'pii',
-          export_action: 'redacted',
-        },
-        {
-          field: 'order_id',
-          classification: 'business',
-          export_action: 'disclosed',
-        },
-      ],
-    })
-    const telemetryJson = JSON.stringify({
-      schema: 'chio.enterprise.telemetry-projection.v1',
-      id: 'telemetry-enterprise-valid',
-      issued_at: '2026-06-10T00:00:00Z',
-      passport_id: 'passport-enterprise-valid',
-      risk_comptroller_report_ref: 'risk-comptroller-enterprise-valid',
-      events: [
-        {
-          event_id: 'allow-event',
-          event_kind: 'allow',
-          artifact_ref: 'transaction-passport-export.json',
-          artifact_sha256: '4946ad8e5db82236a5c3c6a372340c786db1b78b0d590a45c7632469101528e7',
-        },
-        {
-          event_id: 'denied-guard-event',
-          event_kind: 'denied_guard',
-          artifact_ref: 'data-governance-report.json',
-          artifact_sha256: 'c2f94c5995b13409b3712e9ab62b53decef273324a244c4e3d3efaa66e751ef5',
-        },
-      ],
-    })
-    const approvalJson = JSON.stringify({
-      schema: 'chio.enterprise.approval-case.v1',
-      id: 'approval-case-enterprise-valid',
-      issued_at: '2026-06-10T00:00:00Z',
-      passport_id: 'passport-enterprise-valid',
-      risk_comptroller_report_ref: 'risk-comptroller-enterprise-valid',
-      decision: 'approved',
-      decision_subject: 'evidence-export',
-      approvers: ['did:chio:enterprise-reviewer'],
-      required_quorum: 1,
-      expires_at: '2026-06-11T00:00:00Z',
-    })
-    const controlMapJson = JSON.stringify({
-      schema: 'chio.enterprise.control-evidence-map.v1',
-      id: 'control-map-enterprise-valid',
-      issued_at: '2026-06-10T00:00:00Z',
-      passport_id: 'passport-enterprise-valid',
-      risk_comptroller_report_ref: 'risk-comptroller-enterprise-valid',
-      controls: [
-        {
-          control_id: 'data-minimization',
-          control_family: 'internal-proof',
-          claim_ref: 'claim.enterprise.data_governance_bound',
-          gate_ref: 'data-governance-report',
-        },
-        {
-          control_id: 'sensitive-export-approval',
-          control_family: 'internal-proof',
-          claim_ref: 'claim.enterprise.export_approval_bound',
-          gate_ref: 'approval-case',
-        },
-      ],
-    })
-    const exportBundleDigest = await sha256Hex(exportBundleJson)
-    const governanceDigest = await sha256Hex(governanceJson)
-    const telemetryDigest = await sha256Hex(telemetryJson)
-    const approvalDigest = await sha256Hex(approvalJson)
-    const controlMapDigest = await sha256Hex(controlMapJson)
-    const fetchMock = mockFetch({
-      '/manifest.json': jsonResponse({
-        schema: 'chio.proof-room.bundle.v1',
-        bundle_id: 'proof-room-enterprise-autonomous-commerce',
-        fixture_id: 'enterprise-autonomous-commerce',
-        verifier_report_ref: {
-          path: 'verifier/report.json',
-          sha256: 'enterprise-verifier-digest',
-          schema: 'chio.enterprise.export-verifier-report.v1',
-        },
-        artifacts: [
-          {
-            path: 'evidence-export-bundle.json',
-            sha256: exportBundleDigest,
-            schema: 'chio.enterprise.evidence-export-bundle.v1',
-            renderer_hint: 'enterprise-evidence-export-bundle',
-            participates_in_primary_verdict: true,
-          },
-          {
-            path: 'data-governance-report.json',
-            sha256: governanceDigest,
-            schema: 'chio.enterprise.data-governance-report.v1',
-            renderer_hint: 'enterprise-data-governance-report',
-            participates_in_primary_verdict: true,
-          },
-          {
-            path: 'telemetry-projection.json',
-            sha256: telemetryDigest,
-            schema: 'chio.enterprise.telemetry-projection.v1',
-            renderer_hint: 'enterprise-telemetry-projection',
-            participates_in_primary_verdict: true,
-          },
-          {
-            path: 'approval-case.json',
-            sha256: approvalDigest,
-            schema: 'chio.enterprise.approval-case.v1',
-            renderer_hint: 'enterprise-approval-case',
-            participates_in_primary_verdict: true,
-          },
-          {
-            path: 'control-evidence-map.json',
-            sha256: controlMapDigest,
-            schema: 'chio.enterprise.control-evidence-map.v1',
-            renderer_hint: 'enterprise-control-evidence-map',
-            participates_in_primary_verdict: true,
-          },
-        ],
-        claims: [
-          {
-            claim_id: 'claim.enterprise.evidence_export_digest_bound',
-            required_artifacts: ['evidence-export-bundle.json'],
-            result: 'verified',
-          },
-          {
-            claim_id: 'claim.enterprise.data_governance_bound',
-            required_artifacts: ['data-governance-report.json'],
-            result: 'verified',
-          },
-          {
-            claim_id: 'claim.enterprise.telemetry_projection_bound',
-            required_artifacts: ['telemetry-projection.json'],
-            result: 'verified',
-          },
-          {
-            claim_id: 'claim.enterprise.export_approval_bound',
-            required_artifacts: ['approval-case.json'],
-            result: 'verified',
-          },
-          {
-            claim_id: 'claim.enterprise.control_map_bound',
-            required_artifacts: ['control-evidence-map.json'],
-            result: 'verified',
-          },
-        ],
-        negative_cases: [],
-      }),
-      '/ui/proof-room-static/load-report.json': jsonResponse({
-        schema: 'chio.proof-room.verifier-report.v1',
-        verdict: 'verified',
-        bundle_id: 'proof-room-enterprise-autonomous-commerce',
-        fixture_id: 'enterprise-autonomous-commerce',
-        source_verifier_report_ref: {
-          path: 'verifier/report.json',
-          sha256: 'enterprise-verifier-digest',
-          schema: 'chio.enterprise.export-verifier-report.v1',
-        },
-        ui_verdict_source: 'verifier_report_ref',
-        rendered_claims: [
-          {
-            claim_id: 'claim.enterprise.evidence_export_digest_bound',
-            source: 'evidence-export-bundle.json',
-            verdict: 'verified',
-          },
-          {
-            claim_id: 'claim.enterprise.data_governance_bound',
-            source: 'data-governance-report.json',
-            verdict: 'verified',
-          },
-          {
-            claim_id: 'claim.enterprise.telemetry_projection_bound',
-            source: 'telemetry-projection.json',
-            verdict: 'verified',
-          },
-          {
-            claim_id: 'claim.enterprise.export_approval_bound',
-            source: 'approval-case.json',
-            verdict: 'verified',
-          },
-          {
-            claim_id: 'claim.enterprise.control_map_bound',
-            source: 'control-evidence-map.json',
-            verdict: 'verified',
-          },
-        ],
-      }),
-      '/verifier/report.json': jsonResponse({
-        schema: 'chio.enterprise.export-verifier-report.v1',
-        id: 'verifier-report-enterprise-autonomous-commerce',
-        verdict: 'verified',
-        verified_claims: [
-          'claim.enterprise.evidence_export_digest_bound',
-          'claim.enterprise.data_governance_bound',
-          'claim.enterprise.telemetry_projection_bound',
-          'claim.enterprise.export_approval_bound',
-          'claim.enterprise.control_map_bound',
-        ],
-      }),
-      '/evidence-export-bundle.json': { ok: true, text: async () => exportBundleJson },
-      '/data-governance-report.json': { ok: true, text: async () => governanceJson },
-      '/telemetry-projection.json': { ok: true, text: async () => telemetryJson },
-      '/approval-case.json': { ok: true, text: async () => approvalJson },
-      '/control-evidence-map.json': { ok: true, text: async () => controlMapJson },
-      '/proof-room-fixture-catalog.json': jsonResponse({}, {
-        ok: false,
-        status: 404,
-        statusText: 'Not Found',
-      }),
-    })
-
-    const container = await renderIntoDocument(<App />)
-    await waitForText(container, 'Enterprise Export')
-
-    expect(fetchMock).toHaveBeenCalledWith('/evidence-export-bundle.json')
-    expect(fetchMock).toHaveBeenCalledWith('/data-governance-report.json')
-    expect(fetchMock).toHaveBeenCalledWith('/telemetry-projection.json')
-    expect(fetchMock).toHaveBeenCalledWith('/approval-case.json')
-    expect(fetchMock).toHaveBeenCalledWith('/control-evidence-map.json')
-    expect(container.textContent).toContain('evidence-export-enterprise-valid')
-    expect(container.textContent).toContain('audit-365d')
-    expect(container.textContent).toContain('customer_email')
-    expect(container.textContent).toContain('redacted')
-    expect(container.textContent).toContain('allow-event')
-    expect(container.textContent).toContain('denied_guard')
-    expect(container.textContent).toContain('approval-case-enterprise-valid')
-    expect(container.textContent).toContain('did:chio:enterprise-reviewer')
-    expect(container.textContent).toContain('data-minimization')
-    expect(container.textContent).toContain('sensitive-export-approval')
-  })
-
-  it('renders manifest-bound Trust Market context from Proof Room artifacts', async () => {
-    sessionStorage.clear()
-    window.history.replaceState({}, '', '/?view=proof-room')
-    const discoveryJson = JSON.stringify({
-      schema: 'chio.commerce.provider-discovery-snapshot.v1',
-      id: 'discovery-trust-market-valid',
-      passport_id: 'passport-trust-market-valid',
-      order_id: 'order-commerce-001',
-      market_scope: 'bounded-autonomous-commerce',
-      provider_candidates: [
-        {
-          subject: 'did:chio:provider-alpha',
-          jurisdiction_ref: 'jurisdiction-trust-market-valid',
-          excluded: false,
-        },
-        {
-          subject: 'did:chio:provider-beta',
-          jurisdiction_ref: 'jurisdiction-trust-market-valid',
-          excluded: false,
-        },
-      ],
-      discovery_authority_ref: 'did:chio:market-curator',
-    })
-    const selectionJson = JSON.stringify({
-      schema: 'chio.commerce.provider-selection-report.v1',
-      id: 'selection-trust-market-valid',
-      passport_id: 'passport-trust-market-valid',
-      order_id: 'order-commerce-001',
-      discovery_snapshot_ref: 'discovery-trust-market-valid',
-      selected_provider_subject: 'did:chio:provider-alpha',
-      scorecard_ref: 'scorecard-trust-market-valid',
-      sla_commitment_ref: 'sla-commitment-trust-market-valid',
-      risk_report_ref: 'risk-comptroller-market-valid',
-      selection_reason_codes: ['highest_local_score', 'sla_available'],
-      ranking_results: [
-        {
-          provider_subject: 'did:chio:provider-alpha',
-          rank: 1,
-          total_score: 92,
-        },
-        {
-          provider_subject: 'did:chio:provider-beta',
-          rank: 2,
-          total_score: 81,
-        },
-      ],
-    })
-    const scorecardJson = JSON.stringify({
-      schema: 'chio.trust.scorecard-snapshot.v1',
-      id: 'scorecard-trust-market-valid',
-      subject: 'did:chio:provider-alpha',
-      scope: 'local-policy',
-      component_scores: [
-        {
-          component: 'native_reputation',
-          score: 92,
-          weight: 40,
-          evidence_ref: 'reputation-native-alpha',
-          stale: false,
-        },
-        {
-          component: 'portable_reputation',
-          score: 88,
-          weight: 30,
-          evidence_ref: 'reputation-import-trust-market-valid',
-          stale: false,
-        },
-      ],
-      computed_score: 92,
-      downgrade_reasons: [],
-    })
-    const reputationJson = JSON.stringify({
-      schema: 'chio.trust.reputation-import-report.v1',
-      id: 'reputation-import-trust-market-valid',
-      subject: 'did:chio:provider-alpha',
-      source_network: 'federated-commerce-network',
-      issuer: 'did:chio:federation-root',
-      local_weight: 30,
-      import_verdict: 'accepted',
-      usage: 'scoring_input',
-    })
-    const slaJson = JSON.stringify({
-      schema: 'chio.commerce.sla-commitment.v1',
-      id: 'sla-commitment-trust-market-valid',
-      order_id: 'order-commerce-001',
-      provider_subject: 'did:chio:provider-alpha',
-      buyer_subject: 'did:chio:buyer-acme',
-      service_scope: 'bounded-shopping-task',
-      collateral_position_ref: 'collateral-trust-market-valid',
-      guarantee_decision_ref: 'guarantee-trust-market-valid',
-      metric_definitions: [
-        {
-          metric: 'completion_time_minutes',
-          target: 30,
-          unit: 'minutes',
-        },
-      ],
-    })
-    const slaPerformanceJson = JSON.stringify({
-      schema: 'chio.commerce.sla-performance-report.v1',
-      id: 'sla-performance-trust-market-valid',
-      sla_ref: 'sla-commitment-trust-market-valid',
-      order_id: 'order-commerce-001',
-      provider_subject: 'did:chio:provider-alpha',
-      computed_metric_results: [
-        {
-          metric: 'completion_time_minutes',
-          value: 18,
-          unit: 'minutes',
-          passed: true,
-        },
-      ],
-      breach_verdict: 'none',
-    })
-    const collateralJson = JSON.stringify({
-      schema: 'chio.risk.collateral-position-report.v1',
-      id: 'collateral-trust-market-valid',
-      subject: 'did:chio:provider-alpha',
-      order_id: 'order-commerce-001',
-      currency_or_asset: 'USD',
-      amount: 1000,
-      source_type: 'bond',
-      available_amount: 1000,
-    })
-    const guaranteeJson = JSON.stringify({
-      schema: 'chio.risk.guarantee-decision.v1',
-      id: 'guarantee-trust-market-valid',
-      order_id: 'order-commerce-001',
-      provider_subject: 'did:chio:provider-alpha',
-      beneficiary_subject: 'did:chio:buyer-acme',
-      guarantee_type: 'bounded_sla_remedy',
-      maximum_remedy: 500,
-      currency: 'USD',
-      backing_refs: ['collateral-trust-market-valid'],
-      adjudication_jurisdiction_ref: 'jurisdiction-trust-market-valid',
-      verdict: 'backed',
-    })
-    const jurisdictionJson = JSON.stringify({
-      schema: 'chio.risk.adjudication-jurisdiction-receipt.v1',
-      id: 'jurisdiction-trust-market-valid',
-      jurisdiction_id: 'jurisdiction-trust-market-valid',
-      order_id: 'order-commerce-001',
-      policy_ref: 'jurisdiction-policy-market-valid',
-      covered_dispute_types: ['sla_breach', 'guarantee_claim'],
-      adjudicator_subjects: ['did:chio:market-adjudicator'],
-      slash_authority_refs: ['did:chio:slash-authority'],
-    })
-    const artifacts = [
-      [
-        'provider-discovery-snapshot.json',
-        'chio.commerce.provider-discovery-snapshot.v1',
-        'provider-discovery-snapshot',
-        discoveryJson,
-      ],
-      [
-        'provider-selection-report.json',
-        'chio.commerce.provider-selection-report.v1',
-        'provider-selection-report',
-        selectionJson,
-      ],
-      [
-        'trust-scorecard-snapshot.json',
-        'chio.trust.scorecard-snapshot.v1',
-        'trust-scorecard-snapshot',
-        scorecardJson,
-      ],
-      [
-        'reputation-import-report.json',
-        'chio.trust.reputation-import-report.v1',
-        'reputation-import-report',
-        reputationJson,
-      ],
-      [
-        'sla-commitment.json',
-        'chio.commerce.sla-commitment.v1',
-        'sla-commitment',
-        slaJson,
-      ],
-      [
-        'sla-performance-report.json',
-        'chio.commerce.sla-performance-report.v1',
-        'sla-performance-report',
-        slaPerformanceJson,
-      ],
-      [
-        'collateral-position-report.json',
-        'chio.risk.collateral-position-report.v1',
-        'collateral-position-report',
-        collateralJson,
-      ],
-      [
-        'guarantee-decision.json',
-        'chio.risk.guarantee-decision.v1',
-        'guarantee-decision',
-        guaranteeJson,
-      ],
-      [
-        'adjudication-jurisdiction-receipt.json',
-        'chio.risk.adjudication-jurisdiction-receipt.v1',
-        'adjudication-jurisdiction-receipt',
-        jurisdictionJson,
-      ],
-    ] as const
-    const artifactDigests = new Map<string, string>()
-    for (const [path, , , json] of artifacts) {
-      artifactDigests.set(path, await sha256Hex(json))
-    }
-    const fetchMock = mockFetch({
-      '/manifest.json': jsonResponse({
-        schema: 'chio.proof-room.bundle.v1',
-        bundle_id: 'proof-room-trust-market-valid',
-        fixture_id: 'trust-market-valid',
-        verifier_report_ref: {
-          path: 'verifier/report.json',
-          sha256: 'trust-market-verifier-digest',
-          schema: 'chio.trust-market.context-verifier-report.v1',
-        },
-        artifacts: artifacts.map(([path, schema, rendererHint]) => ({
-          path,
-          sha256: artifactDigests.get(path),
-          schema,
-          renderer_hint: rendererHint,
-          participates_in_primary_verdict: true,
-        })),
-        claims: [
-          {
-            claim_id: 'claim.trust_market.provider_discovery_bound',
-            required_artifacts: ['provider-discovery-snapshot.json'],
-            result: 'verified',
-          },
-          {
-            claim_id: 'claim.trust_market.provider_selection_bound',
-            required_artifacts: ['provider-selection-report.json'],
-            result: 'verified',
-          },
-          {
-            claim_id: 'claim.trust_market.local_scorecard_bound',
-            required_artifacts: ['trust-scorecard-snapshot.json'],
-            result: 'verified',
-          },
-          {
-            claim_id: 'claim.trust_market.sla_bound',
-            required_artifacts: ['sla-commitment.json', 'sla-performance-report.json'],
-            result: 'verified',
-          },
-          {
-            claim_id: 'claim.trust_market.guarantee_backed',
-            required_artifacts: ['guarantee-decision.json', 'collateral-position-report.json'],
-            result: 'verified',
-          },
-          {
-            claim_id: 'claim.trust_market.adjudication_jurisdiction_bound',
-            required_artifacts: ['adjudication-jurisdiction-receipt.json'],
-            result: 'verified',
-          },
-        ],
-        negative_cases: [],
-      }),
-      '/ui/proof-room-static/load-report.json': jsonResponse({
-        schema: 'chio.proof-room.verifier-report.v1',
-        verdict: 'verified',
-        bundle_id: 'proof-room-trust-market-valid',
-        fixture_id: 'trust-market-valid',
-        source_verifier_report_ref: {
-          path: 'verifier/report.json',
-          sha256: 'trust-market-verifier-digest',
-          schema: 'chio.trust-market.context-verifier-report.v1',
-        },
-        ui_verdict_source: 'verifier_report_ref',
-        rendered_claims: [
-          {
-            claim_id: 'claim.trust_market.provider_discovery_bound',
-            source: 'provider-discovery-snapshot.json',
-            verdict: 'verified',
-          },
-          {
-            claim_id: 'claim.trust_market.provider_selection_bound',
-            source: 'provider-selection-report.json',
-            verdict: 'verified',
-          },
-          {
-            claim_id: 'claim.trust_market.local_scorecard_bound',
-            source: 'trust-scorecard-snapshot.json',
-            verdict: 'verified',
-          },
-          {
-            claim_id: 'claim.trust_market.sla_bound',
-            source: 'sla-commitment.json',
-            verdict: 'verified',
-          },
-          {
-            claim_id: 'claim.trust_market.guarantee_backed',
-            source: 'guarantee-decision.json',
-            verdict: 'verified',
-          },
-          {
-            claim_id: 'claim.trust_market.adjudication_jurisdiction_bound',
-            source: 'adjudication-jurisdiction-receipt.json',
-            verdict: 'verified',
-          },
-        ],
-      }),
-      '/verifier/report.json': jsonResponse({
-        schema: 'chio.trust-market.context-verifier-report.v1',
-        id: 'trust-market-verifier-report-valid',
-        verdict: 'verified',
-        verified_claims: [
-          'claim.trust_market.provider_discovery_bound',
-          'claim.trust_market.provider_selection_bound',
-          'claim.trust_market.local_scorecard_bound',
-          'claim.trust_market.sla_bound',
-          'claim.trust_market.guarantee_backed',
-          'claim.trust_market.adjudication_jurisdiction_bound',
-        ],
-      }),
-      ...Object.fromEntries(
-        artifacts.map(([path, , , json]) => [`/${path}`, { ok: true, text: async () => json }]),
-      ),
-      '/proof-room-fixture-catalog.json': jsonResponse({}, {
-        ok: false,
-        status: 404,
-        statusText: 'Not Found',
-      }),
-    })
-
-    const container = await renderIntoDocument(<App />)
-    await waitForText(container, 'Trust Market Context')
-
-    for (const [path] of artifacts) {
-      expect(fetchMock).toHaveBeenCalledWith(`/${path}`)
-    }
-    expect(container.textContent).toContain('bounded-autonomous-commerce')
-    expect(container.textContent).toContain('did:chio:provider-alpha')
-    expect(container.textContent).toContain('highest_local_score')
-    expect(container.textContent).toContain('local-policy')
-    expect(container.textContent).toContain('reputation-import-trust-market-valid')
-    expect(container.textContent).toContain('completion_time_minutes')
-    expect(container.textContent).toContain('18 minutes')
-    expect(container.textContent).toContain('collateral-trust-market-valid')
-    expect(container.textContent).toContain('1000 USD')
-    expect(container.textContent).toContain('guarantee-trust-market-valid')
-    expect(container.textContent).toContain('backed')
-    expect(container.textContent).toContain('jurisdiction-trust-market-valid')
-  })
-
-  it('renders manifest-bound commerce order evidence from Proof Room artifacts', async () => {
-    sessionStorage.clear()
-    window.history.replaceState({}, '', '/?view=proof-room')
-    const orderContextJson = JSON.stringify({
-      schema: 'chio.commerce.order-context.v1',
-      id: 'order-context-commerce-001',
-      order_id: 'order-commerce-001',
-      buyer_subject: 'buyer:demo-cafe-customer',
-      agent_subject: 'agent:single-call-authority',
-      merchant_subject: 'merchant:stripe:coffee-shop',
-      quote_id: 'quote-commerce-001',
-      quote_amount_minor: 4200,
-      quote_currency: 'USD',
-      current_state: 'completed',
-    })
-    const paymentLifecycleJson = JSON.stringify({
-      schema: 'chio.commerce.payment-lifecycle.v1',
-      id: 'payment-lifecycle-commerce-001',
-      order_id: 'order-commerce-001',
-      merchant_subject: 'merchant:stripe:coffee-shop',
-      psp: 'stripe-shaped-offline',
-      payment_intent_id: 'pi_commerce_001',
-      amount_minor: 4200,
-      currency: 'USD',
-      payment_status: 'succeeded',
-    })
-    const eventLogJson = JSON.stringify({
-      schema: 'chio.commerce.event-log.v1',
-      id: 'event-log-commerce-001',
-      order_id: 'order-commerce-001',
-      events: [
-        {
-          event_id: 'event-commerce-001-intent',
-          transition: 'record_intent',
-          prior_state: 'none',
-          next_state: 'intent_recorded',
-          authority_receipt_ref: 'receipt-intent-commerce-001',
-        },
-        {
-          event_id: 'event-commerce-001-complete',
-          transition: 'complete_order',
-          prior_state: 'settlement_reconciled',
-          next_state: 'completed',
-          authority_receipt_ref: 'receipt-complete-commerce-001',
-        },
-      ],
-    })
-    const orderContextDigest = await sha256Hex(orderContextJson)
-    const paymentLifecycleDigest = await sha256Hex(paymentLifecycleJson)
-    const eventLogDigest = await sha256Hex(eventLogJson)
-    const fetchMock = mockFetch({
-      '/manifest.json': jsonResponse({
-        schema: 'chio.proof-room.bundle.v1',
-        bundle_id: 'proof-room-commerce-offline-psp',
-        fixture_id: 'commerce-offline-psp',
-        verifier_report_ref: {
-          path: 'verifier/report.json',
-          sha256: 'commerce-verifier-digest',
-          schema: 'chio.commerce.order-passport.v1',
-        },
-        artifacts: [
-          {
-            path: 'order-context.json',
-            sha256: orderContextDigest,
-            schema: 'chio.commerce.order-context.v1',
-            renderer_hint: 'commerce-order-context',
-            participates_in_primary_verdict: true,
-          },
-          {
-            path: 'payment-lifecycle.json',
-            sha256: paymentLifecycleDigest,
-            schema: 'chio.commerce.payment-lifecycle.v1',
-            renderer_hint: 'commerce-payment-lifecycle',
-            participates_in_primary_verdict: true,
-          },
-          {
-            path: 'event-log.json',
-            sha256: eventLogDigest,
-            schema: 'chio.commerce.event-log.v1',
-            renderer_hint: 'commerce-event-log',
-            participates_in_primary_verdict: true,
-          },
-        ],
-        claims: [
-          {
-            claim_id: 'claim.commerce.order_replay_consistent',
-            required_artifacts: ['order-context.json', 'event-log.json'],
-            result: 'verified',
-          },
-          {
-            claim_id: 'claim.commerce.payment_lifecycle_bound',
-            required_artifacts: ['payment-lifecycle.json'],
-            result: 'verified',
-          },
-        ],
-        negative_cases: [],
-      }),
-      '/ui/proof-room-static/load-report.json': jsonResponse({
-        schema: 'chio.proof-room.verifier-report.v1',
-        verdict: 'verified',
-        bundle_id: 'proof-room-commerce-offline-psp',
-        fixture_id: 'commerce-offline-psp',
-        source_verifier_report_ref: {
-          path: 'verifier/report.json',
-          sha256: 'commerce-verifier-digest',
-          schema: 'chio.commerce.order-passport.v1',
-        },
-        ui_verdict_source: 'verifier_report_ref',
-        rendered_claims: [
-          {
-            claim_id: 'claim.commerce.order_replay_consistent',
-            source: 'order-context.json',
-            verdict: 'verified',
-          },
-          {
-            claim_id: 'claim.commerce.payment_lifecycle_bound',
-            source: 'payment-lifecycle.json',
-            verdict: 'verified',
-          },
-        ],
-      }),
-      '/verifier/report.json': jsonResponse({
-        schema: 'chio.commerce.order-passport.v1',
-        id: 'commerce-order-passport-order-commerce-001',
-        verdict: 'verified',
-        order_id: 'order-commerce-001',
-        current_state: 'completed',
-        verified_claims: [
-          'claim.commerce.order_replay_consistent',
-          'claim.commerce.payment_lifecycle_bound',
-        ],
-      }),
-      '/order-context.json': {
-        ok: true,
-        text: async () => orderContextJson,
-        json: async () => JSON.parse(orderContextJson),
-      },
-      '/payment-lifecycle.json': {
-        ok: true,
-        text: async () => paymentLifecycleJson,
-        json: async () => JSON.parse(paymentLifecycleJson),
-      },
-      '/event-log.json': {
-        ok: true,
-        text: async () => eventLogJson,
-        json: async () => JSON.parse(eventLogJson),
-      },
-      '/proof-room-fixture-catalog.json': jsonResponse({}, {
-        ok: false,
-        status: 404,
-        statusText: 'Not Found',
-      }),
-    })
-
-    const container = await renderIntoDocument(<App />)
-    await waitForText(container, 'Commerce Order')
-
-    expect(fetchMock).toHaveBeenCalledWith('/order-context.json')
-    expect(fetchMock).toHaveBeenCalledWith('/payment-lifecycle.json')
-    expect(fetchMock).toHaveBeenCalledWith('/event-log.json')
-    expect(container.textContent).toContain('order-commerce-001')
-    expect(container.textContent).toContain('completed')
-    expect(container.textContent).toContain('merchant:stripe:coffee-shop')
-    expect(container.textContent).toContain('4200 USD')
-    expect(container.textContent).toContain('succeeded')
-    expect(container.textContent).toContain('stripe-shaped-offline')
-    expect(container.textContent).toContain('record_intent')
-    expect(container.textContent).toContain('complete_order')
-  })
-
   it('renders manifest-bound public settlement proof evidence from Proof Room artifacts', async () => {
     sessionStorage.clear()
     window.history.replaceState({}, '', '/?view=proof-room')
@@ -2834,7 +1826,6 @@ describe('App operator paths', () => {
       schema: 'chio.web3-settlement-proof-bundle.v1',
       bundle_id: 'web3-settlement-proof-public-valid',
       transaction_passport_id: 'passport-public-settlement-valid',
-      commerce_order_id: 'order-public-settlement-valid',
       chain_id: 'eip155:8453',
       required_confirmations: 20,
       observed_confirmations: 24,
@@ -2956,7 +1947,6 @@ describe('App operator paths', () => {
         verdict: 'verified',
         bundle_id: 'web3-settlement-proof-public-valid',
         transaction_passport_id: 'passport-public-settlement-valid',
-        commerce_order_id: 'order-public-settlement-valid',
         recomputed_settlement_state: 'settled',
         chain_context: {
           chain_id: 'eip155:8453',
@@ -3020,7 +2010,6 @@ describe('App operator paths', () => {
 
     expect(fetchMock).toHaveBeenCalledWith('/settlement-proof-bundle.json')
     expect(container.textContent).toContain('web3-settlement-proof-public-valid')
-    expect(container.textContent).toContain('order-public-settlement-valid')
     expect(container.textContent).toContain('eip155:8453')
     expect(container.textContent).toContain('24 of 20 confirmations')
     expect(container.textContent).toContain('escrow-web3-1')
@@ -3949,254 +2938,6 @@ describe('App operator paths', () => {
     expect(container.textContent).toContain('simulation-dry-run-001')
     expect(container.textContent).toContain('claim.workflow.preflight_child_scope_bounded')
     expect(container.textContent).toContain('live authority claims none')
-  })
-
-  it('renders manifest-bound Agent Web projection evidence without treating external authority as Chio authority', async () => {
-    sessionStorage.clear()
-    window.history.replaceState({}, '', '/?view=proof-room')
-    const agentWebEnvelopeJson = JSON.stringify({
-      schema: 'chio.agent-web-proof-envelope.v1',
-      envelope_id: 'agent-web-envelope-standard-webhooks-valid',
-      transaction_passport_ref: 'passport-agent-web-valid',
-      source_protocol: 'standard-webhooks',
-      source_protocol_version: '2026-06-09',
-      external_subject: 'webhook-delivery-agent-web-valid',
-      external_subject_path: 'external/webhook-delivery.json',
-      external_subject_digest: '0cee872f0435ed63db5f54256fdbeef885effba8dd43e5f82bb0ab870e2f8c71',
-      external_subject_signature_ref: 'v1,5L5d/oR9uJZiOH43WGkTL7Q5Leb+QXd6x9VeYHmLzS4=',
-      projection_manifest_ref: 'projection-standard-webhooks-valid',
-      chio_claim_refs: [
-        'claim.agent_web.external_subject_digest_bound',
-        'claim.agent_web.projection_manifest_bound',
-        'claim.agent_web.unsupported_claims_limited',
-        'claim.agent_web.sidecar_not_native_authority',
-      ],
-      receipt_refs: ['receipt-agent-web-webhook-allow'],
-      agent_web_passport_scope_sha256: 'scope-digest-agent-web-valid',
-      limitations: ['Webhook signature evidence is not Chio capability authority.'],
-    })
-    const agentWebManifestJson = JSON.stringify({
-      schema: 'chio.agent-web.external-projection-manifest.v1',
-      projection_id: 'projection-standard-webhooks-valid',
-      source_protocol: 'standard-webhooks',
-      source_version: '2026-06-09',
-      digest_algorithm: 'sha256',
-      signature_algorithm: 'standard-webhooks',
-      requires_external_signature: true,
-      unsupported_claims: ['claim.external.webhook_signature_is_chio_authority'],
-      copy_limitations: [
-        'Standard Webhooks signatures are external evidence and do not authorize Chio tool execution.',
-      ],
-    })
-    const agentWebEnvelopeDigest = await sha256Hex(agentWebEnvelopeJson)
-    const agentWebManifestDigest = await sha256Hex(agentWebManifestJson)
-    const fetchMock = mockFetch({
-      '/manifest.json': jsonResponse({
-        schema: 'chio.proof-room.bundle.v1',
-        bundle_id: 'proof-room-agent-web-interop',
-        fixture_id: 'agent-web-interop',
-        verifier_report_ref: {
-          path: 'verifier/report.json',
-          sha256: 'agent-web-verifier-digest',
-          schema: 'chio.transaction.verifier-report.v1',
-        },
-        artifacts: [
-          {
-            path: 'standard-webhooks-envelope.json',
-            sha256: agentWebEnvelopeDigest,
-            schema: 'chio.agent-web-proof-envelope.v1',
-            renderer_hint: 'agent-web-proof-envelope',
-            participates_in_primary_verdict: true,
-          },
-          {
-            path: 'standard-webhooks-manifest.json',
-            sha256: agentWebManifestDigest,
-            schema: 'chio.agent-web.external-projection-manifest.v1',
-            renderer_hint: 'agent-web-projection-manifest',
-            participates_in_primary_verdict: true,
-          },
-        ],
-        claims: [
-          {
-            claim_id: 'claim.agent_web.external_subject_digest_bound',
-            required_artifacts: ['standard-webhooks-envelope.json'],
-            result: 'verified',
-          },
-          {
-            claim_id: 'claim.agent_web.unsupported_claims_limited',
-            required_artifacts: ['standard-webhooks-manifest.json'],
-            result: 'verified',
-          },
-        ],
-        negative_cases: [],
-      }),
-      '/ui/proof-room-static/load-report.json': jsonResponse({
-        schema: 'chio.proof-room.verifier-report.v1',
-        verdict: 'verified',
-        bundle_id: 'proof-room-agent-web-interop',
-        fixture_id: 'agent-web-interop',
-        source_verifier_report_ref: {
-          path: 'verifier/report.json',
-          sha256: 'agent-web-verifier-digest',
-          schema: 'chio.transaction.verifier-report.v1',
-        },
-        ui_verdict_source: 'verifier_report_ref',
-        rendered_claims: [
-          {
-            claim_id: 'claim.agent_web.external_subject_digest_bound',
-            source: 'standard-webhooks-envelope.json',
-            verdict: 'verified',
-          },
-          {
-            claim_id: 'claim.agent_web.unsupported_claims_limited',
-            source: 'standard-webhooks-manifest.json',
-            verdict: 'verified',
-          },
-        ],
-      }),
-      '/verifier/report.json': jsonResponse({
-        schema: 'chio.transaction.verifier-report.v1',
-        id: 'verifier-report-agent-web-interop',
-        verdict: 'verified',
-        verified_claims: [
-          'claim.agent_web.external_subject_digest_bound',
-          'claim.agent_web.unsupported_claims_limited',
-        ],
-      }),
-      '/standard-webhooks-envelope.json': {
-        ok: true,
-        text: async () => agentWebEnvelopeJson,
-        json: async () => JSON.parse(agentWebEnvelopeJson),
-      },
-      '/standard-webhooks-manifest.json': {
-        ok: true,
-        text: async () => agentWebManifestJson,
-        json: async () => JSON.parse(agentWebManifestJson),
-      },
-      '/proof-room-fixture-catalog.json': jsonResponse(
-        {},
-        { ok: false, status: 404, statusText: 'Not Found' },
-      ),
-    })
-
-    const container = await renderIntoDocument(<App />)
-    await waitForText(container, 'agent-web-envelope-standard-webhooks-valid')
-
-    expect(fetchMock).toHaveBeenCalledWith('/standard-webhooks-envelope.json')
-    expect(fetchMock).toHaveBeenCalledWith('/standard-webhooks-manifest.json')
-    expect(container.textContent).toContain('Agent Web')
-    expect(container.textContent).toContain('standard-webhooks')
-    expect(container.textContent).toContain('webhook-delivery-agent-web-valid')
-    expect(container.textContent).toContain('external/webhook-delivery.json')
-    expect(container.textContent).toContain('receipt-agent-web-webhook-allow')
-    expect(container.textContent).toContain('claim.external.webhook_signature_is_chio_authority')
-    expect(container.textContent).toContain('Webhook signature evidence is not Chio capability authority.')
-    expect(container.textContent).toContain(
-      'Standard Webhooks signatures are external evidence and do not authorize Chio tool execution.',
-    )
-  })
-
-  it('rejects served Agent Web projection manifests with unsupported schema', async () => {
-    sessionStorage.clear()
-    window.history.replaceState({}, '', '/?view=proof-room')
-    const agentWebEnvelopeJson = JSON.stringify({
-      schema: 'chio.agent-web-proof-envelope.v1',
-      envelope_id: 'agent-web-envelope-mcp-invalid-projection',
-      transaction_passport_ref: 'passport-agent-web-valid',
-      source_protocol: 'mcp',
-      source_protocol_version: '2025-06-18',
-      external_subject: 'mcp-tool-call',
-      external_subject_path: 'external/mcp-tool-call.json',
-      external_subject_digest: 'd91d74b44948a99bde89aac37a2caf720c88026c337a2f5e3be2a759a5d2c117',
-      projection_manifest_ref: 'projection-mcp-invalid',
-      chio_claim_refs: ['claim.agent_web.external_subject_digest_bound'],
-      receipt_refs: ['receipt-agent-web-mcp-allow'],
-      agent_web_passport_scope_sha256: 'scope-digest-agent-web-valid',
-      limitations: ['MCP tool calls are external evidence, not Chio capability authority.'],
-    })
-    const agentWebManifestJson = JSON.stringify({
-      schema: 'chio.agent-web.unregistered-projection-manifest.v1',
-      projection_id: 'projection-mcp-invalid',
-      source_protocol: 'mcp',
-      source_version: '2025-06-18',
-      unsupported_claims: ['claim.external.mcp_tool_call_is_chio_authority'],
-    })
-    const agentWebEnvelopeDigest = await sha256Hex(agentWebEnvelopeJson)
-    const agentWebManifestDigest = await sha256Hex(agentWebManifestJson)
-    mockFetch({
-      '/manifest.json': jsonResponse({
-        schema: 'chio.proof-room.bundle.v1',
-        bundle_id: 'proof-room-agent-web-schema-boundary',
-        fixture_id: 'agent-web-schema-boundary',
-        verifier_report_ref: {
-          path: 'verifier/report.json',
-          sha256: 'agent-web-verifier-digest',
-          schema: 'chio.transaction.verifier-report.v1',
-        },
-        artifacts: [
-          {
-            path: 'mcp-envelope.json',
-            sha256: agentWebEnvelopeDigest,
-            schema: 'chio.agent-web-proof-envelope.v1',
-            renderer_hint: 'agent-web-proof-envelope',
-            participates_in_primary_verdict: true,
-          },
-          {
-            path: 'mcp-manifest.json',
-            sha256: agentWebManifestDigest,
-            schema: 'chio.agent-web.external-projection-manifest.v1',
-            renderer_hint: 'agent-web-projection-manifest',
-            participates_in_primary_verdict: true,
-          },
-        ],
-        claims: [
-          {
-            claim_id: 'claim.agent_web.external_subject_digest_bound',
-            required_artifacts: ['mcp-envelope.json'],
-            result: 'verified',
-          },
-        ],
-        negative_cases: [],
-      }),
-      '/ui/proof-room-static/load-report.json': jsonResponse({
-        schema: 'chio.proof-room.verifier-report.v1',
-        verdict: 'verified',
-        bundle_id: 'proof-room-agent-web-schema-boundary',
-        fixture_id: 'agent-web-schema-boundary',
-        source_verifier_report_ref: {
-          path: 'verifier/report.json',
-          sha256: 'agent-web-verifier-digest',
-          schema: 'chio.transaction.verifier-report.v1',
-        },
-        ui_verdict_source: 'verifier_report_ref',
-        rendered_claims: [
-          {
-            claim_id: 'claim.agent_web.external_subject_digest_bound',
-            source: 'mcp-envelope.json',
-            verdict: 'verified',
-          },
-        ],
-      }),
-      '/verifier/report.json': jsonResponse({
-        schema: 'chio.transaction.verifier-report.v1',
-        id: 'verifier-report-agent-web-schema-boundary',
-        verdict: 'verified',
-        verified_claims: ['claim.agent_web.external_subject_digest_bound'],
-      }),
-      '/mcp-envelope.json': textResponse(agentWebEnvelopeJson),
-      '/mcp-manifest.json': textResponse(agentWebManifestJson),
-      '/proof-room-fixture-catalog.json': jsonResponse(null, {
-        ok: false,
-        status: 404,
-        statusText: 'Not Found',
-      }),
-    })
-
-    const container = await renderIntoDocument(<App />)
-    await waitForText(container, 'Proof Room load failed')
-
-    expect(container.textContent).toContain('served Agent Web projection manifest has unsupported schema')
-    expect(container.textContent).not.toContain('agent-web-envelope-mcp-invalid-projection')
   })
 
   it('renders served Proof Room data from the manifest report reference', async () => {
@@ -5578,168 +4319,6 @@ describe('App operator paths', () => {
 
     expect(container.textContent).toContain('uploaded-risk-proof-room')
     expect(container.textContent).toContain('uploaded-risk-receipt')
-    expect(container.textContent).not.toContain('served-proof-room')
-  })
-
-  it('renders selected bundle Agent Web projection evidence from uploaded manifest artifacts', async () => {
-    sessionStorage.clear()
-    window.history.replaceState({}, '', '/?view=proof-room')
-    mockFetch({
-      ...servedProofRoomRoutes('served-proof-room', 'single-call-authority'),
-      '/proof-room-fixture-catalog.json': jsonResponse({}, {
-        ok: false,
-        status: 404,
-        statusText: 'Not Found',
-      }),
-    })
-
-    const container = await renderIntoDocument(<App />)
-    await waitForText(container, 'served-proof-room')
-
-    const input = container.querySelector('input[type="file"]')
-    if (!input) {
-      throw new Error('Proof Room file input missing')
-    }
-
-    const agentWebEnvelopeJson = JSON.stringify({
-      schema: 'chio.agent-web-proof-envelope.v1',
-      envelope_id: 'uploaded-agent-web-envelope',
-      source_protocol: 'mcp',
-      source_protocol_version: '2025-06-18',
-      external_subject: 'uploaded-mcp-tool-call',
-      external_subject_path: 'external/mcp-tool-call.json',
-      external_subject_digest: 'd91d74b44948a99bde89aac37a2caf720c88026c337a2f5e3be2a759a5d2c117',
-      projection_manifest_ref: 'uploaded-mcp-projection',
-      chio_claim_refs: ['claim.agent_web.external_subject_digest_bound'],
-      receipt_refs: ['uploaded-agent-web-receipt'],
-      agent_web_passport_scope_sha256: 'uploaded-agent-web-scope-digest',
-      limitations: ['MCP tool calls are external evidence, not Chio capability authority.'],
-    })
-    const agentWebManifestJson = JSON.stringify({
-      schema: 'chio.agent-web.external-projection-manifest.v1',
-      projection_id: 'uploaded-mcp-projection',
-      source_protocol: 'mcp',
-      source_version: '2025-06-18',
-      digest_algorithm: 'sha256',
-      unsupported_claims: ['claim.external.mcp_tool_call_is_chio_authority'],
-      copy_limitations: ['MCP authority claims must remain unsupported unless Chio limits them.'],
-    })
-    const agentWebEnvelopeDigest = await sha256Hex(agentWebEnvelopeJson)
-    const agentWebManifestDigest = await sha256Hex(agentWebManifestJson)
-    const verifierReportJson = JSON.stringify({
-      schema: 'chio.transaction.verifier-report.v1',
-      id: 'uploaded-agent-web-verifier-report',
-      verdict: 'verified',
-      passport_id: 'uploaded-agent-web-passport',
-      passport_path: 'transaction-passport.json',
-      evidence_graph_path: 'evidence-graph.json',
-      verifier_policy_path: 'verifier-policy.json',
-      verified_claims: ['claim.agent_web.external_subject_digest_bound'],
-    })
-    const verifierReportDigest = await sha256Hex(verifierReportJson)
-    const loadReportJson = JSON.stringify({
-      schema: 'chio.proof-room.verifier-report.v1',
-      verdict: 'verified',
-      bundle_id: 'uploaded-agent-web-proof-room',
-      fixture_id: 'uploaded-agent-web-fixture',
-      source_verifier_report_ref: {
-        path: 'verifier/report.json',
-        sha256: verifierReportDigest,
-        schema: 'chio.transaction.verifier-report.v1',
-      },
-      ui_verdict_source: 'verifier_report_ref',
-      rendered_claims: [
-        {
-          claim_id: 'claim.agent_web.external_subject_digest_bound',
-          source: 'mcp-envelope.json',
-          verdict: 'verified',
-        },
-      ],
-    })
-    const manifestJson = JSON.stringify({
-      schema: 'chio.proof-room.bundle.v1',
-      bundle_id: 'uploaded-agent-web-proof-room',
-      fixture_id: 'uploaded-agent-web-fixture',
-      verifier_report_ref: {
-        path: 'verifier/report.json',
-        sha256: verifierReportDigest,
-        schema: 'chio.transaction.verifier-report.v1',
-      },
-      signature: {
-        kind: 'detached-dsse',
-        signature_ref: 'bundle-signature.dsse.json',
-      },
-      artifacts: [
-        {
-          path: 'mcp-envelope.json',
-          sha256: agentWebEnvelopeDigest,
-          schema: 'chio.agent-web-proof-envelope.v1',
-          renderer_hint: 'agent-web-proof-envelope',
-        },
-        {
-          path: 'mcp-manifest.json',
-          sha256: agentWebManifestDigest,
-          schema: 'chio.agent-web.external-projection-manifest.v1',
-          renderer_hint: 'agent-web-projection-manifest',
-        },
-      ],
-      claims: [
-        {
-          claim_id: 'claim.agent_web.external_subject_digest_bound',
-          required_artifacts: ['mcp-envelope.json'],
-          result: 'verified',
-        },
-      ],
-      negative_cases: [],
-    })
-    const manifest = uploadedJsonFile(manifestJson, 'manifest.json')
-    const signature = await signedProofRoomManifestFile(manifestJson)
-    const loadReport = new File(
-      [loadReportJson],
-      'ui/proof-room-static/load-report.json',
-      { type: 'application/json' },
-    )
-    const verifierReport = new File(
-      [verifierReportJson],
-      'verifier/report.json',
-      { type: 'application/json' },
-    )
-    const agentWebEnvelope = new File(
-      [agentWebEnvelopeJson],
-      'mcp-envelope.json',
-      { type: 'application/json' },
-    )
-    const agentWebManifest = new File(
-      [agentWebManifestJson],
-      'mcp-manifest.json',
-      { type: 'application/json' },
-    )
-    const [transactionPassport, evidenceGraph, verifierPolicy] = selectedVerifierRootFiles()
-
-    await act(async () => {
-      Object.defineProperty(input, 'files', {
-        value: [
-          manifest,
-          signature,
-          loadReport,
-          verifierReport,
-          agentWebEnvelope,
-          agentWebManifest,
-          transactionPassport,
-          evidenceGraph,
-          verifierPolicy,
-        ],
-        configurable: true,
-      })
-      input.dispatchEvent(new Event('change', { bubbles: true }))
-    })
-
-    await waitForText(container, 'uploaded-agent-web-envelope')
-
-    expect(container.textContent).toContain('uploaded-agent-web-proof-room')
-    expect(container.textContent).toContain('uploaded-agent-web-receipt')
-    expect(container.textContent).toContain('claim.external.mcp_tool_call_is_chio_authority')
-    expect(container.textContent).toContain('MCP authority claims must remain unsupported unless Chio limits them.')
     expect(container.textContent).not.toContain('served-proof-room')
   })
 

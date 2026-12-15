@@ -23,7 +23,7 @@ pub(crate) fn sign_terminal_receipt(mut receipt: serde_json::Value) -> serde_jso
     receipt_object.remove("signature");
     receipt_object.insert(
         "kernel_key".to_string(),
-        serde_json::Value::String(keypair.public_key().to_hex()),
+        serde_json::Value::String(keypair.public_key().to_text()),
     );
     let signature = keypair
         .sign_wrapped(
@@ -32,6 +32,6 @@ pub(crate) fn sign_terminal_receipt(mut receipt: serde_json::Value) -> serde_jso
                 .test_expect("canonical signing body"),
         )
         .test_expect("terminal receipt signs");
-    receipt["signature"] = serde_json::Value::String(signature.to_hex());
+    receipt["signature"] = serde_json::Value::String(signature.to_text());
     receipt
 }
