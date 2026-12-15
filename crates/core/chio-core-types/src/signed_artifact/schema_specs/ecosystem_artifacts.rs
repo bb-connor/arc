@@ -595,10 +595,6 @@ pub(super) const SCHEMAS: &[SignedArtifactSchemaSpec] = &[
         "hosted_principal_replication_event",
     ),
     signing_wrapper(
-        "chio.finding.hosted-replication-check.v1",
-        "hosted_replication_check",
-    ),
-    signing_wrapper(
         "chio.finding.hosted-authority-transition.v1",
         "hosted_authority_transition",
     ),

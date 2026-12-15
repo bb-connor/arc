@@ -882,12 +882,6 @@ fn finding_family_schema_registry_parity_is_bidirectional() {
             "spec/schemas/chio-wire/v1/finding/hosted-quota-alert.schema.json",
         ),
         (
-            "chio.finding.hosted-replication-check.v1",
-            "hosted_replication_check",
-            "signing-wrapper-v2",
-            "spec/schemas/chio-wire/v1/finding/hosted-replication-check.schema.json",
-        ),
-        (
             "chio.finding.hosted-replication-event.v1",
             "hosted_replication_event",
             "signing-wrapper-v2",

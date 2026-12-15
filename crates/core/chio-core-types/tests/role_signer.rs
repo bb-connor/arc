@@ -1731,9 +1731,9 @@ fn role_rows_and_lists_partition_the_registry() {
             unsigned.len(),
             sealed.len()
         ),
-        (279, 2, 0, 64, 49, 2)
+        (279, 2, 0, 63, 49, 2)
     );
-    assert_eq!(registry.len(), 396);
+    assert_eq!(registry.len(), 395);
 }
 
 #[test]
