@@ -407,9 +407,11 @@ fn revoke_remote_certification(
     serde_json::from_slice(&output.stdout).expect("parse remote revoke output")
 }
 
-fn issue_local_liability_provider(
-    receipt_db_path: &Path,
-    authority_db_path: &Path,
+/// Issue the fixture liability provider through the running trust service,
+/// the only signer of liability exports.
+fn issue_liability_provider(
+    base_url: &str,
+    service_token: &str,
     provider_id: &str,
 ) -> serde_json::Value {
     let provider_file = unique_path("chio-generic-listing-provider", ".json");
@@ -449,10 +451,10 @@ fn issue_local_liability_provider(
         .current_dir(workspace_root())
         .args([
             "--json",
-            "--receipt-db",
-            receipt_db_path.to_str().expect("receipt db path"),
-            "--authority-db",
-            authority_db_path.to_str().expect("authority db path"),
+            "--control-url",
+            base_url,
+            "--control-token",
+            service_token,
             "trust",
             "liability-provider",
             "issue",
@@ -1949,7 +1951,6 @@ fn certify_public_generic_registry_namespace_and_listings_project_current_actor_
         tool_server_id,
         Some("Generic Listing Server"),
     );
-    issue_local_liability_provider(&receipt_db_path, &authority_db_path, provider_id);
 
     let listen = reserve_listen_addr();
     let base_url = format!("http://{listen}");
@@ -1963,6 +1964,7 @@ fn certify_public_generic_registry_namespace_and_listings_project_current_actor_
     );
     let client = Client::new();
     wait_for_trust_service(&client, &base_url);
+    issue_liability_provider(&base_url, service_token, provider_id);
 
     let publish = publish_remote_certification(&base_url, service_token, &output_path);
     assert_eq!(publish["toolServerId"], tool_server_id);
@@ -2094,7 +2096,6 @@ fn certify_generic_registry_trust_activation_requires_explicit_local_activation_
         tool_server_id,
         Some("Generic Activation Server"),
     );
-    issue_local_liability_provider(&receipt_db_path, &authority_db_path, provider_id);
 
     let listen = reserve_listen_addr();
     let base_url = format!("http://{listen}");
@@ -2108,6 +2109,7 @@ fn certify_generic_registry_trust_activation_requires_explicit_local_activation_
     );
     let client = Client::new();
     wait_for_trust_service(&client, &base_url);
+    issue_liability_provider(&base_url, service_token, provider_id);
 
     let publish = publish_remote_certification(&base_url, service_token, &output_path);
     assert_eq!(publish["toolServerId"], tool_server_id);
@@ -2344,7 +2346,6 @@ fn certify_generic_registry_governance_charters_and_cases_enforce_bounded_open_g
         tool_server_id,
         Some("Generic Governance Server"),
     );
-    issue_local_liability_provider(&receipt_db_path, &authority_db_path, provider_id);
 
     let listen = reserve_listen_addr();
     let base_url = format!("http://{listen}");
@@ -2358,6 +2359,7 @@ fn certify_generic_registry_governance_charters_and_cases_enforce_bounded_open_g
     );
     let client = Client::new();
     wait_for_trust_service(&client, &base_url);
+    issue_liability_provider(&base_url, service_token, provider_id);
 
     let publish = publish_remote_certification(&base_url, service_token, &output_path);
     assert_eq!(publish["toolServerId"], tool_server_id);
@@ -2678,7 +2680,6 @@ fn certify_open_market_fee_schedules_and_slashing_require_explicit_bounded_autho
         tool_server_id,
         Some("Open Market Server"),
     );
-    issue_local_liability_provider(&receipt_db_path, &authority_db_path, provider_id);
 
     let listen = reserve_listen_addr();
     let base_url = format!("http://{listen}");
@@ -2692,6 +2693,7 @@ fn certify_open_market_fee_schedules_and_slashing_require_explicit_bounded_autho
     );
     let client = Client::new();
     wait_for_trust_service(&client, &base_url);
+    issue_liability_provider(&base_url, service_token, provider_id);
 
     let publish = publish_remote_certification(&base_url, service_token, &output_path);
     assert_eq!(publish["toolServerId"], tool_server_id);
@@ -3091,7 +3093,6 @@ fn certify_adversarial_multi_operator_open_market_preserves_visibility_without_t
         tool_server_id,
         Some("Adversarial Open Market Server"),
     );
-    issue_local_liability_provider(&receipt_db_path, &authority_db_path, provider_id);
 
     let listen = reserve_listen_addr();
     let base_url = format!("http://{listen}");
@@ -3105,6 +3106,7 @@ fn certify_adversarial_multi_operator_open_market_preserves_visibility_without_t
     );
     let client = Client::new();
     wait_for_trust_service(&client, &base_url);
+    issue_liability_provider(&base_url, service_token, provider_id);
 
     let publish = publish_remote_certification(&base_url, service_token, &output_path);
     assert_eq!(publish["toolServerId"], tool_server_id);

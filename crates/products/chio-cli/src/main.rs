@@ -216,8 +216,7 @@ mod runtime_cli;
 pub(crate) use runtime_cli::{
     cmd_api_protect, cmd_check, cmd_mcp_serve, cmd_mcp_serve_http, cmd_run, cmd_start,
     cmd_trust_revoke, cmd_trust_serve, cmd_trust_status, load_roster_policy,
-    parse_capital_authority_keys, require_federation_identity_keys,
-    require_local_capital_authority, require_receipt_db_path,
+    parse_capital_authority_keys, require_federation_identity_keys, require_receipt_db_path,
 };
 #[path = "cli/runtime/trust_reports.rs"]
 mod runtime_trust_reports;
@@ -247,7 +246,8 @@ pub(crate) use trust_commands_cli::{
     cmd_trust_underwriting_appeal_resolve, cmd_trust_underwriting_decision_evaluate,
     cmd_trust_underwriting_decision_issue, cmd_trust_underwriting_decision_list,
     cmd_trust_underwriting_decision_simulate, cmd_trust_underwriting_input_export,
-    load_credit_bonded_execution_control_policy, load_json_or_yaml, parse_credit_bond_disposition,
+    load_credit_bonded_execution_control_policy, load_json_or_yaml,
+    local_export_requires_trust_service, parse_credit_bond_disposition,
     parse_credit_bond_lifecycle_state, parse_credit_facility_disposition,
     parse_credit_facility_lifecycle_state, parse_credit_loss_lifecycle_event_kind,
     parse_governed_autonomy_tier, parse_runtime_assurance_tier, BudgetQueryBackend,

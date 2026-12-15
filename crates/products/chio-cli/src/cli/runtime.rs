@@ -1614,15 +1614,6 @@ pub(crate) fn require_federation_identity_keys(
     })
 }
 
-/// Local capital issuance requires at least one `--capital-authority-key`.
-pub(crate) fn require_local_capital_authority(
-    keys: &[String],
-) -> Result<chio_kernel::TrustedCapitalAuthority, CliError> {
-    parse_capital_authority_keys(keys)?.ok_or_else(|| {
-        CliError::cli_other_error(chio_kernel::CapitalAuthorityTrustError::Unconfigured.to_string())
-    })
-}
-
 pub(crate) fn cmd_trust_serve(
     transport: chio_http_serve::ServerTransportConfig,
     listen: SocketAddr,

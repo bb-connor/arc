@@ -32,31 +32,22 @@ pub(crate) fn load_runtime_attestation_import_policy(
 
 pub(crate) fn cmd_trust_runtime_attestation_appraisal_export(
     input_path: &Path,
-    policy_file: Option<&Path>,
     json_output: bool,
-    authority_seed_path: Option<&Path>,
-    authority_db_path: Option<&Path>,
     control_url: Option<&str>,
     control_token: Option<&str>,
 ) -> Result<(), CliError> {
+    let Some(url) = control_url else {
+        return Err(crate::local_export_requires_trust_service(
+            "runtime attestation appraisal export",
+        ));
+    };
     let evidence = load_runtime_attestation_evidence(input_path)?;
-    let report = if let Some(url) = control_url {
+    let report = {
         let token = require_control_token(control_token)?;
         trust_control::service_runtime::client::build_client(url, token)?
             .runtime_attestation_appraisal(&RuntimeAttestationAppraisalRequest {
                 runtime_attestation: evidence,
             })?
-    } else {
-        let runtime_assurance_policy = policy_file
-            .map(load_policy)
-            .transpose()?
-            .and_then(|loaded| loaded.runtime_assurance_policy);
-        trust_control::reports::build_signed_runtime_attestation_appraisal_report(
-            authority_seed_path,
-            authority_db_path,
-            runtime_assurance_policy.as_ref(),
-            &evidence,
-        )?
     };
 
     if json_output {
@@ -104,15 +95,17 @@ pub(crate) fn cmd_trust_runtime_attestation_appraisal_export(
 pub(crate) fn cmd_trust_runtime_attestation_appraisal_result_export(
     issuer: &str,
     input_path: &Path,
-    policy_file: Option<&Path>,
     json_output: bool,
-    authority_seed_path: Option<&Path>,
-    authority_db_path: Option<&Path>,
     control_url: Option<&str>,
     control_token: Option<&str>,
 ) -> Result<(), CliError> {
+    let Some(url) = control_url else {
+        return Err(crate::local_export_requires_trust_service(
+            "runtime attestation appraisal result export",
+        ));
+    };
     let evidence = load_runtime_attestation_evidence(input_path)?;
-    let result = if let Some(url) = control_url {
+    let result = {
         let token = require_control_token(control_token)?;
         trust_control::service_runtime::client::build_client(url, token)?
             .runtime_attestation_appraisal_result(
@@ -121,20 +114,6 @@ pub(crate) fn cmd_trust_runtime_attestation_appraisal_result_export(
                     runtime_attestation: evidence,
                 },
             )?
-    } else {
-        let runtime_assurance_policy = policy_file
-            .map(load_policy)
-            .transpose()?
-            .and_then(|loaded| loaded.runtime_assurance_policy);
-        trust_control::reports::build_signed_runtime_attestation_appraisal_result(
-            authority_seed_path,
-            authority_db_path,
-            runtime_assurance_policy.as_ref(),
-            &RuntimeAttestationAppraisalResultExportRequest {
-                issuer: issuer.to_string(),
-                runtime_attestation: evidence,
-            },
-        )?
     };
 
     if json_output {
