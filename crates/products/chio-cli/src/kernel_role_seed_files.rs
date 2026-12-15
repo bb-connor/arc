@@ -52,7 +52,38 @@ pub(crate) struct KernelRoleSeedFiles {
         value_parser = parse_trusted_pk1
     )]
     pub(crate) capability_key: Option<PublicKey>,
+
+    /// The kernel's Checkpoint role seed file. Required by commands that
+    /// checkpoint the receipt log.
+    #[arg(long = "kernel-checkpoint-seed-file", value_name = "FILE")]
+    pub(crate) checkpoint_seed_file: Option<PathBuf>,
+
+    /// The kernel's enrolled Checkpoint key in pk1. text.
+    #[arg(
+        long = "kernel-checkpoint-key",
+        value_name = "PK1_PUBLIC_KEY",
+        value_parser = parse_trusted_pk1
+    )]
+    pub(crate) checkpoint_key: Option<PublicKey>,
+
+    /// The kernel's Swarm role seed file. Required when swarm admission is on.
+    #[arg(long = "kernel-swarm-seed-file", value_name = "FILE")]
+    pub(crate) swarm_seed_file: Option<PathBuf>,
+
+    /// The kernel's enrolled Swarm key in pk1. text.
+    #[arg(
+        long = "kernel-swarm-key",
+        value_name = "PK1_PUBLIC_KEY",
+        value_parser = parse_trusted_pk1
+    )]
+    pub(crate) swarm_key: Option<PublicKey>,
 }
+
+/// Refusal when a checkpointing command has no Checkpoint role pair.
+pub(crate) const KERNEL_CHECKPOINT_ROLE_REQUIRED: &str = "KERNEL_CHECKPOINT_ROLE_REQUIRED";
+
+/// Refusal when swarm admission is on without a Swarm role pair.
+pub(crate) const KERNEL_SWARM_ROLE_REQUIRED: &str = "KERNEL_SWARM_ROLE_REQUIRED";
 
 /// One role's file and enrolled key, both required.
 struct RoleSlot<'a> {
@@ -69,6 +100,53 @@ impl KernelRoleSeedFiles {
             || self.receipt_key.is_some()
             || self.dispatch_key.is_some()
             || self.capability_key.is_some()
+            || self.checkpoint_seed_file.is_some()
+            || self.checkpoint_key.is_some()
+            || self.swarm_seed_file.is_some()
+            || self.swarm_key.is_some()
+    }
+
+    /// One optional role pair as a pinned signer. Absent means the named
+    /// refusal; a half-supplied pair is refused the same way.
+    fn optional_signer(
+        file: Option<&PathBuf>,
+        key: Option<&PublicKey>,
+        role: AuthorityRole,
+        refusal: &str,
+        purpose: &str,
+    ) -> Result<RoleSigner, CliError> {
+        let flag = role.as_str();
+        let (Some(file), Some(key)) = (file, key) else {
+            return Err(CliError::policy_error(format!(
+                "{refusal}: {purpose} requires --kernel-{flag}-seed-file and --kernel-{flag}-key"
+            )));
+        };
+        let enrolled = DisjointRoleKeys::from_pins([(role, key.clone())])?;
+        load_pinned_role_seed_file(file, role, key, &enrolled)
+    }
+
+    /// The kernel's Checkpoint signer. Refuses with
+    /// KERNEL_CHECKPOINT_ROLE_REQUIRED when the pair is absent.
+    pub(crate) fn checkpoint_signer(&self, purpose: &str) -> Result<RoleSigner, CliError> {
+        Self::optional_signer(
+            self.checkpoint_seed_file.as_ref(),
+            self.checkpoint_key.as_ref(),
+            AuthorityRole::Checkpoint,
+            KERNEL_CHECKPOINT_ROLE_REQUIRED,
+            purpose,
+        )
+    }
+
+    /// The kernel's Swarm signer. Refuses with KERNEL_SWARM_ROLE_REQUIRED
+    /// when the pair is absent.
+    pub(crate) fn swarm_signer(&self, purpose: &str) -> Result<RoleSigner, CliError> {
+        Self::optional_signer(
+            self.swarm_seed_file.as_ref(),
+            self.swarm_key.as_ref(),
+            AuthorityRole::Swarm,
+            KERNEL_SWARM_ROLE_REQUIRED,
+            purpose,
+        )
     }
 
     fn slot<'a>(
@@ -211,5 +289,52 @@ impl KernelRoleSeedFiles {
             dispatch: dispatch.key.clone(),
             capability: capability.key.clone(),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn refusal(refusal: &str, flag: &str, purpose: &str) -> String {
+        CliError::policy_error(format!(
+            "{refusal}: {purpose} requires --kernel-{flag}-seed-file and --kernel-{flag}-key"
+        ))
+        .to_string()
+    }
+
+    #[test]
+    fn checkpointing_without_the_checkpoint_pair_refuses_with_the_named_error() {
+        let purpose = "receipt checkpointing";
+        let Err(error) = KernelRoleSeedFiles::default().checkpoint_signer(purpose) else {
+            panic!("checkpointing ran without a Checkpoint role file");
+        };
+        assert_eq!(
+            error.to_string(),
+            refusal(KERNEL_CHECKPOINT_ROLE_REQUIRED, "checkpoint", purpose)
+        );
+        let half = KernelRoleSeedFiles {
+            checkpoint_seed_file: Some(PathBuf::from("checkpoint.seed")),
+            ..KernelRoleSeedFiles::default()
+        };
+        let Err(error) = half.checkpoint_signer(purpose) else {
+            panic!("a half-supplied Checkpoint pair was accepted");
+        };
+        assert_eq!(
+            error.to_string(),
+            refusal(KERNEL_CHECKPOINT_ROLE_REQUIRED, "checkpoint", purpose)
+        );
+    }
+
+    #[test]
+    fn swarm_admission_without_the_swarm_pair_refuses_with_the_named_error() {
+        let purpose = "swarm admission";
+        let Err(error) = KernelRoleSeedFiles::default().swarm_signer(purpose) else {
+            panic!("swarm admission ran without a Swarm role file");
+        };
+        assert_eq!(
+            error.to_string(),
+            refusal(KERNEL_SWARM_ROLE_REQUIRED, "swarm", purpose)
+        );
     }
 }
