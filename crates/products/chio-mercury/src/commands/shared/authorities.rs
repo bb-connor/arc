@@ -185,7 +185,7 @@ impl MercuryAuthorities {
 #[allow(clippy::expect_used)]
 pub(crate) mod tests {
     use super::*;
-    use chio_core::crypto::Keypair;
+    use chio_core::crypto::{Keypair, RoleKeyResolver};
 
     pub(crate) const CAPABILITY: u8 = 31;
     pub(crate) const SUBJECT: u8 = 32;
