@@ -103,6 +103,7 @@ fn service_clock_recovery_keeps_kernel_and_nonce_expiry_consistent(
     )?;
     kernel.set_receipt_store(Box::new(chio_store_sqlite::SqliteReceiptStore::open(
         directory.path().join("receipts.db"),
+        crate::proxy::test_custody::signers().receipt_trust()?,
     )?))?;
     let subject = chio_core_types::Keypair::from_seed(&[18; 32]).public_key();
     let capability = kernel.issue_capability(

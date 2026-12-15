@@ -5,10 +5,12 @@
 
 mod kinds;
 
+use chio_test_support::ctx::TestUnwrap as _;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
+use crate::jws_algorithm::JwsAlgorithm;
 use crate::root_exchange::OAuthErrorCode;
 use crate::root_exchange::{
     jws::{CompactJws, VerifyingKey},
@@ -26,7 +28,7 @@ use chio_core::capability::token::CapabilityToken;
 use chio_core::crypto::{Keypair, PublicKey};
 use chio_core::rng::{Rng, RngError};
 use chio_core::root_authority::{
-    check_root_consistency, ClaimValue, EnterpriseProviderIdentity, HolderClass, Jwk, JwsAlgorithm,
+    check_root_consistency, ClaimValue, EnterpriseProviderIdentity, HolderClass, Jwk,
     LoadedRootPolicy, RootConsistencyInput, RootPolicy, Sha256Digest,
 };
 use chio_core::{canonical_json_bytes, sha256};
@@ -61,13 +63,21 @@ fn exchange_keypair() -> Keypair {
     Keypair::from_seed(&[2; 32])
 }
 
+/// The exchange key as the Capability signer that signs prepared roots.
+fn exchange_signer() -> chio_core::crypto::RoleSigner {
+    chio_core::crypto::RoleSigner::new(
+        chio_core::crypto::AuthorityRole::Capability,
+        std::sync::Arc::new(exchange_keypair()),
+    )
+}
+
 fn policy_keypair() -> Keypair {
     Keypair::from_seed(&[1; 32])
 }
 
 fn idp_jwk(kid: &str) -> Value {
-    json!({ "kid": kid, "kty": "OKP", "crv": "Ed25519", "alg": "EdDSA", "use": "sig",
-            "x": b64(&idp_keypair().public_key_bytes()) })
+    json!({ "kid": kid, "kty": "AKP", "alg": "ML-DSA-87", "use": "sig",
+            "pub": b64(idp_keypair().public_key().as_bytes()) })
 }
 
 fn client_jwk() -> Value {
@@ -89,7 +99,8 @@ fn compact(header: &Value, claims: &Value, sign: impl Fn(&[u8]) -> Vec<u8>) -> S
 fn idp_sign(input: &[u8]) -> Vec<u8> {
     idp_keypair()
         .sign_exempt(chio_core::crypto::ExemptFormat::JwsSigningInput, input)
-        .to_bytes()
+        .test_unwrap("sign JWS")
+        .as_bytes()
         .to_vec()
 }
 
@@ -99,7 +110,7 @@ fn client_sign(input: &[u8]) -> Vec<u8> {
 }
 
 fn id_jag_header() -> Value {
-    json!({ "alg": "EdDSA", "kid": IDP_KID, "typ": "oauth-id-jag+jwt" })
+    json!({ "alg": "ML-DSA-87", "kid": IDP_KID, "typ": "oauth-id-jag+jwt" })
 }
 
 fn id_jag_claims() -> Value {
@@ -180,7 +191,7 @@ fn rule_json(identity_digest: Sha256Digest, ceiling: &ChioScope) -> Value {
             "anchor_kind": "oauth_id_jag",
             "provider_record_id": "acme-okta",
             "provider_identity_digest": identity_digest,
-            "allowed_algs": ["EdDSA"],
+            "allowed_algs": ["ML-DSA-87"],
             "claims": { "client_id": [CLIENT_ID] }
         },
         "idp_scope_projection": {
@@ -212,7 +223,11 @@ fn loaded_policy(identity_digest: Sha256Digest, edit: impl FnOnce(&mut Value)) -
         "disclosure": { "default": "committed" },
         "valid_from": NOW - 1_000,
         "valid_until": NOW + 100_000,
-        "signature": "00".repeat(64)
+        "signature": chio_core::crypto::Signature::from_bytes(
+            &[0; chio_core::crypto::SIGNATURE_LEN]
+        )
+        .test_unwrap("placeholder signature")
+        .to_text()
     });
     edit(&mut value);
     let unsigned: RootPolicy = serde_json::from_value(value).unwrap();
@@ -450,7 +465,7 @@ async fn id_jag_exchange_prepares_a_root_consistent_with_its_anchor() {
     assert_eq!(harness.keys.calls.load(Ordering::SeqCst), 1);
     assert_eq!(prepared.openings().len(), 2);
 
-    let root = CapabilityToken::sign(prepared.body.clone(), &exchange_keypair()).unwrap();
+    let root = CapabilityToken::sign(prepared.body.clone(), &exchange_signer()).unwrap();
     check_root_consistency(RootConsistencyInput {
         root: &root,
         anchor: prepared.anchor(),
@@ -469,7 +484,7 @@ async fn caller_held_root_takes_the_sender_key_as_subject() {
     let sender = Keypair::from_seed(&[9; 32]).public_key();
     let prepared = harness.run_body(&body, Some(&sender), NOW).await.unwrap();
     assert_eq!(prepared.holder(), HolderClass::Caller);
-    assert_eq!(prepared.body.subject, sender);
+    assert_eq!(prepared.body.subject, sender.id());
 }
 
 #[tokio::test]
@@ -777,7 +792,7 @@ async fn requested_scope_narrows_the_root() {
         assert_eq!(granted, tools, "requested {requested:?}");
         let expected_scope = requested.is_none().then_some("crm.read crm.write");
         assert_eq!(prepared.response_scope(), expected_scope);
-        let root = CapabilityToken::sign(prepared.body.clone(), &exchange_keypair()).unwrap();
+        let root = CapabilityToken::sign(prepared.body.clone(), &exchange_signer()).unwrap();
         check_root_consistency(RootConsistencyInput {
             root: &root,
             anchor: prepared.anchor(),
@@ -998,7 +1013,8 @@ async fn forged_id_jag_signature_is_refused() {
     let forged = compact(&id_jag_header(), &id_jag_claims(), |input| {
         Keypair::from_seed(&[12; 32])
             .sign_exempt(chio_core::crypto::ExemptFormat::JwsSigningInput, input)
-            .to_bytes()
+            .test_unwrap("sign JWS")
+            .as_bytes()
             .to_vec()
     });
     let body = jwt_bearer_body(&forged, &client_assertion(&client_assertion_claims()));

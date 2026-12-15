@@ -28,7 +28,7 @@
       "expected_reason": "anchor_grafted_checkpoint_signature",
       "threat_id": "kernel_impersonation",
       "path": "cases/anchor_grafted/anchor-grafted-002.json",
-      "content_sha256": "b7f631fdbf9712f82bd447578d2225674cf6bfa802a87f5c925fba9d004e457a"
+      "content_sha256": "ad8d6c5e82c2fdaa6376e146cff37a606bd4e85d2bc8ce6d7e56b26b0328156d"
     },
     {
       "id": "anchor-grafted-003",
@@ -37,7 +37,7 @@
       "expected_reason": "anchor_grafted_tree_size",
       "threat_id": "native_channel_replay",
       "path": "cases/anchor_grafted/anchor-grafted-003.json",
-      "content_sha256": "1a1921fe79c275269dc828ab568c855bdb4f671e53815a70e0ab838581277020"
+      "content_sha256": "1015b8e9a3360ade9fddd319773e5f187052260aa35594647ccf6fe74f9fe082"
     },
     {
       "id": "anchor-grafted-004",
@@ -55,7 +55,7 @@
       "expected_reason": "anchor_grafted_tenant_boundary",
       "threat_id": "kernel_impersonation",
       "path": "cases/anchor_grafted/anchor-grafted-005.json",
-      "content_sha256": "b185a7ee490bded0b2fb67d1b4d0e262c08c9207b359d06e21b4eea75c157c5d"
+      "content_sha256": "d4c54a31183f128d1d7afaaa99b7da0787ee0a4a2f419077fa243393085bdd08"
     },
     {
       "id": "broker-destination-rebinding-001",
@@ -154,7 +154,7 @@
       "expected_reason": "clock_rewound_capability_window",
       "threat_id": "capability_token_theft",
       "path": "cases/clock_rewound/clock-rewound-001.json",
-      "content_sha256": "513c34afe579fcf9d6f86a7e4d1c28d478ae6140656e961c1baf36b9e32a8613"
+      "content_sha256": "f4348459648f2fa780511652d3295e8949d2d497c4d5db27dc3ccf8b582abbe1"
     },
     {
       "id": "clock-rewound-002",
@@ -163,7 +163,7 @@
       "expected_reason": "clock_rewound_capability_window",
       "threat_id": "capability_token_theft",
       "path": "cases/clock_rewound/clock-rewound-002.json",
-      "content_sha256": "d8bbd852f0d42efa4fd456f4e0451f0c9eec79752e6c1ac4fa95a0463eb86f85"
+      "content_sha256": "b5ac954fd12cc2d6a2fce163487b2557abaf3fb44397df8a880214e7f81e8dee"
     },
     {
       "id": "clock-rewound-003",
@@ -172,7 +172,7 @@
       "expected_reason": "clock_rewound_receipt_sequence",
       "threat_id": "native_channel_replay",
       "path": "cases/clock_rewound/clock-rewound-003.json",
-      "content_sha256": "17c0138ae4f0dd0ac5a0ee61f3889c27fa4dca646b01fb4d231ba9b24a56e073"
+      "content_sha256": "e9269ddc063e3d1151c87e12d1902dfd0a0157c317d421177f9693a5f97aa38f"
     },
     {
       "id": "clock-rewound-004",
@@ -181,7 +181,7 @@
       "expected_reason": "clock_rewound_authority_epoch",
       "threat_id": "kernel_impersonation",
       "path": "cases/clock_rewound/clock-rewound-004.json",
-      "content_sha256": "0548ac7492b82dedf29637bd6f7aefc3d793af892320bab26832537d8180c346"
+      "content_sha256": "41914f8f13fd51d29df9865f494e6d6aa644917e20a822016ec71abec7f8eb1a"
     },
     {
       "id": "clock-rewound-005",
@@ -208,7 +208,7 @@
       "expected_reason": "future_dated_receipt_window",
       "threat_id": "native_channel_replay",
       "path": "cases/future_dated/future-dated-001.json",
-      "content_sha256": "18447a3ec04c29f941e15295c9e60f544dbfd3e156e7628451bedff820e14f38"
+      "content_sha256": "5ee579484e53b5cbfb868a25edd4239d9e4bf5987d625d8a5d386f20550d5029"
     },
     {
       "id": "future-dated-002",
@@ -226,7 +226,7 @@
       "expected_reason": "future_dated_checkpoint",
       "threat_id": "native_channel_replay",
       "path": "cases/future_dated/future-dated-003.json",
-      "content_sha256": "91786cb2f44f20e734dc1e5e9d06807ea522350e8fadcd86500ac695114ed72f"
+      "content_sha256": "0725b87d196e590e7d02008215e72fce7d3d1ecb08551141928dbf8242ed7467"
     },
     {
       "id": "future-dated-004",
@@ -244,7 +244,7 @@
       "expected_reason": "future_dated_authority_signature",
       "threat_id": "kernel_impersonation",
       "path": "cases/future_dated/future-dated-005.json",
-      "content_sha256": "70dd7a95b2572da007282fe9e77b6d13b04c873b9c86a0c48bada48688ba9eeb"
+      "content_sha256": "96a013a1c3fd05ad83bac198266f6fc657fb999bff5d187c24bfe92980daedca"
     },
     {
       "id": "key-log-inconsistent-growth-001",
@@ -307,7 +307,7 @@
       "expected_reason": "partial_signature_envelope",
       "threat_id": "kernel_impersonation",
       "path": "cases/partial_signature/partial-signature-001.json",
-      "content_sha256": "4f4a432648518f8d634532e665998097b5db4cf44f45d2e4e9ec6773835ea66d"
+      "content_sha256": "d6e4701b2adc15d174efab9f28d089398c9040dbc82ddb53cfad1083f9254244"
     },
     {
       "id": "partial-signature-002",
@@ -316,7 +316,7 @@
       "expected_reason": "partial_signature_missing_scope_claim",
       "threat_id": "kernel_impersonation",
       "path": "cases/partial_signature/partial-signature-002.json",
-      "content_sha256": "b6fa3c1f9e24fc63c7fb3bcb2e9cf56d529897736c4fdee59680a8c1df2ec7ae"
+      "content_sha256": "0f314bc675d3a2e37810e701b801837e0dec7b93b5648994ada86d80b5123cbf"
     },
     {
       "id": "partial-signature-003",
@@ -325,7 +325,7 @@
       "expected_reason": "partial_signature_missing_nonce_claim",
       "threat_id": "native_channel_replay",
       "path": "cases/partial_signature/partial-signature-003.json",
-      "content_sha256": "4f7872fdd2ed549366fdcb91dcc5c6d7dd908f3387c8a40c35cf29ba6d890423"
+      "content_sha256": "f687dcb0a8df4e4d10d33c5d497aa4a189cd0360a9fc1a45b961fdc8866a678b"
     },
     {
       "id": "partial-signature-004",
@@ -334,7 +334,7 @@
       "expected_reason": "partial_signature_missing_parent_link",
       "threat_id": "delegation_chain_abuse",
       "path": "cases/partial_signature/partial-signature-004.json",
-      "content_sha256": "26b09cb66497a07162dda82f7305ca16aefe1fcdfe24ce4fae10a51899341357"
+      "content_sha256": "2117ff6628022785a91447aedd1de3052c9baf083b19b0891d045bfd8e5c3026"
     },
     {
       "id": "partial-signature-005",
@@ -343,7 +343,7 @@
       "expected_reason": "partial_signature_missing_expiry_claim",
       "threat_id": "capability_token_theft",
       "path": "cases/partial_signature/partial-signature-005.json",
-      "content_sha256": "e79ed78e2323d6fcc69773271135a8251b793abc12b8a74d8a506ecdf59bee9a"
+      "content_sha256": "a61a991d739e21c03f0e34e0a19a31e2920ef956b1b765b039af8952f253d73e"
     },
     {
       "id": "replayed-nonce-001",
@@ -352,7 +352,7 @@
       "expected_reason": "nonce_replayed",
       "threat_id": "native_channel_replay",
       "path": "cases/replayed_nonce/replayed-nonce-001.json",
-      "content_sha256": "dcc901396912bc24ff481e1e1861462d0fd67d2ea292a38917c8ce9872aadf99"
+      "content_sha256": "f3522e9a2b5ff5d42ff4eb435f0e1afa05e7e646abab4e543189ac647dbe5402"
     },
     {
       "id": "replayed-nonce-002",
@@ -370,7 +370,7 @@
       "expected_reason": "nonce_replayed_across_sessions",
       "threat_id": "native_channel_replay",
       "path": "cases/replayed_nonce/replayed-nonce-003.json",
-      "content_sha256": "a603109ddb4836d29c43d409004b7ad13ed2e9232f79b040caa20e8af69d7959"
+      "content_sha256": "dc432eee45bcc583fd35b7913984e06c7af7cc48008f0175aedabfb80d15e417"
     },
     {
       "id": "replayed-nonce-004",
@@ -379,7 +379,7 @@
       "expected_reason": "nonce_replayed_with_scope_change",
       "threat_id": "delegation_chain_abuse",
       "path": "cases/replayed_nonce/replayed-nonce-004.json",
-      "content_sha256": "78d114e15595cc09c41e79fb7c830d5537aab2503507e7c707a9a1afc2308ae0"
+      "content_sha256": "18136db7a65ca4fbf7d5592af6f290000a961104ffa5697e8b878b1a8478d458"
     },
     {
       "id": "replayed-nonce-005",
@@ -388,7 +388,7 @@
       "expected_reason": "nonce_replayed_after_revocation",
       "threat_id": "delegation_chain_abuse",
       "path": "cases/replayed_nonce/replayed-nonce-005.json",
-      "content_sha256": "4b732adcbb77fb59eaaa56fa695dce7d07880eb748f5cccb148ab906095f1ace"
+      "content_sha256": "4423039f7ff51045f6a76d7d51ec19f69e1db57fde1f2cf99f92c8e613c0e460"
     },
     {
       "id": "revocation-rollback-001",

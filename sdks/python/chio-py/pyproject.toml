@@ -21,7 +21,7 @@ classifiers = [
 ]
 dependencies = [
     "httpx>=0.28,<1",
-    "pure25519>=0.0.1",
+    "cffi>=1.17,<2",
 ]
 
 [project.optional-dependencies]
@@ -40,7 +40,7 @@ Issues = "https://github.com/backbay-labs/chio/issues"
 package-dir = {"" = "src"}
 
 [tool.setuptools.package-data]
-chio = ["py.typed"]
+chio = ["py.typed", "_lib/*"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

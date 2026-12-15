@@ -89,6 +89,9 @@ fn contract(method: &str, path: &str) -> Option<(Mode, usize)> {
         ("PUT", PASSPORT_VERIFIER_POLICY_PATH) => Some((Mode::Signed, 1024 * 1024)),
         ("POST", PASSPORT_CHALLENGES_PATH) => Some((Mode::Signed, 1024 * 1024)),
         ("POST", PASSPORT_CHALLENGE_VERIFY_PATH) => Some((Mode::Signed, 1024 * 1024)),
+        // An unsigned caller request: one pk1 key, a validity window and a
+        // few receipt log URLs fit well inside 64 KiB.
+        ("POST", PASSPORT_CREATE_PATH) => Some((Mode::Document, 64 * 1024)),
         ("POST", PUBLIC_PASSPORT_CHALLENGE_VERIFY_PATH) => Some((Mode::Signed, 1024 * 1024)),
         ("POST", PASSPORT_OID4VP_REQUESTS_PATH) => Some((Mode::Signed, 1024 * 1024)),
         ("POST", REVOCATIONS_PATH) => Some((Mode::Signed, 1024 * 1024)),

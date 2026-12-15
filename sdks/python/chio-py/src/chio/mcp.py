@@ -2,7 +2,7 @@
 
 Every ``tools/call`` result from a Chio edge carries ``_meta.chioEvidence``
 (``chio.mcp.execution-evidence.v1``). This module checks that evidence against
-an operator-pinned kernel key and returns only the output the signed receipt
+operator-pinned kernel Receipt keys and returns only the output the signed receipt
 commits to. The rendered ``content`` and ``structuredContent`` are never
 treated as signed data.
 """
@@ -18,7 +18,7 @@ from .errors import ChioInvariantError
 from .invariants.hashing import sha256_hex_utf8
 from .invariants.json import canonicalize_json
 from .invariants.receipt import verify_receipt
-from .invariants.signing import is_valid_public_key_hex
+from .invariants.signing import TrustedKeys
 
 if TYPE_CHECKING:
     from mcp import ClientSession
@@ -52,7 +52,7 @@ class VerifiedMcpResult:
 def verify_mcp_result(
     result: dict[str, Any],
     *,
-    trusted_signers: list[str],
+    trust: TrustedKeys,
     request_id: str,
     server_id: str,
     tool_name: str,
@@ -80,11 +80,12 @@ def verify_mcp_result(
         if kind == "none" and output is not None:
             raise McpEvidenceError("absent output must be null")
         receipt = evidence["receipt"]
-        report = verify_receipt(receipt, trusted_signers)
-        if not report["ok"]:
+        try:
+            report = verify_receipt(receipt, trust)
+        except ChioInvariantError as error:
             raise McpEvidenceError(
                 "kernel receipt failed integrity or signer verification"
-            )
+            ) from error
         if (
             receipt["receipt_kind"] != "mediated_decision"
             or receipt["boundary_class"] != "prevent"
@@ -139,17 +140,15 @@ class VerifiedMcpSession:
         self,
         session: ClientSession,
         *,
-        trusted_signers: list[str],
+        trust: TrustedKeys,
         server_id: str,
     ) -> None:
-        if not trusted_signers or not all(
-            is_valid_public_key_hex(key) for key in trusted_signers
-        ):
-            raise ValueError("pin at least one valid kernel public key")
+        if not any(role == "receipt" for role, _ in trust.pins):
+            raise ValueError("pin at least one kernel Receipt key")
         if not server_id:
             raise ValueError("server_id is required")
         self.session = session
-        self._trusted_signers = list(trusted_signers)
+        self._trust = trust
         self._server_id = server_id
 
     async def call_tool(self, name: str, arguments: dict[str, Any]) -> VerifiedMcpResult:
@@ -162,7 +161,7 @@ class VerifiedMcpSession:
         )
         return verify_mcp_result(
             response.model_dump(mode="json", by_alias=True, exclude_none=True),
-            trusted_signers=self._trusted_signers,
+            trust=self._trust,
             request_id=request_id,
             server_id=self._server_id,
             tool_name=name,

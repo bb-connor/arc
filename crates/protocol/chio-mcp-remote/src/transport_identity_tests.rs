@@ -6,16 +6,16 @@ use tower::ServiceExt;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 const SECRET: &[u8] = b"independent-proxy-credential-32-bytes";
-fn jwt(key: &Keypair, claims: Value) -> Result<String, serde_json::Error> {
-    let header = URL_SAFE_NO_PAD.encode(br#"{"alg":"EdDSA","typ":"JWT"}"#);
+fn jwt(key: &Keypair, claims: Value) -> Result<String, Box<dyn std::error::Error>> {
+    let header = URL_SAFE_NO_PAD.encode(br#"{"alg":"ML-DSA-87","typ":"JWT"}"#);
     let payload = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&claims)?);
     let input = format!("{header}.{payload}");
     let signature = URL_SAFE_NO_PAD.encode(
         key.sign_exempt(
             chio_core::crypto::ExemptFormat::JwsSigningInput,
             input.as_bytes(),
-        )
-        .to_bytes(),
+        )?
+        .as_bytes(),
     );
     Ok(format!("{input}.{signature}"))
 }

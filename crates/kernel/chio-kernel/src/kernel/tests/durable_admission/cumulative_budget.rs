@@ -789,7 +789,7 @@ fn nested_cumulative_approval_resumes_and_dispatches_once() -> Result<(), Box<dy
         GovernedApprovalTokenBody {
             id: "nested-cumulative-token".to_owned(),
             approver: approver_id,
-            subject: request.capability.subject.clone(),
+            subject: request.capability.subject,
             governed_intent_hash: intent_hash,
             request_id: request.request_id.clone(),
             threshold_proposal_hash: Some(proposal_hash),

@@ -20,7 +20,7 @@
       "decision": "ALLOW",
       "observed_at": "2026-04-30T15:00:05Z",
       "signed_at": "2026-05-01T00:00:00Z",
-      "signature": "ed25519:future-dated-001"
+      "signature": "sig1.future-dated-001"
     }
   }
 }

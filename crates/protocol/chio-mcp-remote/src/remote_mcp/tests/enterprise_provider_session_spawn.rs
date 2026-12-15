@@ -132,7 +132,7 @@ async fn a_registry_corrupted_between_admission_and_spawn_refuses_the_session() 
     let keypair = Keypair::generate();
     let mut config = fixture.config.clone();
     config.auth_token = None;
-    config.auth_jwt_public_key = Some(keypair.public_key().to_hex());
+    config.auth_jwt_public_key = Some(keypair.public_key().to_text());
     config.auth_jwt_issuer = Some(ISSUER.to_string());
     config.auth_jwt_audience = Some("chio-mcp".to_string());
     let verifier = jwt_verifier(&config);
