@@ -700,3 +700,169 @@ fn abi_symbol_snapshot_lists_exported_functions() {
         .lines()
         .any(|line| line.starts_with("#define CHIO_FFI_ERROR_") && line.ends_with(" 31")));
 }
+
+fn take_bytes(buffer: ChioFfiBuffer) -> Vec<u8> {
+    let bytes = if buffer.len == 0 {
+        Vec::new()
+    } else {
+        // SAFETY: test consumes a buffer returned by this crate exactly once.
+        unsafe { std::slice::from_raw_parts(buffer.ptr, buffer.len).to_vec() }
+    };
+    chio_buffer_free(buffer);
+    bytes
+}
+
+fn generated_seed() -> [u8; CHIO_FFI_SEED_LEN] {
+    let mut seed = [0u8; CHIO_FFI_SEED_LEN];
+    let result = chio_generate_seed(seed.as_mut_ptr(), seed.len());
+    assert_eq!(check(result, CHIO_FFI_ERROR_NONE), "");
+    assert_ne!(seed, [0u8; CHIO_FFI_SEED_LEN]);
+    seed
+}
+
+#[test]
+fn seed_and_buffer_error_numbers() {
+    assert_eq!(CHIO_FFI_SEED_LEN, 32);
+    assert_eq!(CHIO_FFI_ERROR_INVALID_SEED, 42);
+    assert_eq!(CHIO_FFI_ERROR_BUFFER_TOO_SMALL, 43);
+}
+
+#[test]
+fn seed_sign_and_verify_round_trip_over_c_abi() {
+    let seed = generated_seed();
+    assert_ne!(generated_seed(), seed);
+    let public_key = check(
+        chio_public_key_from_seed(seed.as_ptr(), seed.len()),
+        CHIO_FFI_ERROR_NONE,
+    );
+    assert_eq!(
+        check(
+            chio_public_key_from_seed(seed.as_ptr(), seed.len()),
+            CHIO_FFI_ERROR_NONE
+        ),
+        public_key
+    );
+    let key = c_string(&public_key);
+    let key_id = check(chio_key_id(key.as_ptr()), CHIO_FFI_ERROR_NONE);
+    assert_eq!(key_id.len(), 64);
+
+    let schema = c_string("chio.receipt.v1");
+    let body = c_string(r#"{"z":1,"a":2}"#);
+    let wrapper = chio_signing_input(schema.as_ptr(), body.as_ptr());
+    assert_eq!(wrapper.status, CHIO_FFI_STATUS_OK);
+    assert_eq!(take_bytes(wrapper.data).len(), 152);
+
+    let role = c_string("receipt");
+    let signed = check(
+        chio_sign_json(
+            schema.as_ptr(),
+            body.as_ptr(),
+            role.as_ptr(),
+            seed.as_ptr(),
+            seed.len(),
+        ),
+        CHIO_FFI_ERROR_NONE,
+    );
+    let signed: serde_json::Value = match serde_json::from_str(&signed) {
+        Ok(value) => value,
+        Err(error) => panic!("signed output must be json: {error}"),
+    };
+    assert_eq!(signed["key_id"], key_id.as_str());
+    assert_eq!(signed["canonical_json"], r#"{"a":2,"z":1}"#);
+    let signature = signed["signature"].as_str().unwrap_or_default();
+    assert_eq!(signature.len(), 6175);
+
+    let keys = c_string(&serde_json::json!([[key_id, public_key]]).to_string());
+    let pins = c_string(&serde_json::json!([["receipt", key_id]]).to_string());
+    let signer = c_string(&key_id);
+    let signature = c_string(signature);
+    let verified = chio_verify_json(
+        schema.as_ptr(),
+        body.as_ptr(),
+        role.as_ptr(),
+        signer.as_ptr(),
+        keys.as_ptr(),
+        pins.as_ptr(),
+        signature.as_ptr(),
+    );
+    assert_eq!(check(verified, CHIO_FFI_ERROR_NONE), "true");
+
+    // No returned buffer carries the seed.
+    let seed_hex: String = seed.iter().map(|byte| format!("{byte:02x}")).collect();
+    assert!(!public_key.contains(&seed_hex));
+    assert!(!signed.to_string().contains(&seed_hex));
+}
+
+#[test]
+fn signing_under_a_role_the_schema_does_not_register_is_refused() {
+    let seed = generated_seed();
+    let schema = c_string("chio.receipt.v1");
+    let body = c_string("{}");
+    for role in ["capability", "checkpoint", "exempt_dsse"] {
+        let role = c_string(role);
+        let refused = chio_sign_json(
+            schema.as_ptr(),
+            body.as_ptr(),
+            role.as_ptr(),
+            seed.as_ptr(),
+            seed.len(),
+        );
+        check(refused, CHIO_FFI_ERROR_ROLE_REFUSED_SCHEMA);
+    }
+    let unknown = c_string("not_a_role");
+    let refused = chio_sign_json(
+        schema.as_ptr(),
+        body.as_ptr(),
+        unknown.as_ptr(),
+        seed.as_ptr(),
+        seed.len(),
+    );
+    check(refused, CHIO_FFI_ERROR_INVALID_KEY_ID);
+}
+
+#[test]
+fn seed_buffers_of_the_wrong_length_are_refused_and_zeroed() {
+    let mut short = [0xAA_u8; CHIO_FFI_SEED_LEN - 1];
+    let refused = chio_generate_seed(short.as_mut_ptr(), short.len());
+    check(refused, CHIO_FFI_ERROR_BUFFER_TOO_SMALL);
+    assert_eq!(short, [0u8; CHIO_FFI_SEED_LEN - 1]);
+
+    let mut long = [0xAA_u8; CHIO_FFI_SEED_LEN + 1];
+    let refused = chio_generate_seed(long.as_mut_ptr(), long.len());
+    check(refused, CHIO_FFI_ERROR_INVALID_SEED);
+    assert_eq!(long, [0u8; CHIO_FFI_SEED_LEN + 1]);
+
+    let null = chio_generate_seed(std::ptr::null_mut(), CHIO_FFI_SEED_LEN);
+    assert_eq!(null.status, CHIO_FFI_STATUS_NULL_ARGUMENT);
+    chio_buffer_free(null.data);
+
+    let schema = c_string("chio.receipt.v1");
+    let body = c_string("{}");
+    let role = c_string("receipt");
+    for len in [0, CHIO_FFI_SEED_LEN - 1, CHIO_FFI_SEED_LEN + 1] {
+        let seed = [7_u8; CHIO_FFI_SEED_LEN + 1];
+        check(
+            chio_public_key_from_seed(seed.as_ptr(), len),
+            CHIO_FFI_ERROR_INVALID_SEED,
+        );
+        check(
+            chio_sign_json(
+                schema.as_ptr(),
+                body.as_ptr(),
+                role.as_ptr(),
+                seed.as_ptr(),
+                len,
+            ),
+            CHIO_FFI_ERROR_INVALID_SEED,
+        );
+    }
+    let null = chio_sign_json(
+        schema.as_ptr(),
+        body.as_ptr(),
+        role.as_ptr(),
+        std::ptr::null(),
+        CHIO_FFI_SEED_LEN,
+    );
+    assert_eq!(null.status, CHIO_FFI_STATUS_NULL_ARGUMENT);
+    chio_buffer_free(null.data);
+}

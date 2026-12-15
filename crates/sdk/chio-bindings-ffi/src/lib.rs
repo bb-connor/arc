@@ -14,6 +14,8 @@ use chio_core::crypto::{AuthorityRole, KeyId, PublicKey};
 
 pub const CHIO_FFI_ABI_VERSION: u32 = 2;
 pub const CHIO_FFI_NO_MAX_DELEGATION_DEPTH: u32 = u32::MAX;
+// The exact length of an ML-DSA-87 seed buffer.
+pub const CHIO_FFI_SEED_LEN: usize = 32;
 
 pub const CHIO_FFI_STATUS_OK: i32 = 0;
 pub const CHIO_FFI_STATUS_ERROR: i32 = 1;
@@ -61,6 +63,11 @@ pub const CHIO_FFI_ERROR_INVALID_KEY_ID: i32 = 38;
 pub const CHIO_FFI_ERROR_EXEMPT_FORMAT_REJECTED: i32 = 39;
 pub const CHIO_FFI_ERROR_THRESHOLD_APPROVAL_REFUSED: i32 = 40;
 pub const CHIO_FFI_ERROR_UNRESOLVED_SIGNER: i32 = 41;
+// A seed input is not exactly CHIO_FFI_SEED_LEN bytes, or an output seed
+// buffer is longer than that.
+pub const CHIO_FFI_ERROR_INVALID_SEED: i32 = 42;
+// An output seed buffer is shorter than CHIO_FFI_SEED_LEN.
+pub const CHIO_FFI_ERROR_BUFFER_TOO_SMALL: i32 = 43;
 pub const CHIO_FFI_ERROR_RECEIPT_PARAMETER_HASH_MISMATCH: i32 = 44;
 pub const CHIO_FFI_ERROR_INTERNAL: i32 = 255;
 
@@ -411,6 +418,143 @@ pub extern "C" fn chio_verify_signed_manifest_json(
             server_id,
             &trust.keys,
             &trust.pins,
+        )?)
+    })
+}
+
+fn ffi_error(error_code: i32, message: &str) -> ChioFfiResult {
+    err_string(CHIO_FFI_STATUS_ERROR, error_code, message.to_string())
+}
+
+// Borrow exactly CHIO_FFI_SEED_LEN caller bytes as a seed without copying
+// them. The seed never enters a returned buffer.
+fn read_seed<'a>(ptr: *const u8, len: usize) -> Result<&'a [u8; CHIO_FFI_SEED_LEN], ChioFfiResult> {
+    if ptr.is_null() {
+        return Err(err_string(
+            CHIO_FFI_STATUS_NULL_ARGUMENT,
+            CHIO_FFI_ERROR_INTERNAL,
+            "seed must not be null".to_string(),
+        ));
+    }
+    if len != CHIO_FFI_SEED_LEN {
+        return Err(ffi_error(
+            CHIO_FFI_ERROR_INVALID_SEED,
+            "seed must be exactly 32 bytes",
+        ));
+    }
+    // SAFETY: caller promises `ptr` references `len` readable bytes, and
+    // `len` is CHIO_FFI_SEED_LEN.
+    let bytes = unsafe { std::slice::from_raw_parts(ptr, len) };
+    <&[u8; CHIO_FFI_SEED_LEN]>::try_from(bytes)
+        .map_err(|_| ffi_error(CHIO_FFI_ERROR_INVALID_SEED, "seed must be exactly 32 bytes"))
+}
+
+// Fill the caller-owned seed buffer. Every refusal, including a panic,
+// leaves the whole buffer zeroed.
+fn write_seed(ptr: *mut u8, len: usize) -> ChioFfiResult {
+    if ptr.is_null() {
+        return err_string(
+            CHIO_FFI_STATUS_NULL_ARGUMENT,
+            CHIO_FFI_ERROR_INTERNAL,
+            "seed_out must not be null".to_string(),
+        );
+    }
+    // SAFETY: caller promises `ptr` references `len` writable bytes that
+    // nothing else accesses during this call.
+    let out = unsafe { std::slice::from_raw_parts_mut(ptr, len) };
+    out.fill(0);
+    if len < CHIO_FFI_SEED_LEN {
+        return ffi_error(
+            CHIO_FFI_ERROR_BUFFER_TOO_SMALL,
+            "seed_out must hold 32 bytes",
+        );
+    }
+    if len > CHIO_FFI_SEED_LEN {
+        return ffi_error(
+            CHIO_FFI_ERROR_INVALID_SEED,
+            "seed_out must be exactly 32 bytes",
+        );
+    }
+    match catch_unwind(helpers::generate_seed) {
+        Ok(seed) => {
+            out.copy_from_slice(seed.as_slice());
+            ok_string(String::new())
+        }
+        Err(_) => {
+            out.fill(0);
+            err_string(
+                CHIO_FFI_STATUS_PANIC,
+                CHIO_FFI_ERROR_INTERNAL,
+                "panic while generating a seed".to_string(),
+            )
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn chio_generate_seed(seed_out: *mut u8, seed_out_len: usize) -> ChioFfiResult {
+    write_seed(seed_out, seed_out_len)
+}
+
+#[no_mangle]
+pub extern "C" fn chio_public_key_from_seed(seed: *const u8, seed_len: usize) -> ChioFfiResult {
+    let seed = match read_seed(seed, seed_len) {
+        Ok(value) => value,
+        Err(result) => return result,
+    };
+    run_ffi(|| Ok(helpers::public_key_from_seed(seed)))
+}
+
+#[no_mangle]
+pub extern "C" fn chio_key_id(public_key: *const c_char) -> ChioFfiResult {
+    read_strings!(public_key);
+    run_ffi(|| helpers::key_id(public_key))
+}
+
+#[no_mangle]
+pub extern "C" fn chio_signing_input(
+    schema_id: *const c_char,
+    input_json: *const c_char,
+) -> ChioFfiResult {
+    read_strings!(schema_id, input_json);
+    match catch_unwind(AssertUnwindSafe(|| {
+        helpers::signing_input(schema_id, input_json)
+    })) {
+        Ok(Ok(wrapper)) => ChioFfiResult {
+            status: CHIO_FFI_STATUS_OK,
+            error_code: CHIO_FFI_ERROR_NONE,
+            data: ChioFfiBuffer::from_bytes(wrapper.to_vec()),
+        },
+        Ok(Err(error)) => err_string(
+            CHIO_FFI_STATUS_ERROR,
+            helper_error_code(&error),
+            error.to_string(),
+        ),
+        Err(_) => err_string(
+            CHIO_FFI_STATUS_PANIC,
+            CHIO_FFI_ERROR_INTERNAL,
+            "panic while executing Chio FFI helper".to_string(),
+        ),
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn chio_sign_json(
+    schema_id: *const c_char,
+    input_json: *const c_char,
+    role: *const c_char,
+    seed: *const u8,
+    seed_len: usize,
+) -> ChioFfiResult {
+    read_strings!(schema_id, input_json, role);
+    let seed = match read_seed(seed, seed_len) {
+        Ok(value) => value,
+        Err(result) => return result,
+    };
+    run_ffi(|| {
+        let role = parse_role(role)?;
+        json(&helpers::sign_json_with_seed(
+            schema_id, input_json, role, seed,
         )?)
     })
 }
