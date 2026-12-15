@@ -135,8 +135,13 @@ pub(crate) fn cmd_receipt_checkpoint_create(
     backend: QueryBackend<'_>,
 ) -> Result<(), CliError> {
     let store = local_receipt_store(report_trust, &backend, "receipt checkpoint create")?;
-    let keypair = load_existing_kernel_checkpoint_keypair(kernel_seed_file)?;
-    let report = store.create_next_receipt_checkpoint(max_batch, &keypair)?;
+    let checkpoint = chio_core::crypto::RoleSigner::new(
+        chio_core::crypto::AuthorityRole::Checkpoint,
+        std::sync::Arc::new(load_existing_kernel_checkpoint_keypair(kernel_seed_file)?),
+    );
+    let signer = chio_kernel_core::evidence_verify::CheckpointSigner::new(&checkpoint)
+        .map_err(|error| CliError::cli_other_error(error.to_string()))?;
+    let report = store.create_next_receipt_checkpoint(max_batch, signer)?;
     if backend.json_output {
         print_receipt_operator_json(CHIO_CLI_RECEIPT_CHECKPOINT_CREATE_SCHEMA, &report)?;
     } else {
