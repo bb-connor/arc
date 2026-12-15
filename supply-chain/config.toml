@@ -48,9 +48,6 @@ audit-as-crates-io = true
 [policy.chio-ag-ui-proxy]
 audit-as-crates-io = true
 
-[policy.chio-agent-web-interop]
-audit-as-crates-io = true
-
 [policy.chio-anchor]
 audit-as-crates-io = true
 
@@ -99,9 +96,6 @@ audit-as-crates-io = true
 [policy.chio-cohere-tools-adapter]
 audit-as-crates-io = true
 
-[policy.chio-commerce-order]
-audit-as-crates-io = true
-
 [policy.chio-config]
 audit-as-crates-io = true
 
@@ -148,9 +142,6 @@ audit-as-crates-io = true
 audit-as-crates-io = true
 
 [policy.chio-egress-contract]
-audit-as-crates-io = true
-
-[policy.chio-enterprise-export]
 audit-as-crates-io = true
 
 [policy.chio-envoy-ext-authz]
@@ -309,9 +300,6 @@ audit-as-crates-io = true
 [policy.chio-revocation-oracle]
 audit-as-crates-io = true
 
-[policy.chio-risk-comptroller]
-audit-as-crates-io = true
-
 [policy.chio-runtime]
 audit-as-crates-io = true
 
@@ -364,9 +352,6 @@ audit-as-crates-io = true
 audit-as-crates-io = true
 
 [policy.chio-transaction-passport]
-audit-as-crates-io = true
-
-[policy.chio-trust-market-context]
 audit-as-crates-io = true
 
 [policy.chio-underwriting]
