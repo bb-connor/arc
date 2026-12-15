@@ -248,7 +248,14 @@ fn close_fences_reservations_and_binds_zero_release_quorum_action() -> Result<()
         &trust.settlement_authority_scope_id,
         &post_lifecycle.channel_id,
     )?;
-    let close = verify_channel_close(&close, &open, final_state, &post_snapshot, &trust, &channel_keys())?;
+    let close = verify_channel_close(
+        &close,
+        &open,
+        final_state,
+        &post_snapshot,
+        &trust,
+        &channel_keys(),
+    )?;
     let mut substituted_close_trust = trust.clone();
     substituted_close_trust.original_web3_dispatch_digest = digest("other-close-dispatch");
     assert_eq!(
@@ -315,7 +322,15 @@ fn close_fences_reservations_and_binds_zero_release_quorum_action() -> Result<()
         &fixture.payee_key,
     )?;
     assert_eq!(
-        verify_channel_close(&cooperative, &open, final_state, &post_snapshot, &trust, &channel_keys()).err(),
+        verify_channel_close(
+            &cooperative,
+            &open,
+            final_state,
+            &post_snapshot,
+            &trust,
+            &channel_keys()
+        )
+        .err(),
         Some(ChannelError::AuthorityVerification)
     );
     Ok(())
@@ -653,7 +668,13 @@ fn verified_signed_release_authorization() -> Result<
         publisher_key_id: publisher_key.public_key().id(),
     };
     Ok((
-        verify_signed_channel_release_authorization(&signed, &authority, &trust, trusted_time, &channel_keys())?,
+        verify_signed_channel_release_authorization(
+            &signed,
+            &authority,
+            &trust,
+            trusted_time,
+            &channel_keys(),
+        )?,
         release,
     ))
 }

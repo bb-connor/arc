@@ -15,7 +15,7 @@
       "subject": "did:chio:agent:partial"
     },
     "unsigned_expiry": "2026-05-01T00:00:00Z",
-    "signature": "ed25519:partial-signature-005"
+    "signature": "sig1.partial-signature-005"
   },
   "notes": ["algebra-oracle: capability_expiry_is_signed"]
 }

@@ -27,14 +27,13 @@ impl SqliteReceiptStore {
         let trusted = self.trusted_kernel_keys()?;
         let scope = AnalyticsScope::from_cost_query(query, &trusted)?;
         let connection = self.connection()?;
-        let mut owner =
-            ReportSnapshot::new(
-                &connection,
-                "cost attribution report",
-                limits,
-                trusted,
-                self.capability_issuer_keys()?,
-            )?;
+        let mut owner = ReportSnapshot::new(
+            &connection,
+            "cost attribution report",
+            limits,
+            trusted,
+            self.capability_issuer_keys()?,
+        )?;
         after_snapshot()?;
         let (snapshot, budget) = owner.split();
         let result = (|| {

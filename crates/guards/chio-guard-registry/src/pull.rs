@@ -1,8 +1,6 @@
 //! Pull support for caching Chio guard OCI artifacts by digest.
 
-use crate::cache::{
-    validate_cache_admission, CachedGuardArtifact, GuardCache, GuardCacheArtifact,
-};
+use crate::cache::{validate_cache_admission, CachedGuardArtifact, GuardCache, GuardCacheArtifact};
 use crate::oci::{
     GuardOciRef, GuardRegistryClient, GuardRegistryError, RegistryCredentials, Result,
 };

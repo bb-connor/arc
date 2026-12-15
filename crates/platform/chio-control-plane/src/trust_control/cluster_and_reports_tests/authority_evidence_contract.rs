@@ -68,11 +68,8 @@ fn recovered_lowest_url_custodian() -> RecoveredCustodian {
     let old_issuer = authority_store(&state).status().test_unwrap().public_key;
     // Recovery has no authorized signing path. The exporter instead holds an
     // enrolled off-host history that revokes the former custodian's issuer.
-    let recovered = authority_clock_contract::revoking_extension(
-        &authority,
-        &signed_envelope(&state),
-        now + 1,
-    );
+    let recovered =
+        authority_clock_contract::revoking_extension(&authority, &signed_envelope(&state), now + 1);
     let mut exporter_state = state_with_cluster(
         &recovered_url,
         &[former_url.as_str(), third_url.as_str()],
@@ -749,12 +746,10 @@ async fn final_f11_repair_converged_observer_cannot_sign_discovery() {
         .trusted_public_keys
         .contains(&fixture.old_issuer.to_text()));
     // An observer holds no signing custody and exports no raw key.
-    let refusal = resolve_public_registry_signing_key(
-        &follower.config,
-        &follower.finding_challenge_clock,
-    )
-    .err()
-    .test_unwrap();
+    let refusal =
+        resolve_public_registry_signing_key(&follower.config, &follower.finding_challenge_clock)
+            .err()
+            .test_unwrap();
     assert_eq!(
         refusal.to_string(),
         CliError::cli_other_error("SQLite authority custody does not export a raw signing key")
@@ -805,15 +800,13 @@ async fn final_f11_repair_mutation_fence_uses_configured_clock_and_skew() {
     .test_unwrap();
     assert_eq!(reopened.generation, Some(2));
     assert!(
-        !reopened
-            .trusted_public_keys
-            .contains(
-                &authority_store(&pair.exporter.state)
-                    .status()
-                    .test_unwrap()
-                    .public_key
-                    .to_text()
-            ),
+        !reopened.trusted_public_keys.contains(
+            &authority_store(&pair.exporter.state)
+                .status()
+                .test_unwrap()
+                .public_key
+                .to_text()
+        ),
         "skew activated the successor early"
     );
 }
@@ -972,7 +965,11 @@ async fn final_f11_repair_peer_identity_distinct_node_establishes_signed_quorum(
     head.assert_published(&admitted);
     let authority = load_capability_authority(&source.state).test_unwrap();
     let issued = authority
-        .issue_capability(&crate::test_keys::public_key(ISSUED_SUBJECT_SEED), ChioScope::default(), 60)
+        .issue_capability(
+            &crate::test_keys::public_key(ISSUED_SUBJECT_SEED),
+            ChioScope::default(),
+            60,
+        )
         .test_unwrap();
     head.assert_issued(&source.state, &issued);
     follower
@@ -1016,7 +1013,11 @@ async fn final_f11_repair_peer_identity_distinct_node_establishes_signed_quorum(
     recovered_head.assert_published(&recovered);
     let issued = load_capability_authority(&source.state)
         .test_unwrap()
-        .issue_capability(&crate::test_keys::public_key(ISSUED_SUBJECT_SEED), ChioScope::default(), 60)
+        .issue_capability(
+            &crate::test_keys::public_key(ISSUED_SUBJECT_SEED),
+            ChioScope::default(),
+            60,
+        )
         .test_unwrap();
     recovered_head.assert_issued(&source.state, &issued);
 }
@@ -1091,10 +1092,12 @@ async fn final_f11_repair_peer_identity_mismatch_preserves_newer_signed_converge
         Some(crate::test_keys::public_key(SUCCESSOR_SEED).to_text())
     );
     assert_ne!(converged.public_key, Some(old.public_key.to_text()));
-    assert!(with_peer_state(&pair.importer, &pair.exporter.url, |peer| peer
-        .authority_import_confirmation
-        .is_none())
-    .test_unwrap());
+    assert!(
+        with_peer_state(&pair.importer, &pair.exporter.url, |peer| peer
+            .authority_import_confirmation
+            .is_none())
+        .test_unwrap()
+    );
     assert_unresolved(
         handle_authority_status(State(pair.importer.clone()), workload_headers()).await,
     )

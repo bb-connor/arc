@@ -15,7 +15,7 @@ fn signer(keypair: &Keypair, max_batch: u64) -> BackgroundCheckpointSigner {
 fn checkpoint_signer_survives_supervisor_restart() -> Result<(), Box<dyn std::error::Error>> {
     let (temp_dir, path) = temp_db("chio-bg-signer-restart")?;
     let keypair = receipt_test_keypair();
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
     store.enable_background_checkpoints(signer(&checkpoint_test_keypair(), 2))?;
     store
         .receipt_commit_actor
@@ -69,7 +69,7 @@ fn checkpoint_signer_survives_supervisor_restart() -> Result<(), Box<dyn std::er
 fn background_build_panic_is_isolated() -> Result<(), Box<dyn std::error::Error>> {
     let (temp_dir, path) = temp_db("chio-bg-panic-isolated")?;
     let keypair = receipt_test_keypair();
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
     let max_batch = test_hooks::PANIC_DURING_CHECKPOINT_BUILD_MARKER_MAX_BATCH;
     store.enable_background_checkpoints(signer(&checkpoint_test_keypair(), max_batch))?;
 
@@ -135,7 +135,7 @@ fn maybe_build_checkpoint_builds_one_checkpoint_per_crossed_threshold(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let (_path_dir, path) = temp_sqlite_path("chio-bg-threshold");
     let keypair = receipt_test_keypair();
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
     store.enable_background_checkpoints(signer(&checkpoint_test_keypair(), 3))?;
 
     // 7 appends with max_batch 3: exactly two checkpoints (1..=3, 4..=6);
@@ -193,7 +193,7 @@ fn maybe_build_checkpoint_builds_one_checkpoint_per_crossed_threshold(
 fn zero_max_batch_disables_background_checkpointing() -> Result<(), Box<dyn std::error::Error>> {
     let (_path_dir, path) = temp_sqlite_path("chio-bg-disabled");
     let keypair = receipt_test_keypair();
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
     store.enable_background_checkpoints(signer(&checkpoint_test_keypair(), 0))?;
     for i in 0..5 {
         let receipt =
@@ -214,7 +214,7 @@ fn one_big_batch_crossing_two_thresholds_builds_both_checkpoints(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let (_path_dir, path) = temp_sqlite_path("chio-bg-multicross");
     let keypair = receipt_test_keypair();
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
     store.enable_background_checkpoints(signer(&checkpoint_test_keypair(), 2))?;
     // 4 appends may commit as ONE group-commit batch; the while-loop in
     // maybe_build_checkpoint must still emit checkpoints 1..=2 and 3..=4.
@@ -236,7 +236,7 @@ fn background_and_writer_routed_child_appends_share_the_threshold(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let (_path_dir, path) = temp_sqlite_path("chio-bg-child");
     let keypair = receipt_test_keypair();
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
     store.enable_background_checkpoints(signer(&checkpoint_test_keypair(), 2))?;
     let receipt = sample_receipt_with_keypair("rcpt-bg-child-0", 1, &keypair);
     store.append_chio_receipt_returning_seq(&receipt)?;
@@ -268,7 +268,7 @@ fn background_and_writer_routed_child_appends_share_the_threshold(
 fn identical_background_checkpoint_is_idempotent() -> Result<(), Box<dyn std::error::Error>> {
     let (_path_dir, path) = temp_sqlite_path("chio-bg-idempotent");
     let keypair = receipt_test_keypair();
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
     // Seed three receipts and build checkpoint 1 (batch 1..=3): the "winner".
     for i in 0..3 {
         let receipt =
@@ -289,7 +289,13 @@ fn identical_background_checkpoint_is_idempotent() -> Result<(), Box<dyn std::er
         let mut tx =
             connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let savepoint = tx.savepoint()?;
-        insert_checkpoint_incremental_tx(&savepoint, None, &persisted, test_trusted(), &test_checkpoints())?;
+        insert_checkpoint_incremental_tx(
+            &savepoint,
+            None,
+            &persisted,
+            test_trusted(),
+            &test_checkpoints(),
+        )?;
         savepoint.commit()?;
         tx.commit()?;
     }
@@ -321,7 +327,7 @@ fn flush_report_reflects_externally_extended_checkpoint() -> Result<(), Box<dyn 
 {
     let (_path_dir, path) = temp_sqlite_path("chio-flush-external-ckpt");
     let keypair = receipt_test_keypair();
-    let store_a = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let store_a = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
     for i in 0..3 {
         let receipt =
             sample_receipt_with_keypair(&format!("rcpt-flush-{i}"), (i + 1) as u64, &keypair);
@@ -335,7 +341,7 @@ fn flush_report_reflects_externally_extended_checkpoint() -> Result<(), Box<dyn 
     assert_eq!(baseline.uncheckpointed_end_seq, Some(3));
 
     // A second handle on the SAME DB extends the checkpoint chain.
-    let store_b = SqliteReceiptStore::open_existing(&path, receipt_trust()).map(with_test_keys)?;
+    let store_b = SqliteReceiptStore::open_existing(&path, store_trust()).map(with_test_keys)?;
     store_b.create_next_receipt_checkpoint(3, checkpoint_signer(&checkpoint_role_signer()))?;
 
     // store_a had no intervening write, so its head atomics are stale. The
@@ -370,7 +376,7 @@ fn shared_db_background_build_adopts_external_checkpoint() -> Result<(), Box<dyn
 {
     let (_path_dir, path) = temp_sqlite_path("chio-bg-adopt-external");
     let keypair = receipt_test_keypair();
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
     let max_batch = 3;
     for i in 0..max_batch {
         let receipt = sample_receipt_with_keypair(&format!("rcpt-adopt-{i}"), i + 1, &keypair);
@@ -384,7 +390,13 @@ fn shared_db_background_build_adopts_external_checkpoint() -> Result<(), Box<dyn
     // (the clock-skew case): byte-different from the checkpoint "instance A"
     // would build for the same range.
     let receipt_bytes = canonical_receipt_bytes(&store, 1, max_batch);
-    let mut external = build_checkpoint(1, 1, max_batch, &receipt_bytes, checkpoint_signer(&checkpoint_role_signer()))?;
+    let mut external = build_checkpoint(
+        1,
+        1,
+        max_batch,
+        &receipt_bytes,
+        checkpoint_signer(&checkpoint_role_signer()),
+    )?;
     external.body.issued_at = external.body.issued_at.saturating_add(1_000);
     external.signature = checkpoint_test_keypair()
         .sign_wrapped(
@@ -453,7 +465,7 @@ fn shared_db_background_build_adopts_external_checkpoint() -> Result<(), Box<dyn
 fn successful_checkpoint_build_clears_stale_error() -> Result<(), Box<dyn std::error::Error>> {
     let (_path_dir, path) = temp_sqlite_path("chio-bg-clear-stale-error");
     let keypair = receipt_test_keypair();
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
     let max_batch = 3;
     for i in 0..max_batch {
         let receipt = sample_receipt_with_keypair(&format!("rcpt-clear-{i}"), i + 1, &keypair);
@@ -518,7 +530,7 @@ fn successful_checkpoint_build_clears_stale_error() -> Result<(), Box<dyn std::e
 fn flush_report_ignores_unverified_checkpoint() -> Result<(), Box<dyn std::error::Error>> {
     let (_path_dir, path) = temp_sqlite_path("chio-flush-ignore-forged-ckpt");
     let keypair = receipt_test_keypair();
-    let store_a = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let store_a = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
     for i in 0..3 {
         let receipt =
             sample_receipt_with_keypair(&format!("rcpt-forge-{i}"), (i + 1) as u64, &keypair);
@@ -527,7 +539,7 @@ fn flush_report_ignores_unverified_checkpoint() -> Result<(), Box<dyn std::error
     store_a.flush_receipt_writes()?;
 
     // A VALID external checkpoint (built by a second handle) is still reflected.
-    let store_b = SqliteReceiptStore::open_existing(&path, receipt_trust()).map(with_test_keys)?;
+    let store_b = SqliteReceiptStore::open_existing(&path, store_trust()).map(with_test_keys)?;
     store_b.create_next_receipt_checkpoint(3, checkpoint_signer(&checkpoint_role_signer()))?;
     let good = store_a.flush_receipt_writes()?;
     assert_eq!(good.latest_checkpoint_seq, Some(1));
@@ -575,7 +587,7 @@ fn flush_report_rejects_disconnected_checkpoint() -> Result<(), Box<dyn std::err
     // CONNECTED (accepted): a properly chain-connected latest checkpoint (cp2
     // linked to cp1) has its batch_end_seq reported.
     let (_good_path_dir, good_path) = temp_sqlite_path("chio-flush-connected-ckpt");
-    let good_store = SqliteReceiptStore::open(&good_path, receipt_trust()).map(with_test_keys)?;
+    let good_store = SqliteReceiptStore::open(&good_path, store_trust()).map(with_test_keys)?;
     for i in 0..6 {
         let receipt =
             sample_receipt_with_keypair(&format!("rcpt-conn-{i}"), (i + 1) as u64, &keypair);
@@ -597,7 +609,7 @@ fn flush_report_rejects_disconnected_checkpoint() -> Result<(), Box<dyn std::err
     // must not be reported; the report falls back to the last chain-connected
     // checkpoint (cp1, batch_end 3).
     let (_bad_path_dir, bad_path) = temp_sqlite_path("chio-flush-disconnected-ckpt");
-    let bad_store = SqliteReceiptStore::open(&bad_path, receipt_trust()).map(with_test_keys)?;
+    let bad_store = SqliteReceiptStore::open(&bad_path, store_trust()).map(with_test_keys)?;
     for i in 0..6 {
         let receipt =
             sample_receipt_with_keypair(&format!("rcpt-disc-{i}"), (i + 1) as u64, &keypair);
@@ -617,8 +629,11 @@ fn flush_report_rejects_disconnected_checkpoint() -> Result<(), Box<dyn std::err
         &range_bytes,
         checkpoint_signer(&checkpoint_role_signer()),
         Some(
-            &chio_kernel_core::evidence_verify::validate_checkpoint(&checkpoint_one, &**static_role_keys())
-                .test_unwrap(),
+            &chio_kernel_core::evidence_verify::validate_checkpoint(
+                &checkpoint_one,
+                &**static_role_keys(),
+            )
+            .test_unwrap(),
         ),
         &[chio_kernel_core::evidence_verify::checkpoint_chain_leaf_hash(&checkpoint_one.body)?],
     )?;
@@ -671,7 +686,7 @@ fn flush_report_rejects_checkpoint_foreign_to_local_claim_log(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let (_path_dir, path) = temp_sqlite_path("chio-flush-foreign-claim-log-ckpt");
     let keypair = receipt_test_keypair();
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
     for i in 0..3 {
         let receipt =
             sample_receipt_with_keypair(&format!("rcpt-foreign-{i}"), (i + 1) as u64, &keypair);
@@ -687,7 +702,13 @@ fn flush_report_rejects_checkpoint_foreign_to_local_claim_log(
     let foreign_leaves: Vec<Vec<u8>> = (0..6)
         .map(|i| format!("foreign-leaf-{i}").into_bytes())
         .collect();
-    let foreign = build_checkpoint(1, 1, 6, &foreign_leaves, checkpoint_signer(&checkpoint_role_signer()))?;
+    let foreign = build_checkpoint(
+        1,
+        1,
+        6,
+        &foreign_leaves,
+        checkpoint_signer(&checkpoint_role_signer()),
+    )?;
     assert_eq!(foreign.body.batch_end_seq, 6);
     assert_eq!(foreign.body.tree_size, 6);
     insert_checkpoint_row(&store, &foreign, foreign.body.batch_end_seq);
@@ -722,7 +743,7 @@ fn flush_report_rejects_checkpoint_foreign_to_local_claim_log(
 fn chain_connected_rejects_missing_earlier_checkpoint() -> Result<(), Box<dyn std::error::Error>> {
     let (_path_dir, path) = temp_sqlite_path("chio-chain-connected-gap");
     let keypair = receipt_test_keypair();
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
     // Four receipts -> four single-entry checkpoints (seq 1..=4).
     for i in 0..4 {
         let receipt =
@@ -785,7 +806,7 @@ fn chain_connected_rejects_missing_earlier_checkpoint() -> Result<(), Box<dyn st
 fn operator_checkpoint_append_reverifies_chain() -> Result<(), Box<dyn std::error::Error>> {
     let (_path_dir, path) = temp_sqlite_path("chio-operator-reverify-chain");
     let keypair = receipt_test_keypair();
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
     for i in 0..4 {
         let receipt =
             sample_receipt_with_keypair(&format!("rcpt-op-{i}"), (i + 1) as u64, &keypair);
@@ -816,8 +837,11 @@ fn operator_checkpoint_append_reverifies_chain() -> Result<(), Box<dyn std::erro
         &range_bytes,
         checkpoint_signer(&checkpoint_role_signer()),
         Some(
-            &chio_kernel_core::evidence_verify::validate_checkpoint(&checkpoint_two, &**static_role_keys())
-                .test_unwrap(),
+            &chio_kernel_core::evidence_verify::validate_checkpoint(
+                &checkpoint_two,
+                &**static_role_keys(),
+            )
+            .test_unwrap(),
         ),
         &[
             chio_kernel_core::evidence_verify::checkpoint_chain_leaf_hash(&checkpoint_one.body)?,
@@ -870,7 +894,7 @@ fn concurrent_valid_checkpoint_is_adopted_not_conflicted() -> Result<(), Box<dyn
 {
     let (_path_dir, path) = temp_sqlite_path("chio-bg-adopt-valid-winner");
     let keypair = receipt_test_keypair();
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
     let max_batch = 3;
     for i in 0..max_batch {
         let receipt =
@@ -880,7 +904,8 @@ fn concurrent_valid_checkpoint_is_adopted_not_conflicted() -> Result<(), Box<dyn
     store.flush_receipt_writes()?;
 
     // The WINNER: checkpoint 1 (batch 1..=3) persisted through the store.
-    store.create_next_receipt_checkpoint(max_batch, checkpoint_signer(&checkpoint_role_signer()))?;
+    store
+        .create_next_receipt_checkpoint(max_batch, checkpoint_signer(&checkpoint_role_signer()))?;
     let winner = store
         .load_checkpoint_by_seq(1)?
         .ok_or("winner checkpoint 1 missing")?;
@@ -888,7 +913,13 @@ fn concurrent_valid_checkpoint_is_adopted_not_conflicted() -> Result<(), Box<dyn
     // The LOSER built the SAME range but with a later wall-clock issued_at, so
     // its bytes (and thus signature) differ from the persisted winner.
     let receipt_bytes = canonical_receipt_bytes(&store, 1, max_batch);
-    let mut loser = build_checkpoint(1, 1, max_batch, &receipt_bytes, checkpoint_signer(&checkpoint_role_signer()))?;
+    let mut loser = build_checkpoint(
+        1,
+        1,
+        max_batch,
+        &receipt_bytes,
+        checkpoint_signer(&checkpoint_role_signer()),
+    )?;
     loser.body.issued_at = winner.body.issued_at.saturating_add(1_000);
     loser.signature = checkpoint_test_keypair()
         .sign_wrapped(
@@ -907,7 +938,13 @@ fn concurrent_valid_checkpoint_is_adopted_not_conflicted() -> Result<(), Box<dyn
         let mut tx =
             connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let savepoint = tx.savepoint()?;
-        let adopted = insert_checkpoint_incremental_tx(&savepoint, None, &loser, test_trusted(), &test_checkpoints())?;
+        let adopted = insert_checkpoint_incremental_tx(
+            &savepoint,
+            None,
+            &loser,
+            test_trusted(),
+            &test_checkpoints(),
+        )?;
         savepoint.commit()?;
         tx.commit()?;
         adopted
@@ -936,7 +973,7 @@ fn concurrent_valid_checkpoint_is_adopted_not_conflicted() -> Result<(), Box<dyn
     // whose seq-1 slot holds a forged checkpoint (its merkle_root is over
     // unrelated bytes, so it cannot validate against the real claim-log range).
     let (_bad_path_dir, bad_path) = temp_sqlite_path("chio-bg-adopt-invalid-winner");
-    let bad_store = SqliteReceiptStore::open(&bad_path, receipt_trust()).map(with_test_keys)?;
+    let bad_store = SqliteReceiptStore::open(&bad_path, store_trust()).map(with_test_keys)?;
     for i in 0..max_batch {
         let receipt =
             sample_receipt_with_keypair(&format!("rcpt-adopt-invalid-{i}"), i + 1, &keypair);
@@ -948,20 +985,38 @@ fn concurrent_valid_checkpoint_is_adopted_not_conflicted() -> Result<(), Box<dyn
         b"bogus-receipt-b".to_vec(),
         b"bogus-receipt-c".to_vec(),
     ];
-    let forged = build_checkpoint(1, 1, max_batch, &bogus_bytes, checkpoint_signer(&checkpoint_role_signer()))?;
+    let forged = build_checkpoint(
+        1,
+        1,
+        max_batch,
+        &bogus_bytes,
+        checkpoint_signer(&checkpoint_role_signer()),
+    )?;
     assert_ne!(forged.body.merkle_root, winner.body.merkle_root);
     // Insert the forged row directly, bypassing the store's full validation.
     insert_checkpoint_row(&bad_store, &forged, forged.body.batch_end_seq);
     // A VALID loser for the same range arrives and must be rejected because the
     // persisted checkpoint it would adopt does not validate.
     let good_bytes = canonical_receipt_bytes(&bad_store, 1, max_batch);
-    let good = build_checkpoint(1, 1, max_batch, &good_bytes, checkpoint_signer(&checkpoint_role_signer()))?;
+    let good = build_checkpoint(
+        1,
+        1,
+        max_batch,
+        &good_bytes,
+        checkpoint_signer(&checkpoint_role_signer()),
+    )?;
     let mut connection = bad_store.connection()?;
     let mut tx = connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let savepoint = tx.savepoint()?;
-    let error = insert_checkpoint_incremental_tx(&savepoint, None, &good, test_trusted(), &test_checkpoints())
-        .err()
-        .ok_or("an invalid persisted checkpoint at the same seq must fail closed")?;
+    let error = insert_checkpoint_incremental_tx(
+        &savepoint,
+        None,
+        &good,
+        test_trusted(),
+        &test_checkpoints(),
+    )
+    .err()
+    .ok_or("an invalid persisted checkpoint at the same seq must fail closed")?;
     assert!(
         matches!(error, ReceiptStoreError::Conflict(_)),
         "expected a fail-closed Conflict on an invalid same-seq winner, got {error:?}"
@@ -984,7 +1039,7 @@ fn frontier_rebuild_adopts_concurrent_checkpoint_winner() -> Result<(), Box<dyn 
 {
     let (temp_dir, path) = temp_db("chio-bg-frontier-race")?;
     let keypair = receipt_test_keypair();
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
     let max_batch = 2;
     for i in 0..(max_batch * 2) {
         let receipt =
@@ -1014,7 +1069,8 @@ fn frontier_rebuild_adopts_concurrent_checkpoint_winner() -> Result<(), Box<dyn 
 
     // The peer wins checkpoint 1 after that refresh and before the loser's
     // cache-miss frontier scan.
-    store.create_next_receipt_checkpoint(max_batch, checkpoint_signer(&checkpoint_role_signer()))?;
+    store
+        .create_next_receipt_checkpoint(max_batch, checkpoint_signer(&checkpoint_role_signer()))?;
     let winner = store
         .load_checkpoint_by_seq(1)?
         .ok_or("concurrent checkpoint winner missing")?;
@@ -1074,7 +1130,7 @@ fn frontier_cache_miss_rejects_disconnected_prefix_after_failed_build(
     let (temp_dir, path) = temp_db("chio-bg-frontier-cache-loss")?;
     let keypair = receipt_test_keypair();
     let wrong_keypair = Keypair::from_seed(&[0x43; 32]);
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
     let max_batch = 2;
     for i in 0..(max_batch * 3) {
         let receipt =
@@ -1101,8 +1157,11 @@ fn frontier_cache_miss_rejects_disconnected_prefix_after_failed_build(
         &canonical_receipt_bytes(&store, max_batch + 1, max_batch * 2),
         checkpoint_signer(&checkpoint_role_signer()),
         Some(
-            &chio_kernel_core::evidence_verify::validate_checkpoint(&checkpoint_one, &**static_role_keys())
-                .test_unwrap(),
+            &chio_kernel_core::evidence_verify::validate_checkpoint(
+                &checkpoint_one,
+                &**static_role_keys(),
+            )
+            .test_unwrap(),
         ),
         &[checkpoint_one_leaf],
     )?;
@@ -1165,10 +1224,7 @@ fn frontier_cache_miss_rejects_disconnected_prefix_after_failed_build(
         chio_core::receipt::checkpoint::CHECKPOINT_SCHEMA,
         &chio_core::CanonicalBytes::from_serializable(&replacement.body)?,
     )?;
-    chio_kernel_core::evidence_verify::validate_checkpoint(
-        &replacement,
-        &**static_role_keys(),
-    )?;
+    chio_kernel_core::evidence_verify::validate_checkpoint(&replacement, &**static_role_keys())?;
     assert!(
         chio_kernel_core::evidence_verify::validate_checkpoint_predecessor(
             &replacement,
@@ -1374,7 +1430,7 @@ fn checkpoint_insert_rejects_prefix_replaced_after_frontier_audit(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let (temp_dir, path) = temp_db("chio-bg-frontier-insert-race")?;
     let keypair = receipt_test_keypair();
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
     let max_batch = 2;
     for i in 0..(max_batch * 2) {
         let receipt =
@@ -1399,7 +1455,12 @@ fn checkpoint_insert_rejects_prefix_replaced_after_frontier_audit(
     // it. The audit transaction commits before the later write transaction, so
     // no database lock spans the deliberate replacement below.
     let mut builder_connection = store.connection()?;
-    let old_frontier = rebuild_checkpoint_frontier(&mut builder_connection, Some(&checkpoint_one), test_trusted(), &test_checkpoints())?;
+    let old_frontier = rebuild_checkpoint_frontier(
+        &mut builder_connection,
+        Some(&checkpoint_one),
+        test_trusted(),
+        &test_checkpoints(),
+    )?;
     let candidate = chio_kernel::checkpoint::build_checkpoint_with_chain_frontier(
         2,
         max_batch + 1,
@@ -1407,8 +1468,11 @@ fn checkpoint_insert_rejects_prefix_replaced_after_frontier_audit(
         &canonical_receipt_bytes(&store, max_batch + 1, max_batch * 2),
         checkpoint_signer(&checkpoint_role_signer()),
         Some(
-            &chio_kernel_core::evidence_verify::validate_checkpoint(&checkpoint_one, &**static_role_keys())
-                .test_unwrap(),
+            &chio_kernel_core::evidence_verify::validate_checkpoint(
+                &checkpoint_one,
+                &**static_role_keys(),
+            )
+            .test_unwrap(),
         ),
         &old_frontier,
     )?;
@@ -1491,9 +1555,15 @@ fn checkpoint_insert_rejects_prefix_replaced_after_frontier_audit(
     let mut tx =
         builder_connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let savepoint = tx.savepoint()?;
-    let error = insert_checkpoint_incremental_tx(&savepoint, Some(&checkpoint_one), &candidate, test_trusted(), &test_checkpoints())
-        .err()
-        .ok_or("a stale candidate must not extend the replacement prefix")?;
+    let error = insert_checkpoint_incremental_tx(
+        &savepoint,
+        Some(&checkpoint_one),
+        &candidate,
+        test_trusted(),
+        &test_checkpoints(),
+    )
+    .err()
+    .ok_or("a stale candidate must not extend the replacement prefix")?;
     assert!(
         matches!(error, ReceiptStoreError::Conflict(_))
             && error
@@ -1529,7 +1599,7 @@ fn checkpoint_insert_rejects_prefix_replaced_after_frontier_audit(
 fn install_signer_builds_owed_checkpoints() -> Result<(), Box<dyn std::error::Error>> {
     let (_path_dir, path) = temp_sqlite_path("chio-install-owed-ckpt");
     let keypair = receipt_test_keypair();
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
     let max_batch = 3;
     // Append >= max_batch receipts with NO signer installed: durable, but no
     // checkpoint is built, so the store carries an owed (uncheckpointed) range.
@@ -1589,8 +1659,9 @@ fn install_catch_up_respects_deferred_validation() -> Result<(), Box<dyn std::er
             incremental_verification: false,
             ..crate::SqliteStoreOptions::default()
         },
-        receipt_trust(),
-    ).map(with_test_keys)?;
+        store_trust(),
+    )
+    .map(with_test_keys)?;
     let max_batch = 3;
     // Append >= max_batch receipts with NO signer: durable and uncheckpointed,
     // and (deferred-seed mode) not yet covered by the full audit.
@@ -1710,7 +1781,7 @@ fn flush_is_a_checkpoint_barrier() -> Result<(), Box<dyn std::error::Error>> {
     // co-drained with it. When flush_receipt_writes()'s waiter returns, the due
     // checkpoint MUST already exist.
     let (_path_dir, path) = temp_sqlite_path("chio-flush-barrier");
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
     let max_batch = 3;
     store.enable_background_checkpoints(signer(&checkpoint_test_keypair(), max_batch))?;
     store.flush_receipt_writes()?; // sync InstallSigner (no receipts yet, no build)
@@ -1731,7 +1802,7 @@ fn flush_is_a_checkpoint_barrier() -> Result<(), Box<dyn std::error::Error>> {
     // FAIL_CHECKPOINT_BUILD hook (marker max_batch) so the process-global flag
     // cannot interfere with the panic-isolation test.
     let (_fail_path_dir, fail_path) = temp_sqlite_path("chio-flush-barrier-fail");
-    let fail_store = SqliteReceiptStore::open(&fail_path, receipt_trust()).map(with_test_keys)?;
+    let fail_store = SqliteReceiptStore::open(&fail_path, store_trust()).map(with_test_keys)?;
     let fail_batch = test_hooks::FAIL_CHECKPOINT_BUILD_MARKER_MAX_BATCH;
     fail_store.enable_background_checkpoints(signer(&checkpoint_test_keypair(), fail_batch))?;
     fail_store.flush_receipt_writes()?;
@@ -1770,7 +1841,7 @@ fn reseed_builds_owed_checkpoints_after_repair() -> Result<(), Box<dyn std::erro
     let (_path_dir, path) = temp_sqlite_path("chio-reseed-owed-ckpt");
     let keypair = receipt_test_keypair();
     let max_batch = 3;
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
 
     // Seed >= max_batch uncheckpointed entries with NO signer: owed but unbuilt.
     let mut first_id = String::new();
@@ -1867,7 +1938,7 @@ fn reseed_builds_owed_checkpoints_after_repair() -> Result<(), Box<dyn std::erro
 fn manual_recovery_clears_stale_checkpoint_error() -> Result<(), Box<dyn std::error::Error>> {
     let (_path_dir, path) = temp_sqlite_path("chio-manual-recovery-clear-error");
     let keypair = receipt_test_keypair();
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
     let max_batch = 3;
     for i in 0..max_batch {
         let receipt = sample_receipt_with_keypair(&format!("rcpt-recover-{i}"), i + 1, &keypair);
@@ -1895,7 +1966,8 @@ fn manual_recovery_clears_stale_checkpoint_error() -> Result<(), Box<dyn std::er
     // Manual recovery: create the missing checkpoint. The Write resync adopts it
     // (advancing the head's checkpoint seq), so the follow-up due-check finds
     // nothing to build and returns Ok(false); the stale error must still clear.
-    store.create_next_receipt_checkpoint(max_batch, checkpoint_signer(&checkpoint_role_signer()))?;
+    store
+        .create_next_receipt_checkpoint(max_batch, checkpoint_signer(&checkpoint_role_signer()))?;
     assert!(
         store.load_checkpoint_by_seq(1)?.is_some(),
         "the manual recovery must persist the missing checkpoint"
@@ -1934,8 +2006,9 @@ fn metadata_write_does_not_checkpoint_unvalidated_data() -> Result<(), Box<dyn s
             incremental_verification: false,
             ..crate::SqliteStoreOptions::default()
         },
-        receipt_trust(),
-    ).map(with_test_keys)?;
+        store_trust(),
+    )
+    .map(with_test_keys)?;
     let max_batch = 3;
     // Append >= max_batch receipts with NO signer: durable, uncheckpointed, and
     // (deferred-seed mode) not yet covered by the full audit.

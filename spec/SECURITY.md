@@ -62,8 +62,6 @@ The required threats for the shipped Chio boundary are:
 | `behavioral_sequence_attack` | an attacker chains tool invocations in dangerous sequences (e.g., execute then overwrite, or skip required initialization) | session tool sequence |
 | `wasm_guard_resource_exhaustion` | a malicious or buggy WASM guard module consumes unbounded CPU or memory | WASM guard runtime |
 | `tee_quote_forgery` | an attacker forges, replays, or misbinds a TEE quote to claim execution in a trusted runtime | hosted or native attestation verification |
-| `passkey_credential_theft` | an attacker steals or abuses a passkey-backed credential path to obtain fresh capabilities | passkey issuer, capability issuance |
-| `audience_confusion` | a capability minted for one audience is presented to another runtime or tool boundary | passkey issuer, kernel admission |
 | `weights_hash_spoof` | a provider lies about loaded model weights to satisfy a signed model-card check | provider binding, model-card verification |
 | `mobile_attestation_replay` | a replayed App Attest assertion or Play Integrity token bypasses issuer freshness checks | mobile capability issuance |
 | `device_key_extraction` | mobile signing material is exported or misclassified outside Secure Enclave, StrongBox, or TEE custody | mobile device custody |

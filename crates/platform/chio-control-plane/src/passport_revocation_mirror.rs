@@ -19,8 +19,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use chio_revocation_oracle::{
     verify_fresh_epoch_root, ConflictRecord, EpochRoot, FreshnessConfig, PartnerMirrorError,
-    PassportRevocationLeaf, RevocationKey, SignedEpochRoot, SqlitePartnerMirror,
-    VerifiedEpochRoot, MAX_RECORDED_PARTNER_CONFLICTS, MAX_REVOCATION_SUBJECT_BYTES,
+    PassportRevocationLeaf, RevocationKey, SignedEpochRoot, SqlitePartnerMirror, VerifiedEpochRoot,
+    MAX_RECORDED_PARTNER_CONFLICTS, MAX_REVOCATION_SUBJECT_BYTES,
 };
 use chio_security_types::clock::Clock;
 
@@ -167,7 +167,9 @@ impl PartnerRevocationMirror {
         partner: &RevocationPartner,
     ) -> Result<Option<VerifiedEpochRoot>, PartnerRevocationError> {
         self.store()?
-            .read_accepted(&passport_revocation_root_verifier(&partner.authority_public_key))
+            .read_accepted(&passport_revocation_root_verifier(
+                &partner.authority_public_key,
+            ))
             .map_err(|error| mirror_error(self.partner_id(), error))
     }
 

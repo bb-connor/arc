@@ -1,10 +1,10 @@
 #![cfg(test)]
+use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, RoleSigner};
 use chio_core::receipt::{
     body::{ChioReceipt, ChioReceiptBody},
     decision::ToolCallAction,
     kinds::*,
 };
-use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, RoleSigner};
 use chio_kernel::receipt_store::{ReceiptTrustSource, TrustedKernelKeys};
 use chio_kernel_core::evidence_verify::CheckpointSigner;
 use chio_test_support::prelude::*;
@@ -32,10 +32,11 @@ fn open_store(
         (AuthorityRole::Checkpoint, checkpoint_key().public_key()),
     ])?);
     let trusted = TrustedKernelKeys::new([signer.public_key()], &roles)?;
-    Ok(
-        chio_store_sqlite::SqliteReceiptStore::open(database, ReceiptTrustSource::fixed(trusted))?
+    Ok(chio_store_sqlite::SqliteReceiptStore::open(
+        database,
+        chio_store_sqlite::ReceiptStoreTrust::new(ReceiptTrustSource::fixed(trusted))
             .with_checkpoint_signer_keys(roles),
-    )
+    )?)
 }
 
 fn checkpoint(

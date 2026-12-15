@@ -297,14 +297,15 @@ fn load_evidence(
         "SELECT conflict_hash, CASE WHEN length(canonical_evidence) <= ?1 \
          THEN canonical_evidence END FROM {table} ORDER BY conflict_hash"
     ))?;
-    let limit = i64::try_from(crate::MAX_CANONICAL_RECORD_BYTES)
-        .map_err(|_| KeyringError::NumericRange)?;
+    let limit =
+        i64::try_from(crate::MAX_CANONICAL_RECORD_BYTES).map_err(|_| KeyringError::NumericRange)?;
     let mut rows = statement.query([limit])?;
     let mut conflicts = Vec::new();
     while let Some(row) = rows.next()? {
-        let bytes = row.get_ref(1)?.as_blob().map_err(|_| {
-            KeyringError::StateInvariant("invalid or oversized conflict evidence")
-        })?;
+        let bytes = row
+            .get_ref(1)?
+            .as_blob()
+            .map_err(|_| KeyringError::StateInvariant("invalid or oversized conflict evidence"))?;
         let expected = sha256(bytes).to_string();
         if row.get_ref(0)?.as_str().ok() != Some(expected.as_str()) {
             return Err(KeyringError::StateInvariant(

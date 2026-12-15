@@ -48,7 +48,10 @@ fn admission_with_matching_digest_loads() {
 
     assert_eq!(load.digest, fixture.digest);
     assert_eq!(load.admission.module().bytes(), MODULE_BYTES);
-    assert_eq!(load.admission.module_sha256(), common::sha256_hex(MODULE_BYTES));
+    assert_eq!(
+        load.admission.module_sha256(),
+        common::sha256_hex(MODULE_BYTES)
+    );
     assert_eq!(load.admission.signer(), &fixture.publisher.id);
     assert_eq!(load.admission.module().name(), NAME);
     assert_eq!(load.admission.module().version(), VERSION);
@@ -266,7 +269,8 @@ fn untrusted_guard_module_signer_is_refused() {
 
 #[test]
 fn empty_guard_module_trust_is_refused() {
-    let result = TrustedGuardModuleKeys::new(std::iter::empty::<chio_core_types::crypto::PublicKey>());
+    let result =
+        TrustedGuardModuleKeys::new(std::iter::empty::<chio_core_types::crypto::PublicKey>());
     assert!(
         matches!(
             result,
@@ -282,7 +286,9 @@ fn guard_module_wrong_role_is_refused() {
     let mut fixture = SignedFixture::new();
     let wrong_role = Publisher::with_role(common::PUBLISHER_SEED, AuthorityRole::Receipt);
     // `sign_module` refuses a non-GuardModule signer before signing.
-    assert!(chio_wasm_guards::sign_module(&wrong_role.signer, MODULE_BYTES, NAME, VERSION).is_err());
+    assert!(
+        chio_wasm_guards::sign_module(&wrong_role.signer, MODULE_BYTES, NAME, VERSION).is_err()
+    );
 
     // A Receipt-role signature over the module statement bytes does not
     // verify under the GuardModule wrapper.

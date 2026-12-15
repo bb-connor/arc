@@ -9,9 +9,7 @@ use crate::issuance::SqliteAuthorityHost;
 use chio_core::crypto::KeyId;
 use chio_kernel::authority::replication::AuthorityEnvelopeClockPolicy;
 use chio_kernel::AuthorityStatus;
-use chio_security_types::clock::{
-    Clock, ClockError, ClockReading, MonotonicInstant, UnixMillis,
-};
+use chio_security_types::clock::{Clock, ClockError, ClockReading, MonotonicInstant, UnixMillis};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -80,9 +78,7 @@ impl ClusterAuthority {
             stream,
             &CHAIN_SEEDS,
             at,
-            election
-                .as_ref()
-                .map(|(url, term)| (url.as_str(), *term)),
+            election.as_ref().map(|(url, term)| (url.as_str(), *term)),
         )
         .test_unwrap();
         Self { chain, election }

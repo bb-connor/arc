@@ -38,10 +38,7 @@ impl BindingFixture {
         swarm: SwarmAuthorityBundle,
         capability: CapabilityToken,
     ) -> TestResult<Self> {
-        chio_swarm_authority::verify_swarm_authority_for_admission(
-            &swarm,
-            &swarm_witness_pins()?,
-        )?;
+        chio_swarm_authority::verify_swarm_authority_for_admission(&swarm, &swarm_witness_pins()?)?;
         let inner = operation_owned::Fixture::with_request(true, |source, authority| {
             let args = serde_json::json!({"record": "vendor-ledger-7", "value": "closed"});
             let mut request =
@@ -100,7 +97,10 @@ impl BindingFixture {
         let response = self
             .kernel
             .evaluate_tool_call_blocking_with_metadata(request, Some(self.route_metadata()))?;
-        assert!(crate::verify_kernel_receipt(&self.kernel, &response.receipt)?);
+        assert!(crate::verify_kernel_receipt(
+            &self.kernel,
+            &response.receipt
+        )?);
         Ok(response)
     }
     fn revalidate(&self, request: &ToolCallRequest, metadata: &serde_json::Value) -> TestResult {

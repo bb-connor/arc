@@ -10,7 +10,7 @@ redaction entry points, and the tests an adapter carries.
 
 `CHANGELOG.md` lists the contents of each release. The integration
 overview and per-adapter pin matrix are in
-`docs/integrations/CHIO-ADAPTER-BASE.md`.
+`docs/guides/integrations/CHIO-ADAPTER-BASE.md`.
 
 ## 1. Depend on the package
 
@@ -95,7 +95,7 @@ sees the call as `(*args, **kwargs)`. Pass `drop_self=True` when
 `args[0]` is a method receiver.
 
 The choice between redacting before evaluation and after the tool call is
-covered in `docs/integrations/CHOOSING_REDACTION_BOUNDARY.md`.
+covered in `docs/guides/integrations/CHOOSING_REDACTION_BOUNDARY.md`.
 
 ### Signature shapes
 

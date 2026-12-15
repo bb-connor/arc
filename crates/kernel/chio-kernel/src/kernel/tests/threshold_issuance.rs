@@ -617,4 +617,3 @@ fn pending_retry_rechecks_current_directory() -> TestResult {
     assert_eq!(fixture.invocations.load(Ordering::SeqCst), 0);
     fixture.assert_pending_unchanged(&proposal)
 }
-

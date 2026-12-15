@@ -739,9 +739,8 @@ fn check_sources_in(
                     break;
                 }
                 retained = retained.saturating_add(charge);
-                let projection =
-                    SignedToolProjection::derive(receipt, live, &*capability_keys)
-                        .map_err(CopyError::Store)?;
+                let projection = SignedToolProjection::derive(receipt, live, &*capability_keys)
+                    .map_err(CopyError::Store)?;
                 let statement = match (archived, archive_statements.as_mut()) {
                     (true, Some((tools, _))) => tools,
                     (true, None) => return Err(drift(row.entry_seq)),
@@ -1044,7 +1043,8 @@ pub(super) fn authenticate_checkpoints(
                 )));
             }
         }
-        let checkpoint = parse_persisted_checkpoint_row(row.clone(), &checkpoints).map_err(integrity)?;
+        let checkpoint =
+            parse_persisted_checkpoint_row(row.clone(), &checkpoints).map_err(integrity)?;
         match next_previous.as_ref() {
             Some(predecessor) => {
                 verify_trusted_checkpoint_predecessor(predecessor, &checkpoint, &checkpoints)

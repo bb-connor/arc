@@ -56,7 +56,7 @@ fn writer_handle_keeps_actor_alive_until_last_owner_drops() -> Result<(), Box<dy
     let shm_path = std::path::PathBuf::from(format!("{}-shm", path.display()));
 
     let writer = {
-        let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+        let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
         store.append_chio_receipt_returning_seq(&sample_receipt())?;
         store.writer_handle()
     };
@@ -77,7 +77,7 @@ fn writer_handle_keeps_actor_alive_until_last_owner_drops() -> Result<(), Box<dy
 #[test]
 fn last_owner_drop_drains_queued_append() -> Result<(), Box<dyn std::error::Error>> {
     let (_path_dir, path) = temp_sqlite_path("chio-writer-drain");
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
     let blocker = store.writer_handle();
     let queued = store.writer_handle();
     let (started_tx, started_rx) = mpsc::sync_channel(1);
@@ -115,7 +115,7 @@ fn last_owner_drop_drains_queued_append() -> Result<(), Box<dyn std::error::Erro
         .map_err(|_| "blocking writer thread panicked")??;
     assert_eq!(result.recv()??, 1);
 
-    let reopened = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let reopened = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
     assert_eq!(reopened.receipts_canonical_bytes_range(1, 1)?.len(), 1);
     drop(reopened);
     let _ = fs::remove_file(path);
@@ -126,7 +126,7 @@ fn last_owner_drop_drains_queued_append() -> Result<(), Box<dyn std::error::Erro
 fn last_owner_drop_drains_commands_queued_behind_restart() -> Result<(), Box<dyn std::error::Error>>
 {
     let (temp_dir, path) = temp_db("chio-writer-drain-restart")?;
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
     let queued = store.writer_handle();
     queued
         .sender
@@ -151,7 +151,7 @@ fn last_owner_drop_drains_commands_queued_behind_restart() -> Result<(), Box<dyn
     drop(store);
     assert_eq!(result.recv()??, 1);
 
-    let reopened = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let reopened = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
     assert_eq!(reopened.receipts_canonical_bytes_range(1, 1)?.len(), 1);
     drop(reopened);
     temp_dir.close()?;
@@ -174,7 +174,7 @@ fn last_owner_drop_drains_commands_queued_behind_restart() -> Result<(), Box<dyn
 #[test]
 fn writer_job_panic_does_not_kill_the_actor() -> Result<(), Box<dyn std::error::Error>> {
     let (temp_dir, path) = temp_db("chio-writer-job-panic")?;
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
 
     let panic_result =
         store
@@ -240,7 +240,7 @@ fn writer_job_panic_does_not_kill_the_actor() -> Result<(), Box<dyn std::error::
 fn append_batch_panic_poisons_the_head_and_fails_closed() -> Result<(), Box<dyn std::error::Error>>
 {
     let (temp_dir, path) = temp_db("chio-append-batch-panic")?;
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
 
     test_hooks::PANIC_DURING_APPEND_BATCH.store(true, std::sync::atomic::Ordering::SeqCst);
     let receipt = sample_receipt_with_id(test_hooks::PANIC_DURING_APPEND_BATCH_MARKER_RECEIPT_ID);
@@ -453,7 +453,8 @@ fn accepted_flush_samples_supervisor_failure_after_response_loss(
 fn writer_commands_serialize_and_never_lose_inflight_accounting(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let (temp_dir, path) = temp_db("chio-single-writer-stress")?;
-    let store = std::sync::Arc::new(SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?);
+    let store =
+        std::sync::Arc::new(SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?);
 
     // `std::thread::ThreadId` implements `Hash + Eq` but not `Ord`, so a
     // `HashSet` (not `BTreeSet`) tracks the distinct writer thread here.
@@ -537,7 +538,7 @@ fn writer_commands_serialize_and_never_lose_inflight_accounting(
 fn reader_pool_never_begins_a_write_transaction() -> Result<(), Box<dyn std::error::Error>> {
     let (temp_dir, path) = temp_db("chio-reader-pool-readonly")?;
     let keypair = receipt_test_keypair();
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
 
     {
         let mut held = Vec::new();
@@ -651,7 +652,7 @@ fn receipt_commit_actor_flush_honors_timeout() -> Result<(), Box<dyn std::error:
 fn run_write_executes_jobs_serially_on_the_writer_thread() -> Result<(), Box<dyn std::error::Error>>
 {
     let (temp_dir, path) = temp_db("chio-run-write")?;
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
     let writer = store.writer_handle();
 
     let first_thread = writer.run_write(|_connection| Ok(std::thread::current().id()))?;
@@ -699,7 +700,7 @@ fn run_write_executes_jobs_serially_on_the_writer_thread() -> Result<(), Box<dyn
 #[test]
 fn write_job_holds_inflight_for_its_duration() -> Result<(), Box<dyn std::error::Error>> {
     let (temp_dir, path) = temp_db("chio-write-inflight")?;
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
     let writer = store.writer_handle();
 
     // Drain any open-time writer activity to a known baseline before running
@@ -773,7 +774,7 @@ fn write_job_holds_inflight_for_its_duration() -> Result<(), Box<dyn std::error:
 fn write_decrements_inflight_before_returning_to_caller() -> Result<(), Box<dyn std::error::Error>>
 {
     let (temp_dir, path) = temp_db("chio-write-inflight-order")?;
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
     let writer = store.writer_handle();
 
     // Drain any open-time writer activity to a known baseline first.
@@ -857,7 +858,7 @@ fn a_reaper_store_never_joins_its_writer_on_the_releasing_thread(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let joins = test_hooks::observe_writer_joins();
     let (_unshared_directory, unshared_path) = temp_db("chio-writer-inline-join-")?;
-    let unshared = SqliteReceiptStore::open(&unshared_path, receipt_trust()).map(with_test_keys)?;
+    let unshared = SqliteReceiptStore::open(&unshared_path, store_trust()).map(with_test_keys)?;
     unshared.flush_receipt_writes()?;
     assert!(!unshared.writer_joins_on_reaper());
     release_on_thread(unshared, "unshared-store-last-owner")?;
@@ -867,7 +868,7 @@ fn a_reaper_store_never_joins_its_writer_on_the_releasing_thread(
     );
 
     let (_shared_directory, shared_path) = temp_db("chio-writer-reaper-join-")?;
-    let shared = SqliteReceiptStore::open(&shared_path, receipt_trust()).map(with_test_keys)?;
+    let shared = SqliteReceiptStore::open(&shared_path, store_trust()).map(with_test_keys)?;
     shared.flush_receipt_writes()?;
     shared.join_writer_on_reaper();
     assert!(shared.writer_joins_on_reaper());
@@ -911,7 +912,7 @@ fn writer_seed_wait_separates_a_failed_seed_from_a_ready_writer(
     }
 
     let (_ready_directory, ready_path) = temp_db("chio-seed-ready-")?;
-    let ready = SqliteReceiptStore::open(&ready_path, receipt_trust()).map(with_test_keys)?;
+    let ready = SqliteReceiptStore::open(&ready_path, store_trust()).map(with_test_keys)?;
     assert!(ready.wait_for_writer_seed(std::time::Duration::from_secs(30))?);
     ready.wait_for_writer_ready(std::time::Duration::from_secs(30))?;
     Ok(())
@@ -952,7 +953,7 @@ fn a_reaper_store_released_by_an_abandoned_async_task_never_joins_on_the_worker(
         .enable_time()
         .build()?;
     let (_directory, path) = temp_db("chio-writer-abandoned-task-")?;
-    let store = Arc::new(SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?);
+    let store = Arc::new(SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?);
     store.flush_receipt_writes()?;
     store.join_writer_on_reaper();
     let (release, released) = tokio::sync::oneshot::channel::<()>();

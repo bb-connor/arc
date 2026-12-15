@@ -1,7 +1,7 @@
 # Frozen analysis contract
 
 This is a prospective analysis worksheet. It contains no observed trial values.
-It carries forward Section 5 of the [approved design](../../../market/open-agent-work/06-independent-trial.md).
+It carries forward Section 5 of the [approved design](../../../research/open-agent-work/06-independent-trial.md).
 Any pre-score change must be versioned with a rationale. Once scoring starts,
 report deviations and both the original and revised analyses where meaningful.
 

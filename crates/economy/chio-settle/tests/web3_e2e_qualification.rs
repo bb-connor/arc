@@ -89,8 +89,7 @@ async fn web3_partner_qualification_emits_integrated_recovery_bundle() -> TestRe
         receipt_hash("e2e-release"),
         U256::from(1_000_000_u64),
     )?;
-    let release =
-        prepare_escrow_release(config, &escrow.dispatch, &offer, &authorization).await?;
+    let release = prepare_escrow_release(config, &escrow.dispatch, &offer, &authorization).await?;
     let release_receipt = send_from_account(config, release.call()).await?;
     let claim = prepare_escrow_claim(config, &escrow.dispatch, &accounts.beneficiary)?;
     let claim_tx = submit_call(config, &claim).await?;
@@ -150,9 +149,13 @@ async fn web3_partner_qualification_emits_integrated_recovery_bundle() -> TestRe
     {
         rpc_call(&config.rpc_url, "evm_mine", json!([])).await?;
     }
-    let reorg_finality =
-        inspect_finality_for_receipt(config, &create_receipt, 90, Some(create_receipt.observed_at))
-            .await?;
+    let reorg_finality = inspect_finality_for_receipt(
+        config,
+        &create_receipt,
+        90,
+        Some(create_receipt.observed_at),
+    )
+    .await?;
     assert_eq!(reorg_finality.status, SettlementFinalityStatus::Reorged);
     write_scenario(
         &root,

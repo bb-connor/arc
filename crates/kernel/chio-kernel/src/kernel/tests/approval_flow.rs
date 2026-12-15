@@ -1192,14 +1192,11 @@ mod singular_refusal {
             )
             .unwrap_err();
         assert!(error.to_string().contains(expected), "{error}");
-        let result = fixture
-            .kernel
-            .evaluate_tool_call_blocking(&request)?;
+        let result = fixture.kernel.evaluate_tool_call_blocking(&request)?;
         assert_eq!(invocations.load(Ordering::SeqCst), 0);
         Ok(result)
     }
 }
-
 
 #[test]
 fn ap23_unbound_tool_approval_denies_before_dispatch() -> Result<(), Box<dyn std::error::Error>> {

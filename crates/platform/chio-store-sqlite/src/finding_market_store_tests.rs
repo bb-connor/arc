@@ -108,7 +108,8 @@ fn envelope_string<T: chio_core::receipt::lineage::SignedExportPayload + Clone>(
 ) -> String {
     let role = registered_wrapper_schema_role(T::SCHEMA_ID).test_unwrap("export schema role");
     let role_signer = RoleSigner::new(role, Arc::new(signer.clone()));
-    let signed = SignedExportEnvelope::sign(body.clone(), &role_signer).test_unwrap("sign envelope");
+    let signed =
+        SignedExportEnvelope::sign(body.clone(), &role_signer).test_unwrap("sign envelope");
     String::from_utf8(canonical_json_bytes(&signed).expect("canonical envelope"))
         .expect("utf8 envelope")
 }
@@ -195,12 +196,11 @@ fn admission_body(
     backing: &FindingBondBacking,
     backing_envelope: &str,
 ) -> FindingAdmission {
-    let backing_ref = serde_json::from_str::<SignedExportEnvelope<FindingBondBacking>>(
-        backing_envelope,
-    )
-    .test_unwrap("backing envelope")
-    .body_ref()
-    .test_unwrap("backing ref");
+    let backing_ref =
+        serde_json::from_str::<SignedExportEnvelope<FindingBondBacking>>(backing_envelope)
+            .test_unwrap("backing envelope")
+            .body_ref()
+            .test_unwrap("backing ref");
     let mut admission = FindingAdmission {
         schema: FINDING_ADMISSION_SCHEMA_V1.to_string(),
         admission_id: String::new(),
@@ -580,7 +580,9 @@ fn signed_artifact_is_keyed_by_its_derived_body_ref() {
         .test_unwrap("retained signed artifact");
     assert_eq!(loaded.body, backing);
     assert!(matches!(
-        fixture.store.get_signed_artifact::<FindingAdmission>(&artifact_ref),
+        fixture
+            .store
+            .get_signed_artifact::<FindingAdmission>(&artifact_ref),
         Err(FindingMarketStoreError::Conflict(_))
     ));
     assert!(fixture
@@ -938,12 +940,7 @@ fn activate_listing_is_atomic_idempotent_and_supersedes() {
     reconcile(&fixture.store, &publication.idempotency_key, &hex64('7'), 5)
         .expect("reconcile publication");
 
-    let admission = admission_body(
-        &finding_id,
-        &artifact_sha256,
-        &backing,
-        &backing_envelope,
-    );
+    let admission = admission_body(&finding_id, &artifact_sha256, &backing, &backing_envelope);
     let admission_envelope = envelope_string(&admission, &venue);
 
     // Finalization cannot bypass the durable prepare, even when some fee

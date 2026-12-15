@@ -274,7 +274,10 @@ pub(super) fn verify_roster_link_invariants(
         if roster.roster_digest.to_hex() != roster_digest
             || roster.scope_id != scope_id
             || roster.key_epoch != key_epoch
-            || roster.predecessor_roster_digest.map(|digest| digest.to_hex()) != predecessor
+            || roster
+                .predecessor_roster_digest
+                .map(|digest| digest.to_hex())
+                != predecessor
             || canonical(&decoded.link)? != link_blob
             || stored_digest != expected
             || committed.as_deref() != Some(expected.as_str())

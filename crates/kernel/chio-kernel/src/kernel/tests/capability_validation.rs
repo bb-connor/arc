@@ -1654,11 +1654,11 @@ fn delegated_tool_call_with_scope_escalation_denies() {
         link_timestamp,
     )
     .unwrap();
-    let child = make_chain_bound_plain_capability(
+    let child = make_escalated_plain_capability(
         &kernel,
         "cap-escalated-child",
         child_kp.public_key(),
-        child_scope.clone(),
+        (parent_scope.clone(), child_scope.clone()),
         vec![link],
         &[parent_kp.public_key()],
     );
@@ -1673,9 +1673,9 @@ fn delegated_tool_call_with_scope_escalation_denies() {
         .unwrap();
     assert_eq!(response.verdict, Verdict::Deny);
     let reason = response.reason.as_deref().unwrap_or("");
-    assert!(
-        reason.contains("child scope is not a subset of parent scope"),
-        "{reason}"
+    assert_eq!(
+        reason,
+        "capability verification failed: capability rejected by chain binding: child scope is not a subset of parent scope"
     );
 
     let _ = std::fs::remove_file(path);
@@ -1810,7 +1810,8 @@ fn delegated_tool_call_exceeding_configured_max_depth_denies() {
         .register_budget_parent(parent.id.clone(), 10_000)
         .unwrap();
 
-    let child_scope = make_scope(vec![make_grant("srv-a", "read_file")]);
+    // A plain chain passes the delegated scope through unchanged.
+    let child_scope = delegable_scope.clone();
     let parent_to_child = make_chain_bound_delegation_link(
         &parent.id,
         &RoleSigner::new(AuthorityRole::Subject, Arc::new(parent_kp.clone())),
@@ -1832,11 +1833,11 @@ fn delegated_tool_call_exceeding_configured_max_depth_denies() {
         .evaluate_tool_call_blocking(&make_request("req-max-depth", &child, "read_file", "srv-a"))
         .unwrap();
     assert_eq!(response.verdict, Verdict::Deny);
-    assert!(response
-        .reason
-        .as_deref()
-        .unwrap_or("")
-        .contains("delegation depth 2 exceeds maximum 1"));
+    let reason = response.reason.as_deref().unwrap_or("");
+    assert!(
+        reason.contains("delegation depth 2 exceeds maximum 1"),
+        "{reason}"
+    );
 
     let _ = std::fs::remove_file(path);
 }

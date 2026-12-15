@@ -34,7 +34,7 @@
 #      and clears cycle_end_tag in releases.toml (CODEOWNERS review required).
 #   2. Env-var escape hatch: set MUTANTS_GATE_OVERRIDE_REASON=<reason>; the
 #      gate script downgrades a blocking-fail to a loud advisory pass. See
-#      docs/fuzzing/mutants.md "Override paths".
+#      docs/operations/testing/mutants.md "Override paths".
 
 name: mutants
 
@@ -42,9 +42,6 @@ on:
   # PR runs are scoped to trust-boundary source and mutation-control changes.
   # Untouched matrix packages stop before installing Rust or cargo-mutants.
   pull_request:
-    branches-ignore:
-      - 'project/pq-cutover'  # pq-cutover: removed in wave 9
-      - 'project/pq-contracts'  # pq-cutover: removed in wave 9
     paths:
       - ".cargo/mutants.toml"
       - ".github/workflows/mutants.yml"

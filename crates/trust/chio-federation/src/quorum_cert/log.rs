@@ -183,7 +183,9 @@ impl SealedQuorumLog {
         for index in 0..log.leaf_count() {
             let roster = match log.leaf_kind(index) {
                 Some(KeyLogLeafKind::QuorumRosterLink) => {
-                    let body = log.quorum_body(index).ok_or(QuorumLogError::MissingHistory)?;
+                    let body = log
+                        .quorum_body(index)
+                        .ok_or(QuorumLogError::MissingHistory)?;
                     let roster: QuorumRosterV1 = wire::decode(body)?;
                     Some((roster.scope_id, roster.roster_digest))
                 }
@@ -288,10 +290,7 @@ impl AdvancingSealedQuorumLog {
 
     /// Move to `next`, a sealed view of the same log that extends this one.
     pub fn advance(&self, next: SealedQuorumLog) -> Result<(), QuorumLogError> {
-        let mut current = self
-            .current
-            .write()
-            .map_err(|_| QuorumLogError::Unsealed)?;
+        let mut current = self.current.write().map_err(|_| QuorumLogError::Unsealed)?;
         let size = current.log.leaf_count();
         if next.log.log_id() != current.log.log_id()
             || next.log.leaf_count() < size

@@ -12,16 +12,6 @@ use serde_json::json;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
-fn unattached_kernel(
-    _runtime: &DurableAdmissionRuntime,
-    clock: Arc<dyn Clock>,
-) -> Result<ChioKernel, Box<dyn std::error::Error>> {
-    kernel_from_inputs(
-        crate::kernel_builder::tests::inputs(crate::test_keys::durable_kernel_keypair())?,
-        clock,
-    )
-}
-
 /// A kernel with no durable store attached, installed with `inputs`.
 pub(super) fn kernel_from_inputs(
     inputs: crate::kernel_builder::KernelAuthorityInputs,
@@ -56,11 +46,8 @@ pub(super) fn kernel_from_inputs(
 fn attach_refuses_mismatched_dpop_descriptor_without_replacing_activation() -> TestResult {
     let directory = private_tempdir()?;
     let clock: Arc<dyn Clock> = Arc::new(FixedClock::new(1_800_000_000));
-    let runtime = DurableAdmissionRuntime::open_with_clock(
-        &directory.path().join("authority.db"),
-        &crate::test_keys::durable_kernel_keypair().public_key(),
-        clock.clone(),
-    )?;
+    let fixture = super::payload_maintenance_tests::EnrolledFixture::new()?;
+    let runtime = fixture.open_with_clock(&directory.path().join("authority.db"), clock.clone())?;
     let authority = runtime
         .local_authority_store()
         .ok_or("missing local authority")?;
@@ -104,7 +91,7 @@ fn attach_refuses_mismatched_dpop_descriptor_without_replacing_activation() -> T
         configured[field] = replacement;
         let configured: DpopReplayAuthority = serde_json::from_value(configured)?;
         assert_ne!(configured, domain, "{field}");
-        let mut kernel = unattached_kernel(&runtime, clock.clone())?;
+        let mut kernel = fixture.kernel_with_clock(clock.clone())?;
         let error = runtime
             .attach(&mut kernel, Some(&configured))
             .err()
@@ -139,7 +126,7 @@ fn attach_refuses_mismatched_dpop_descriptor_without_replacing_activation() -> T
         }
     }
 
-    let mut kernel = unattached_kernel(&runtime, clock)?;
+    let mut kernel = fixture.kernel_with_clock(clock)?;
     runtime.attach(&mut kernel, Some(&domain))?;
     assert_eq!(kernel.operation_owned_dpop_authority(), Some(&domain));
     assert_eq!(

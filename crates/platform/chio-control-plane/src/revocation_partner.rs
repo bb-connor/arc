@@ -233,12 +233,7 @@ impl RevocationPartnerRegistry {
     pub fn by_issuer_dids(&self, dids: &[String]) -> Vec<&RevocationPartner> {
         self.partners
             .values()
-            .filter(|partner| {
-                partner
-                    .issuer_dids()
-                    .iter()
-                    .any(|did| dids.contains(did))
-            })
+            .filter(|partner| partner.issuer_dids().iter().any(|did| dids.contains(did)))
             .collect()
     }
 }

@@ -68,8 +68,7 @@ use chio_security_kernel::{
     CapabilitySetSuspensionGuard, Clock, ContainmentGuard, EgressRestrictionGuard,
     FlowPostInvocationHook, FlowPostInvocationPort, FlowPreDispatchHook, FlowPreDispatchPort,
     FlowPreInvocationGuard, FlowPreInvocationPort, IssuanceFreezeAdmission, MissingContextPolicy,
-    SessionThrottleGuard, SystemClock, TripwireEventPublisher,
-    TripwireGuard,
+    SessionThrottleGuard, SystemClock, TripwireEventPublisher, TripwireGuard,
 };
 use chio_security_types::ports::TripwireDetectorPort;
 use chio_store_sqlite::security_state::ActiveDefenseOverlayInventory;

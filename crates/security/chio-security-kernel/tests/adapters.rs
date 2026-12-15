@@ -15,8 +15,8 @@ use chio_flow::{
     PostInvocationFlow, ResolvedFlowRequest,
 };
 use chio_kernel::{
-    AuthorityProfile, ChioKernel, Guard, GuardContext, GuardEvidenceDeclaration,
-    KernelAuthorities, KernelAuthoritiesSpec, KernelConfig, MemoryBudgetConfig, NestedFlowBridge,
+    AuthorityProfile, ChioKernel, Guard, GuardContext, GuardEvidenceDeclaration, KernelAuthorities,
+    KernelAuthoritiesSpec, KernelConfig, MemoryBudgetConfig, NestedFlowBridge,
     PostInvocationContext, PostInvocationHook, PostInvocationPipeline, PostInvocationVerdict,
     SecurityInvocationContext, SecurityInvocationContextV1, SecurityPreDispatchContext,
     SecurityPreDispatchHook, SecurityPreDispatchPolicy, SecurityRequestLifecyclePermit,
@@ -28,8 +28,8 @@ use chio_security_kernel::{
     FlowDispatchOutcomeRecorder, FlowPostInvocationHook, FlowPostInvocationInput,
     FlowPostInvocationPort, FlowPostInvocationResolver, FlowPreDispatchHook, FlowPreDispatchInput,
     FlowPreDispatchPort, FlowPreInvocationGuard, FlowPreInvocationInput, FlowPreInvocationPort,
-    FlowPreInvocationResolver, MissingContextPolicy, SecurityEventIngress,
-    TripwireEventPublisher, TripwireGuard,
+    FlowPreInvocationResolver, MissingContextPolicy, SecurityEventIngress, TripwireEventPublisher,
+    TripwireGuard,
 };
 use chio_security_types::flow::{DeclassificationPurpose, ToolFlowDeclaration};
 use chio_security_types::ports::{
@@ -55,7 +55,6 @@ mod security_callbacks;
 
 #[path = "adapters/tripwire_arguments.rs"]
 mod tripwire_arguments;
-
 
 const FLOW_DENIALS: [FlowDenial; 19] = [
     FlowDenial::StateOverflow,
@@ -1523,7 +1522,11 @@ struct ParityPostFlow;
 
 impl FlowPostInvocationPort for ParityPostFlow {
     fn evaluate(&self, input: &FlowPostInvocationInput<'_>) -> Result<(), FlowDenial> {
-        match input.response.get("call").and_then(serde_json::Value::as_u64) {
+        match input
+            .response
+            .get("call")
+            .and_then(serde_json::Value::as_u64)
+        {
             Some(call) if call % 2 == 1 => Err(FlowDenial::PolicyFlowViolation),
             Some(_) => Err(FlowDenial::ManifestFlowViolation),
             None => Err(FlowDenial::StateChanged),

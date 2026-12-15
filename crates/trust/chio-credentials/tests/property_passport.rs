@@ -11,12 +11,12 @@
 use std::sync::Arc;
 
 use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, Keypair, RoleSigner};
+use chio_core::ppm::Ppm;
 use chio_credentials::{
     build_agent_passport, issue_reputation_credential, verify_agent_passport, AttestationWindow,
     ChioCredentialEvidence,
 };
 use chio_did::DidChio;
-use chio_core::ppm::Ppm;
 use chio_reputation::{
     BoundaryPressureMetrics, DelegationHygieneMetrics, HistoryDepthMetrics,
     IncidentCorrelationMetrics, LeastPrivilegeMetrics, LocalReputationScorecard, MetricValue,

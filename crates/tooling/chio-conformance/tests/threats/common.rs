@@ -14,7 +14,46 @@
 
 #![allow(dead_code)]
 
+use std::sync::Arc;
+
 use chio_adversarial_suite::{bundled_cases, AdversarialCase, ExpectedVerdict};
+use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, Keypair, RoleSigner};
+use chio_kernel::{AuthorityProfile, KernelAuthorities, KernelAuthoritiesSpec};
+
+/// A signer holding `key` under `role`, for threat fixtures that sign
+/// Chio artifacts directly.
+pub fn role_signer(key: &Keypair, role: AuthorityRole) -> RoleSigner {
+    RoleSigner::new(role, Arc::new(key.clone()))
+}
+
+/// Local kernel Receipt, Dispatch and Capability slots from the fixed seeds
+/// `seed`, `seed + 1` and `seed + 2`, with no Checkpoint slot.
+pub fn local_kernel_authorities(seed: u8) -> KernelAuthorities {
+    let slot =
+        |role, offset: u8| role_signer(&Keypair::from_seed(&[seed.wrapping_add(offset); 32]), role);
+    match KernelAuthorities::new(
+        KernelAuthoritiesSpec {
+            receipt: slot(AuthorityRole::Receipt, 0),
+            dispatch: slot(AuthorityRole::Dispatch, 1),
+            capability: slot(AuthorityRole::Capability, 2),
+            checkpoint: None,
+            finding_pool: None,
+            exempt_dsse: None,
+        },
+        AuthorityProfile::Local,
+    ) {
+        Ok(authorities) => authorities,
+        Err(err) => panic!("local kernel authorities must install: {err}"),
+    }
+}
+
+/// Verifier trust that enrolls only `issuer` as a Capability authority.
+pub fn capability_keys(issuer: &Keypair) -> DisjointRoleKeys {
+    match DisjointRoleKeys::from_pins([(AuthorityRole::Capability, issuer.public_key())]) {
+        Ok(keys) => keys,
+        Err(err) => panic!("capability trust fixture must enroll: {err}"),
+    }
+}
 
 /// Load every non-pending DENY-asserted bundled case that cites
 /// `threat_id`.

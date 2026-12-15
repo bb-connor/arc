@@ -21,7 +21,7 @@ async fn authenticated_issuance_route_rejects_unsigned_matching_attestation(
         &mut state.config,
         &directory.path().join("authority.sqlite3"),
         crate::test_keys::keypair(ISSUER_CAPABILITY_SEED),
-        std::sync::Arc::new(chio_security_types::clock::SystemClock),
+        std::sync::Arc::clone(&state.finding_challenge_clock),
         chio_test_support::clock::unix_seconds(),
     )?;
     state.config.access = crate::trust_control::caller_credentials::tests::test_access_with_roles(

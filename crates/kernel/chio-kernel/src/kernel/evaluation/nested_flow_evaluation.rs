@@ -61,7 +61,9 @@ impl ChioKernel {
     }
 
     #[cfg(test)]
-    pub(in crate::kernel) async fn evaluate_tool_call_with_nested_flow_client_async<C: NestedFlowClient>(
+    pub(in crate::kernel) async fn evaluate_tool_call_with_nested_flow_client_async<
+        C: NestedFlowClient,
+    >(
         &self,
         authority: super::EvaluationAuthority<'_>,
         parent_context: &OperationContext,

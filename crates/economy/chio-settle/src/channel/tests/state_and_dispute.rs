@@ -111,8 +111,14 @@ fn reservation_authorizes_payee_signed_post_service_state() -> Result<(), Channe
             &authority_key,
         ),
     )?;
-    let alternate =
-        verify_channel_reservation_proposal(&alternate, &admitted_open, prior, &authority, &trust, &channel_keys())?;
+    let alternate = verify_channel_reservation_proposal(
+        &alternate,
+        &admitted_open,
+        prior,
+        &authority,
+        &trust,
+        &channel_keys(),
+    )?;
     let reservation = verify_channel_reservation_proposal(
         &reservation,
         &admitted_open,
@@ -598,8 +604,15 @@ fn reservation_authorizes_payee_signed_post_service_state() -> Result<(), Channe
         &Keypair::from_seed(&[35; 32]),
     )?;
     assert_ne!(state.digest()?, substituted_signature.digest()?);
-    let verified_state =
-        verify_channel_state_transition(&state, prior, &reservation, &receipt, &open, &trust, &channel_keys())?;
+    let verified_state = verify_channel_state_transition(
+        &state,
+        prior,
+        &reservation,
+        &receipt,
+        &open,
+        &trust,
+        &channel_keys(),
+    )?;
     let mut substituted_state_trust = trust.clone();
     substituted_state_trust.participant_snapshot_digest = digest("other-participants");
     assert_eq!(
@@ -639,28 +652,35 @@ fn reservation_authorizes_payee_signed_post_service_state() -> Result<(), Channe
         &payee_key,
     )?;
     assert_eq!(
-        verify_channel_state_transition(&excessive, prior, &reservation, &receipt, &open, &trust, &channel_keys())
-            .err(),
+        verify_channel_state_transition(
+            &excessive,
+            prior,
+            &reservation,
+            &receipt,
+            &open,
+            &trust,
+            &channel_keys()
+        )
+        .err(),
         Some(ChannelError::AuthorityVerification)
     );
 
     let attacker_key = Keypair::from_seed(&[34; 32]);
     let mut wrong_payee = state;
-    wrong_payee.payee_signature =
-        sign_as(&wrong_payee.body, "payee".to_owned(), 3, &attacker_key)?;
+    wrong_payee.payee_signature = sign_as(&wrong_payee.body, "payee".to_owned(), 3, &attacker_key)?;
     assert_eq!(
-verify_channel_state_transition(
-        &wrong_payee,
-        prior,
-        &reservation,
-        &receipt,
-        &open,
-        &trust,
-        &channel_keys(),
-    )
-    .err(),
-Some(ChannelError::AuthorityVerification)
-);
+        verify_channel_state_transition(
+            &wrong_payee,
+            prior,
+            &reservation,
+            &receipt,
+            &open,
+            &trust,
+            &channel_keys(),
+        )
+        .err(),
+        Some(ChannelError::AuthorityVerification)
+    );
 
     let stale_close_body = build_channel_close_body(
         ChannelCloseKindV1::Contested,
@@ -714,7 +734,14 @@ Some(ChannelError::AuthorityVerification)
         &trust.settlement_authority_scope_id,
         &close_pending.channel_id,
     )?;
-    let stale_close = verify_channel_close(&stale_close, &open, prior, &close_snapshot, &trust, &channel_keys())?;
+    let stale_close = verify_channel_close(
+        &stale_close,
+        &open,
+        prior,
+        &close_snapshot,
+        &trust,
+        &channel_keys(),
+    )?;
     let stale_effective = verify_effective_channel_close(&stale_close)?;
     let chain = build_channel_state_chain(prior, std::slice::from_ref(&verified_state))?;
     let dispute_body = build_channel_dispute_body(
@@ -738,7 +765,13 @@ Some(ChannelError::AuthorityVerification)
         )?,
         body: dispute_body,
     };
-    let dispute = verify_channel_dispute(&signed_dispute, &stale_close, &chain, &submitter, &channel_keys())?;
+    let dispute = verify_channel_dispute(
+        &signed_dispute,
+        &stale_close,
+        &chain,
+        &submitter,
+        &channel_keys(),
+    )?;
     let admitted_dispute_digest = dispute.artifact().digest()?;
     let disputed_lifecycle = ChannelLifecycleViewV1 {
         latest_state_digest: verified_state.digest()?,
@@ -784,8 +817,13 @@ Some(ChannelError::AuthorityVerification)
         submitter.submitter_key_epoch,
         &payer_key,
     )?;
-    let substituted_dispute =
-        verify_channel_dispute(&substituted_dispute, &stale_close, &chain, &submitter, &channel_keys())?;
+    let substituted_dispute = verify_channel_dispute(
+        &substituted_dispute,
+        &stale_close,
+        &chain,
+        &submitter,
+        &channel_keys(),
+    )?;
     assert_eq!(
         verify_effective_channel_dispute_advance(
             &stale_effective,
@@ -871,7 +909,14 @@ Some(ChannelError::AuthorityVerification)
     let mut deadline_submitter = submitter.clone();
     deadline_submitter.trusted_time_unix_ms = stale_close.artifact().body.dispute_deadline_unix_ms;
     assert_eq!(
-        verify_channel_dispute(&signed_dispute, &stale_close, &chain, &deadline_submitter, &channel_keys()).err(),
+        verify_channel_dispute(
+            &signed_dispute,
+            &stale_close,
+            &chain,
+            &deadline_submitter,
+            &channel_keys()
+        )
+        .err(),
         Some(ChannelError::AuthorityVerification)
     );
 
@@ -884,7 +929,14 @@ Some(ChannelError::AuthorityVerification)
         &payer_key,
     )?;
     assert_eq!(
-        verify_channel_dispute(&equal_sequence, &stale_close, &chain, &submitter, &channel_keys()).err(),
+        verify_channel_dispute(
+            &equal_sequence,
+            &stale_close,
+            &chain,
+            &submitter,
+            &channel_keys()
+        )
+        .err(),
         Some(ChannelError::InvalidField("channel_dispute_sequence"))
     );
     Ok(())
@@ -923,8 +975,8 @@ fn channel_signatures_bind_identity_metadata_and_evm_keys_are_canonical() -> Res
     // signer outside the Subject set is refused before any verification.
     let valid = sign_as(&body, "payer".to_owned(), 1, &key)?;
     valid.verify(&body, "payer", 1, &key.public_key().id(), &channel_keys())?;
-    let empty = DisjointRoleKeys::from_pins([])
-        .unwrap_or_else(|error| panic!("empty enrollment: {error}"));
+    let empty =
+        DisjointRoleKeys::from_pins([]).unwrap_or_else(|error| panic!("empty enrollment: {error}"));
     assert_eq!(
         valid
             .verify(&body, "payer", 1, &key.public_key().id(), &empty)
@@ -1079,8 +1131,15 @@ fn reservation_payer_and_authority_signatures_cannot_be_swapped() -> Result<(), 
         &authority_key,
     );
     let verify = |signed: &SignedChannelReservationV1| {
-        verify_channel_reservation_proposal(signed, &admitted_open, prior, &authority, &trust, &channel_keys())
-            .map(|_| ())
+        verify_channel_reservation_proposal(
+            signed,
+            &admitted_open,
+            prior,
+            &authority,
+            &trust,
+            &channel_keys(),
+        )
+        .map(|_| ())
     };
 
     let valid = sign_reservation(body.clone(), payer, authority_slot)?;
@@ -1161,7 +1220,10 @@ fn reservation_payer_and_authority_signatures_cannot_be_swapped() -> Result<(), 
         ),
     )?
     .payer_signature;
-    assert_eq!(verify(&other_binding), Err(ChannelError::AuthorityVerification));
+    assert_eq!(
+        verify(&other_binding),
+        Err(ChannelError::AuthorityVerification)
+    );
 
     // One key cannot fill both slots.
     assert_eq!(

@@ -140,15 +140,22 @@ pub(super) fn retain_identity(
     )?;
     let bytes = canonical_blob(identity)?;
     // An unsigned identity's digest covers all of its bytes.
-    retain(tx, Retained::Identity, &digest, &bytes, |_| false, || {
-        tx.execute(
-            "INSERT INTO root_exchange_provider_identities (provider_identity_digest, identity)
+    retain(
+        tx,
+        Retained::Identity,
+        &digest,
+        &bytes,
+        |_| false,
+        || {
+            tx.execute(
+                "INSERT INTO root_exchange_provider_identities (provider_identity_digest, identity)
              VALUES (?1, ?2)",
-            params![digest_column(&digest), bytes],
-        )
-        .map(|_| ())
-        .map_err(sqlite_error)
-    })
+                params![digest_column(&digest), bytes],
+            )
+            .map(|_| ())
+            .map_err(sqlite_error)
+        },
+    )
 }
 
 /// Read retained bytes by digest and re-verify the digest of what is read.

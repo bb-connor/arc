@@ -22,8 +22,8 @@ FAKE_RECEIPT = {
     "decision": {"verdict": "allow"},
     "content_hash": "deadbeef",
     "policy_hash": "cafebabe",
-    "kernel_key": "aa" * 32,
-    "signature": "bb" * 64,
+    "signer": "aa" * 32,
+    "signature": "sig1.fixture",
 }
 
 SNAPSHOT = {

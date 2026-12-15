@@ -60,9 +60,7 @@ const PROTOCOL_PRIMITIVES_CORPUS: &str = "tests/bindings/fixtures/protocol-primi
 /// generators still run. `wave8_pending_corpora_are_still_pre_pq` fails once a
 /// listed file is regenerated, so the entry leaves this list with the
 /// regeneration.
-const WAVE8_PENDING: &[(&str, &str)] = &[
-    (MANIFEST_CORPUS, "signer_key"),
-];
+const WAVE8_PENDING: &[(&str, &str)] = &[(MANIFEST_CORPUS, "signer_key")];
 
 const RECEIPT_SEED: u8 = 7;
 const SIGNING_SEED: u8 = 9;

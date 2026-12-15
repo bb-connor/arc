@@ -165,8 +165,12 @@ fn conformance_registry(
     seed_byte: u8,
     captured: &[CapturedVerdict],
     known_tool_names: &[&str],
-) -> Result<(String, chio_manifest::VerifiedManifestRegistry), ReplayError> {
+) -> Result<(chio_core::KeyId, chio_manifest::VerifiedManifestRegistry), ReplayError> {
     let keypair = chio_core::Keypair::from_seed(&[seed_byte; 32]);
+    let signer = chio_core::crypto::RoleSigner::new(
+        chio_core::crypto::AuthorityRole::Manifest,
+        std::sync::Arc::new(keypair.clone()),
+    );
     let mut tool_names = captured
         .iter()
         .map(|entry| entry.invocation.tool_name.as_str())
@@ -201,9 +205,9 @@ fn conformance_registry(
             .collect(),
         server_tools: Vec::new(),
         required_permissions: None,
-        public_key: keypair.public_key().to_hex(),
+        signer: keypair.public_key().id(),
     };
-    let signed = chio_manifest::sign_manifest(&manifest, &keypair).map_err(|error| {
+    let signed = chio_manifest::sign_manifest(&manifest, &signer).map_err(|error| {
         invalid_fixture(
             path,
             format!("provider conformance manifest signing failed: {error}"),
@@ -213,6 +217,7 @@ fn conformance_registry(
     registry
         .register_public_only(
             signed,
+            server_id,
             &keypair.public_key(),
             chio_manifest::RuntimeToolTopology::remote(),
         )
@@ -222,7 +227,7 @@ fn conformance_registry(
                 format!("provider conformance manifest admission failed: {error}"),
             )
         })?;
-    Ok((keypair.public_key().to_hex(), registry))
+    Ok((keypair.public_key().id(), registry))
 }
 
 #[cfg(test)]

@@ -325,12 +325,18 @@ fn merge_reputation_weights(
                     least_privilege_ppm: child_weights
                         .least_privilege_ppm
                         .or(base_weights.least_privilege_ppm),
-                    history_depth_ppm: child_weights.history_depth_ppm.or(base_weights.history_depth_ppm),
-                    tool_diversity_ppm: child_weights.tool_diversity_ppm.or(base_weights.tool_diversity_ppm),
+                    history_depth_ppm: child_weights
+                        .history_depth_ppm
+                        .or(base_weights.history_depth_ppm),
+                    tool_diversity_ppm: child_weights
+                        .tool_diversity_ppm
+                        .or(base_weights.tool_diversity_ppm),
                     delegation_hygiene_ppm: child_weights
                         .delegation_hygiene_ppm
                         .or(base_weights.delegation_hygiene_ppm),
-                    reliability_ppm: child_weights.reliability_ppm.or(base_weights.reliability_ppm),
+                    reliability_ppm: child_weights
+                        .reliability_ppm
+                        .or(base_weights.reliability_ppm),
                     incident_correlation_ppm: child_weights
                         .incident_correlation_ppm
                         .or(base_weights.incident_correlation_ppm),
@@ -895,7 +901,10 @@ mod tests {
         let reputation = merged_extensions.reputation.expect("merged reputation");
         let scoring = reputation.scoring.expect("merged scoring");
         let weights = scoring.weights.expect("merged weights");
-        assert_eq!(weights.boundary_pressure_ppm, Some(Ppm::from_const(100_000)));
+        assert_eq!(
+            weights.boundary_pressure_ppm,
+            Some(Ppm::from_const(100_000))
+        );
         assert_eq!(weights.least_privilege_ppm, Some(Ppm::from_const(300_000)));
         assert_eq!(weights.reliability_ppm, Some(Ppm::from_const(800_000)));
         assert_eq!(scoring.temporal_decay_half_life_days, Some(30));

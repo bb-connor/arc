@@ -1124,7 +1124,7 @@ mod tests {
             directory.path().join("receipts.db"),
             crate::evidence_export::tests::evidence_receipt_trust(),
         )
-            .test_expect("receipt store opens");
+        .test_expect("receipt store opens");
         let alongside =
             SqliteSettlementOutcomeStore::open_alongside(&receipts).test_expect("alongside opens");
         let standalone = SqliteSettlementOutcomeStore::open_with_pool(receipts.pool.clone())

@@ -1582,7 +1582,7 @@ fn schema_tagged_verifiers_reject_supported_key_with_unsupported_schema() {
         &keypair,
     );
     let lineage = receipt_lineage_from_body(lineage_body, lineage_signature);
-    assert!(lineage.verify_integrity_embedded_key().is_err());
+    assert!(lineage.verify_signature(&keypair.public_key()).is_err());
 
     // Use a valid signature and the same body and pin throughout. The
     // retired identifier must fail before signature verification.
@@ -1624,4 +1624,46 @@ fn schema_tagged_request_lineage_record_rejects_unsupported_schema_id() {
 
     record.schema = UNSUPPORTED_SCHEMA.to_string();
     assert!(record.validate_schema().is_err());
+}
+
+/// A lineage statement verifies only under the Receipt key a resolver pins
+/// for its signer id, never under the key it carries.
+#[test]
+fn receipt_lineage_statement_verifies_only_under_a_pinned_receipt_key() {
+    use chio_core_types::crypto::{AuthorityRole, DisjointRoleKeys};
+    use chio_core_types::Error;
+
+    let kernel = Keypair::from_seed(&[0x51; 32]);
+    let body = receipt_lineage_body(&kernel);
+    let signature = sign_body(
+        chio_core_types::receipt::lineage::CHIO_RECEIPT_LINEAGE_STATEMENT_SCHEMA,
+        &body,
+        &kernel,
+    );
+    let statement = receipt_lineage_from_body(body, signature);
+
+    let pinned =
+        DisjointRoleKeys::from_pins([(AuthorityRole::Receipt, kernel.public_key())]).unwrap();
+    assert!(statement.verify(&pinned).is_ok());
+
+    let unpinned = DisjointRoleKeys::from_pins([(
+        AuthorityRole::Receipt,
+        Keypair::from_seed(&[0x52; 32]).public_key(),
+    )])
+    .unwrap();
+    assert!(matches!(
+        statement.verify(&unpinned),
+        Err(Error::UnresolvedSigner {
+            role: AuthorityRole::Receipt
+        })
+    ));
+
+    let other_role =
+        DisjointRoleKeys::from_pins([(AuthorityRole::Checkpoint, kernel.public_key())]).unwrap();
+    assert!(matches!(
+        statement.verify(&other_role),
+        Err(Error::UnresolvedSigner {
+            role: AuthorityRole::Receipt
+        })
+    ));
 }

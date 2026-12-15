@@ -12,8 +12,7 @@ use serde::Serialize;
 use super::commit::{append_projection_commit, prefixed_digest, ProjectionMutation};
 use super::{
     canonical, decode_record, invalid, read_u64, sqlite_error, sqlite_read_u64, sqlite_u64,
-    validate_time, QuorumRotationRecord, QuorumRotationState, QuorumStoreError,
-    SqliteQuorumStore,
+    validate_time, QuorumRotationRecord, QuorumRotationState, QuorumStoreError, SqliteQuorumStore,
 };
 
 const ROTATION_ID_PREFIX: &[u8] = b"chio.quorum.rotation.id.v1\0";
@@ -88,7 +87,9 @@ impl SqliteQuorumStore {
         let transaction = self.begin_write(&mut connection, fence)?;
         if let Some(staged) = load_staged(&transaction, scope_id)? {
             let summary: QuorumSessionBurnSummaryV1 = decode_record(&staged.burn_summary_json)?;
-            if staged.key_epoch != key_epoch || drained_summary(&transaction, scope_id, key_epoch)? != summary {
+            if staged.key_epoch != key_epoch
+                || drained_summary(&transaction, scope_id, key_epoch)? != summary
+            {
                 return Err(QuorumStoreError::Conflict(
                     "another rotation is staged for the scope",
                 ));
@@ -166,7 +167,12 @@ impl SqliteQuorumStore {
             .compare_and_swap_epoch(advance)
             .map_err(|error| QuorumStoreError::Unavailable(error.to_string()))?;
         expected.check(&anchored.checkpoint)?;
-        self.persist_anchored(&rotation_id, &anchored.checkpoint, fence, trusted_now_unix_ms)?;
+        self.persist_anchored(
+            &rotation_id,
+            &anchored.checkpoint,
+            fence,
+            trusted_now_unix_ms,
+        )?;
         Ok(anchored)
     }
 
@@ -189,7 +195,13 @@ impl SqliteQuorumStore {
         stored.state = QuorumRotationState::Discarded;
         advance_record(&mut stored, fence, trusted_now_unix_ms)?;
         update_rotation(&transaction, &stored)?;
-        append_rotation_commit(&transaction, self, &stored, "quorum.rotation.discard", fence)?;
+        append_rotation_commit(
+            &transaction,
+            self,
+            &stored,
+            "quorum.rotation.discard",
+            fence,
+        )?;
         self.commit_write(transaction)?;
         self.sync_after_write(&connection)?;
         Ok(public_record(&stored))
@@ -243,7 +255,13 @@ impl SqliteQuorumStore {
                 ],
             )
             .map_err(sqlite_error)?;
-        append_rotation_commit(&transaction, self, &stored, "quorum.rotation.anchored", fence)?;
+        append_rotation_commit(
+            &transaction,
+            self,
+            &stored,
+            "quorum.rotation.anchored",
+            fence,
+        )?;
         self.commit_write(transaction)?;
         self.sync_after_write(&connection)
     }
@@ -361,7 +379,9 @@ fn drained_summary(
             Digest32::from_hex(&id).map_err(|_| invalid("burned session id is invalid"))
         })
         .collect::<Result<Vec<_>, _>>()?;
-    Ok(QuorumSessionBurnSummaryV1::new(scope_id, key_epoch, burned)?)
+    Ok(QuorumSessionBurnSummaryV1::new(
+        scope_id, key_epoch, burned,
+    )?)
 }
 
 fn anchored_exists(
@@ -413,7 +433,10 @@ fn rotation_record_digest(stored: &StoredRotation) -> Result<String, QuorumStore
             burn_summary_json_digest: sha256_hex(&stored.burn_summary_json),
             burn_root: &stored.burn_root,
             anchored_checkpoint_id: stored.anchored_checkpoint_id.as_deref(),
-            anchored_checkpoint_json_digest: stored.anchored_checkpoint_json.as_deref().map(sha256_hex),
+            anchored_checkpoint_json_digest: stored
+                .anchored_checkpoint_json
+                .as_deref()
+                .map(sha256_hex),
             source_store_uuid: &stored.source_fence.store_uuid,
             source_lease_id: &stored.source_fence.lease_id,
             source_owner_epoch: stored.source_fence.owner_epoch,
@@ -551,7 +574,9 @@ fn load_rotation_query(
 ) -> Result<Option<StoredRotation>, QuorumStoreError> {
     connection
         .query_row(
-            &format!("SELECT {ROTATION_COLUMNS} FROM quorum_roster_rotations WHERE rotation_id = ?1"),
+            &format!(
+                "SELECT {ROTATION_COLUMNS} FROM quorum_roster_rotations WHERE rotation_id = ?1"
+            ),
             [rotation_id],
             rotation_from_row,
         )

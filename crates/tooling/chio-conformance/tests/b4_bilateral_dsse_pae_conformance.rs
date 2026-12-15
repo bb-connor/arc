@@ -9,8 +9,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
-use chio_core::crypto::{sha256_hex, Keypair};
+use chio_core::crypto::{sha256_hex, AuthorityRole, Keypair, RoleSigner};
 use chio_core::receipt::{
     body::ChioReceipt, body::ChioReceiptBody, decision::Decision, decision::ToolCallAction,
     kinds::TrustLevel,
@@ -21,13 +22,14 @@ use chio_federation::{
     bilateral_dsse::sign_dsse_envelope_with_cosigner, bilateral_dsse::verify_dsse_envelope,
     bilateral_dsse::BilateralPredicateExtensions, bilateral_dsse::CapabilityLeaseRef,
     bilateral_dsse::PolicyEvaluationSummary, bilateral_dsse::PolicyVerdict,
-    bilateral_verifier::verify_bilateral_cosign_invocation, bilateral_verifier::ActionClassKind,
-    bilateral_verifier::GovernanceReceiptStore, bilateral_verifier::InMemoryGovernanceReceiptStore,
-    bilateral_verifier::InMemoryLeaseRegistry, bilateral_verifier::InMemoryReceiptStore,
-    bilateral_verifier::PeerPinSet, bilateral_verifier::PinnedEpoch,
-    bilateral_verifier::PinnedPeer, bilateral_verifier::ReceiptStore,
-    bilateral_verifier::ResolvedLease, bilateral_verifier::RevocationOracle,
-    bilateral_verifier::UnknownActionClassPolicy, bilateral_verifier::VerifierConfig,
+    bilateral_dsse::ToolHostSigningKeys, bilateral_verifier::verify_bilateral_cosign_invocation,
+    bilateral_verifier::ActionClassKind, bilateral_verifier::GovernanceReceiptStore,
+    bilateral_verifier::InMemoryGovernanceReceiptStore, bilateral_verifier::InMemoryLeaseRegistry,
+    bilateral_verifier::InMemoryReceiptStore, bilateral_verifier::PeerPinSet,
+    bilateral_verifier::PinnedEpoch, bilateral_verifier::PinnedPeer,
+    bilateral_verifier::ReceiptStore, bilateral_verifier::ResolvedLease,
+    bilateral_verifier::RevocationOracle, bilateral_verifier::UnknownActionClassPolicy,
+    bilateral_verifier::VerifierConfig,
 };
 
 const ORG_A: &str = "did:chio:org-a";
@@ -36,7 +38,11 @@ const TOOL: &str = "file_read";
 const LEASE_ID: &str = "lease-b4-pae";
 const NOW_MS: u64 = 1_734_000_000_000;
 
-fn sample_receipt(kp_b: &Keypair) -> ChioReceipt {
+fn signer(role: AuthorityRole, key: &Keypair) -> RoleSigner {
+    RoleSigner::new(role, Arc::new(key.clone()))
+}
+
+fn sample_receipt(kp_r: &Keypair) -> ChioReceipt {
     ChioReceipt::sign(
         ChioReceiptBody {
             id: "rcpt-b4-pae".to_string(),
@@ -61,10 +67,10 @@ fn sample_receipt(kp_b: &Keypair) -> ChioReceipt {
             metadata: None,
             trust_level: TrustLevel::default(),
             tenant_id: None,
-            signer: kp_b.public_key().id(),
+            signer: kp_r.public_key().id(),
             subject: None,
         },
-        kp_b,
+        &signer(AuthorityRole::Receipt, kp_r),
     )
     .unwrap()
 }
@@ -103,6 +109,7 @@ fn full_extensions() -> BilateralPredicateExtensions {
 struct StrictFixture {
     kp_a: Keypair,
     kp_b: Keypair,
+    kp_r: Keypair,
     receipt: ChioReceipt,
     receipt_store: InMemoryReceiptStore,
     lease_registry: InMemoryLeaseRegistry,
@@ -115,7 +122,8 @@ struct StrictFixture {
 fn strict_fixture() -> StrictFixture {
     let kp_a = Keypair::generate();
     let kp_b = Keypair::generate();
-    let receipt = sample_receipt(&kp_b);
+    let kp_r = Keypair::generate();
+    let receipt = sample_receipt(&kp_r);
 
     let mut receipt_store = InMemoryReceiptStore::new();
     receipt_store.insert(receipt.clone());
@@ -132,19 +140,28 @@ fn strict_fixture() -> StrictFixture {
     peer_pin_set.insert(PinnedPeer {
         kernel_id: ORG_A.to_string(),
         public_key: kp_a.public_key(),
+        receipt_public_key: Keypair::generate().public_key(),
         ladder_manifest_ref: None,
     });
     peer_pin_set.insert(PinnedPeer {
         kernel_id: ORG_B.to_string(),
         public_key: kp_b.public_key(),
+        receipt_public_key: kp_r.public_key(),
         ladder_manifest_ref: None,
     });
 
-    let cosigner = InProcessCoSigner::new(ORG_A, kp_a.clone(), kp_b.public_key());
+    let cosigner = InProcessCoSigner::new(
+        ORG_A,
+        signer(AuthorityRole::ExemptDsse, &kp_a),
+        kp_b.public_key(),
+        kp_r.public_key(),
+    )
+    .expect("independent origin, tool-host and receipt keys");
 
     StrictFixture {
         kp_a,
         kp_b,
+        kp_r,
         receipt,
         receipt_store,
         lease_registry,
@@ -184,7 +201,10 @@ fn full_dsse_pae_cosigner_path_verifies_under_strict_profile() {
     let envelope = sign_dsse_envelope_with_cosigner(
         &fixture.receipt,
         &fixture.kp_a.public_key(),
-        &fixture.kp_b,
+        ToolHostSigningKeys {
+            dsse: &signer(AuthorityRole::ExemptDsse, &fixture.kp_b),
+            receipt: &fixture.kp_r.public_key(),
+        },
         ORG_A,
         ORG_B,
         TOOL,
@@ -198,6 +218,7 @@ fn full_dsse_pae_cosigner_path_verifies_under_strict_profile() {
         &envelope,
         &fixture.kp_a.public_key(),
         &fixture.kp_b.public_key(),
+        &fixture.kp_r.public_key(),
     )
     .expect("signature-slice verification must pass");
     verify_bilateral_cosign_invocation(
@@ -217,8 +238,11 @@ fn bare_signature_slice_is_rejected_by_strict_profile() {
     let fixture = strict_fixture();
     let envelope = sign_dsse_envelope(
         &fixture.receipt,
-        &fixture.kp_a,
-        &fixture.kp_b,
+        &signer(AuthorityRole::ExemptDsse, &fixture.kp_a),
+        ToolHostSigningKeys {
+            dsse: &signer(AuthorityRole::ExemptDsse, &fixture.kp_b),
+            receipt: &fixture.kp_r.public_key(),
+        },
         ORG_A,
         ORG_B,
         TOOL,

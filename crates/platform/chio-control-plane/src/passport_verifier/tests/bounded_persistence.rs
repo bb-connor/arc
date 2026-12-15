@@ -1,11 +1,11 @@
 use super::*;
-use chio_core::Keypair;
+use crate::passport_verifier::test_fixtures::fixture_issuer_keys;
 use crate::signed_input::{ISSUANCE_RESERVE_BYTES, MAX_SIGNED_FILE_BYTES};
+use chio_core::Keypair;
 use chio_credentials::{
     build_agent_passport, default_oid4vci_passport_issuer_metadata, issue_reputation_credential,
     AttestationWindow, ChioCredentialEvidence, OID4VCI_PRE_AUTHORIZED_GRANT_TYPE,
 };
-use crate::passport_verifier::test_fixtures::fixture_issuer_keys;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -198,7 +198,10 @@ fn a_stored_offer_from_an_unpinned_issuer_is_refused_at_redeem() -> TestResult {
         300,
         &unpinned,
     );
-    assert!(refused.is_err(), "an unpinned issuer's offer must be refused");
+    assert!(
+        refused.is_err(),
+        "an unpinned issuer's offer must be refused"
+    );
     let issue_refused = PassportIssuanceOfferRegistry::default().issue_offer(
         &metadata()?,
         passport()?,
@@ -207,7 +210,10 @@ fn a_stored_offer_from_an_unpinned_issuer_is_refused_at_redeem() -> TestResult {
         ISSUED_AT,
         &unpinned,
     );
-    assert!(issue_refused.is_err(), "an unpinned issuer's passport is never offered");
+    assert!(
+        issue_refused.is_err(),
+        "an unpinned issuer's passport is never offered"
+    );
     Ok(())
 }
 

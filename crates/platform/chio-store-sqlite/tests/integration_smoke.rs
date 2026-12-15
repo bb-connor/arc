@@ -1,9 +1,9 @@
 use std::fs;
 use std::sync::Arc;
 
+use chio_kernel::authority::replication::AuthorityEnvelopeClockPolicy;
 use chio_kernel::budget_store::BudgetEventAuthority;
 use chio_kernel::{BudgetStore, RevocationRecord};
-use chio_kernel::authority::replication::AuthorityEnvelopeClockPolicy;
 use chio_security_types::clock::FixedClock;
 use chio_store_sqlite::{
     SqliteBudgetStore, SqliteCapabilityAuthority, SqliteRevocationStore, TestAuthorityHost,

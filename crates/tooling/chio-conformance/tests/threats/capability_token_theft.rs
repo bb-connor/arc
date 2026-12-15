@@ -14,7 +14,7 @@
 //
 // The single-entry verifier (`verify_capability_full`, sibling of
 // `verify_capability_with_budgets`, sharing the canonical-JSON pre-image
-// logic via `CapabilityToken::verify_integrity_embedded_key`) routes every
+// logic via `CapabilityToken::verify_signature`) routes every
 // kernel and verifier capability admission through one fail-closed
 // surface; this conformance test pins that surface.
 //
@@ -23,8 +23,8 @@
 // 1. ScopeSuperset. An attacker who obtained a
 //    signed token mutates `scope` to expand authority beyond what the
 //    issuer signed. The canonical-JSON signing pre-image now differs
-//    and `CapabilityToken::verify_integrity_embedded_key` fails the
-//    Ed25519 signature check; production returns
+//    and `CapabilityToken::verify_signature` fails the
+//    signature check; production returns
 //    `CapabilityError::InvalidSignature`.
 //
 // 2. PartialSignature. An attacker re-targets a
@@ -52,10 +52,12 @@ use chio_core::capability::{
     scope::{ChioScope, Operation, ToolGrant},
     token::{CapabilityToken, CapabilityTokenBody},
 };
-use chio_core::crypto::Keypair;
+use chio_core::crypto::{AuthorityRole, Keypair};
 use chio_kernel_core::capability_verify::{verify_capability_with_budgets, CapabilityError};
 use chio_kernel_core::clock::FixedClock;
 use chio_kernel_core::NoopBudgetRegistry;
+
+use crate::common::{capability_keys, role_signer};
 
 fn empty_scope() -> ChioScope {
     ChioScope::default()
@@ -88,15 +90,15 @@ fn signed_root_cap(
 ) -> CapabilityToken {
     let body = CapabilityTokenBody {
         id: cap_id.to_string(),
-        issuer: issuer.public_key(),
-        subject: subject.public_key(),
+        issuer: issuer.public_key().id(),
+        subject: subject.public_key().id(),
         scope,
         issued_at,
         expires_at,
         delegation_chain: Vec::new(),
         aggregate_invocation_budget: None,
     };
-    match CapabilityToken::sign(body, issuer) {
+    match CapabilityToken::sign(body, &role_signer(issuer, AuthorityRole::Capability)) {
         Ok(token) => token,
         Err(err) => panic!("root capability fixture must sign: {err}"),
     }
@@ -135,7 +137,7 @@ fn threat_capability_token_theft_scope_superset_after_sign_rejected() {
     let mut budgets = NoopBudgetRegistry;
     let err = match verify_capability_with_budgets(
         &token,
-        &[authority.public_key()],
+        &capability_keys(&authority),
         &clock,
         &mut budgets,
     ) {
@@ -177,14 +179,14 @@ fn threat_capability_token_theft_partial_signature_retargeted_issuer_rejected() 
     // Re-target to attacker's public key while keeping the original
     // signature bytes. Without re-signing the token, the issuer field
     // and the signature no longer agree.
-    token.issuer = attacker.public_key();
+    token.issuer = attacker.public_key().id();
 
     let clock = FixedClock::new(150);
     let mut budgets = NoopBudgetRegistry;
     let err = match verify_capability_with_budgets(
         &token,
         // Attacker's key is NOT in the trusted set.
-        &[authority.public_key()],
+        &capability_keys(&authority),
         &clock,
         &mut budgets,
     ) {
@@ -225,7 +227,7 @@ fn threat_capability_token_theft_replayed_after_expiry_rejected() {
     let mut budgets = NoopBudgetRegistry;
     let err = match verify_capability_with_budgets(
         &token,
-        &[authority.public_key()],
+        &capability_keys(&authority),
         &clock,
         &mut budgets,
     ) {
@@ -256,7 +258,7 @@ fn threat_capability_token_theft_legitimate_token_round_trips() {
     let clock = FixedClock::new(150);
     let mut budgets = NoopBudgetRegistry;
     if let Err(err) =
-        verify_capability_with_budgets(&token, &[authority.public_key()], &clock, &mut budgets)
+        verify_capability_with_budgets(&token, &capability_keys(&authority), &clock, &mut budgets)
     {
         panic!(
             "legitimate token MUST verify (otherwise the deny guard is \

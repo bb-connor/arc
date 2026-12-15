@@ -49,39 +49,44 @@ impl HistoryFixture {
             authority_id: authority_id.clone(),
             key_id: old.public_key().id(),
             public_key: old.public_key(),
-            operation: KeyLogOperation::Genesis { role: support::LOG_ROLE },
+            operation: KeyLogOperation::Genesis {
+                role: support::LOG_ROLE,
+            },
             effective_at: 1_000,
             verify_until: None,
             reason: Some(EventReason::new("initial key").test_unwrap()),
             issued_at: 1_000,
         };
-        let policy = chio_keyring::test_support::enrolled_genesis_policy(KeyLogPolicyConfig {
-            role: support::LOG_ROLE,
-            cold_root: support::cold_root(),
-            log_id: log_id.clone(),
-            authority_id: authority_id.clone(),
-            bootstrap_key: bootstrap.public_key(),
-            operator_key: operator.public_key().test_unwrap(),
-            witness_roster_id: roster_id.clone(),
-            witness_keys: BTreeMap::from([
-                (
-                    WitnessId::new("witness.a").test_unwrap(),
-                    witnesses[0].public_key().test_unwrap(),
-                ),
-                (
-                    WitnessId::new("witness.b").test_unwrap(),
-                    witnesses[1].public_key().test_unwrap(),
-                ),
-                (
-                    WitnessId::new("witness.c").test_unwrap(),
-                    witnesses[2].public_key().test_unwrap(),
-                ),
-            ]),
-            recovery_policy_id: RecoveryPolicyId::new("recovery.enterprise.v1").test_unwrap(),
-            recovery_keys: BTreeMap::new(),
-            recovery_threshold: 0,
-            max_checkpoint_future_skew: 100,
-        }, &mut genesis_body)
+        let policy = chio_keyring::test_support::enrolled_genesis_policy(
+            KeyLogPolicyConfig {
+                role: support::LOG_ROLE,
+                cold_root: support::cold_root(),
+                log_id: log_id.clone(),
+                authority_id: authority_id.clone(),
+                bootstrap_key: bootstrap.public_key(),
+                operator_key: operator.public_key().test_unwrap(),
+                witness_roster_id: roster_id.clone(),
+                witness_keys: BTreeMap::from([
+                    (
+                        WitnessId::new("witness.a").test_unwrap(),
+                        witnesses[0].public_key().test_unwrap(),
+                    ),
+                    (
+                        WitnessId::new("witness.b").test_unwrap(),
+                        witnesses[1].public_key().test_unwrap(),
+                    ),
+                    (
+                        WitnessId::new("witness.c").test_unwrap(),
+                        witnesses[2].public_key().test_unwrap(),
+                    ),
+                ]),
+                recovery_policy_id: RecoveryPolicyId::new("recovery.enterprise.v1").test_unwrap(),
+                recovery_keys: BTreeMap::new(),
+                recovery_threshold: 0,
+                max_checkpoint_future_skew: 100,
+            },
+            &mut genesis_body,
+        )
         .test_unwrap();
         let log_id = policy.log_id().clone();
         let genesis = SignedKeyLogEvent {

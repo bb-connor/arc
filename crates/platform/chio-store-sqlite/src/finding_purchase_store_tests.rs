@@ -92,7 +92,8 @@ fn envelope_string<T: chio_core::receipt::lineage::SignedExportPayload + Clone>(
 ) -> String {
     let role = registered_wrapper_schema_role(T::SCHEMA_ID).test_unwrap("export schema role");
     let role_signer = RoleSigner::new(role, Arc::new(signer.clone()));
-    let signed = SignedExportEnvelope::sign(body.clone(), &role_signer).test_unwrap("sign envelope");
+    let signed =
+        SignedExportEnvelope::sign(body.clone(), &role_signer).test_unwrap("sign envelope");
     String::from_utf8(canonical_json_bytes(&signed).expect("canonical envelope"))
         .expect("utf8 envelope")
 }

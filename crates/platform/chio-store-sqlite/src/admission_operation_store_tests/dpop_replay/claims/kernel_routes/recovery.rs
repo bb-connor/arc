@@ -95,9 +95,10 @@ fn startup_refuses_expired_pre_dispatch_dpop_without_a_retained_original() -> An
         )?;
         let expires = credential.valid_through_unix_secs()? + 1;
         let intent = candidate(&operation, "owned", credential, phase)?;
-        let (operation, _) = fixture
-            .store
-            .claim_dpop_replay(&operation, &lease, &intent, now_ms())?;
+        let (operation, _) =
+            fixture
+                .store
+                .claim_dpop_replay(&operation, &lease, &intent, now_ms())?;
         let claimed = fixture.store.load_dpop_replay_claim_history(
             operation.binding().operation_id(),
             &fixture.fence,

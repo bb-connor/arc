@@ -2,10 +2,10 @@
 use super::*;
 use chio_core::capability::scope::{ChioScope, Constraint, Operation, ToolGrant};
 use chio_kernel::governed_approval_replay::GovernedApprovalReplayStore;
+use chio_kernel::test_support::RetainedTestOrigins;
 use chio_kernel::{
     ChioKernel, KernelError, NestedFlowBridge, ToolCallRequest, ToolServerConnection, Verdict,
 };
-use chio_kernel::test_support::RetainedTestOrigins;
 use std::sync::atomic::{AtomicUsize, Ordering};
 #[path = "kernel_routes/authenticated_caller.rs"]
 mod authenticated_caller;
@@ -140,11 +140,9 @@ impl Route {
         let agent = Keypair::generate();
         let scope = policy_scope(limits);
         crate::test_authority::pin_capability_scope(&self.kernel, &scope)?;
-        let capability = self.kernel.issue_capability(
-            &agent.public_key(),
-            scope,
-            300,
-        )?;
+        let capability = self
+            .kernel
+            .issue_capability(&agent.public_key(), scope, 300)?;
         let arguments = serde_json::json!({"record": id});
         let mut intent = GovernedTransactionIntent {
             id: id.into(),
@@ -206,7 +204,8 @@ impl Route {
             lock_root,
             _clock: None,
         };
-        let mut kernel = kernel_recovery::kernel_with_signer(&fixture, self.signer.clone(), &self.origins)?;
+        let mut kernel =
+            kernel_recovery::kernel_with_signer(&fixture, self.signer.clone(), &self.origins)?;
         kernel.set_governed_approval_policy(
             APPROVAL_TENANT.into(),
             vec![self.approver.pinned.clone()],

@@ -5,7 +5,9 @@ use super::support::*;
 fn sqlite_receipt_store_persists_across_reopen() {
     let (_path_dir, path) = temp_sqlite_path("chio-receipts");
     {
-        let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap();
+        let store = SqliteReceiptStore::open(&path, store_trust())
+            .map(with_test_keys)
+            .test_unwrap();
         store.append_chio_receipt(&sample_receipt()).test_unwrap();
         store
             .append_child_receipt(&sample_child_receipt())
@@ -14,7 +16,9 @@ fn sqlite_receipt_store_persists_across_reopen() {
         assert_eq!(store.child_receipt_count().test_unwrap(), 1);
     }
 
-    let reopened = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap();
+    let reopened = SqliteReceiptStore::open(&path, store_trust())
+        .map(with_test_keys)
+        .test_unwrap();
     assert_eq!(reopened.tool_receipt_count().test_unwrap(), 1);
     assert_eq!(reopened.child_receipt_count().test_unwrap(), 1);
 
@@ -29,7 +33,9 @@ fn bounded_page_count_yields_full_error() {
     // then measure the live page count so the cap sits just above it. The bound
     // must clear the schema yet leave only a little headroom, so a bounded append
     // loop provably reaches SQLITE_FULL rather than looping forever.
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap();
+    let store = SqliteReceiptStore::open(&path, store_trust())
+        .map(with_test_keys)
+        .test_unwrap();
     for i in 0..16u64 {
         let receipt = sample_receipt_with_id_and_timestamp(&format!("bounded-pre-{i}"), i + 1);
         store
@@ -51,8 +57,9 @@ fn bounded_page_count_yields_full_error() {
             max_page_count: Some(cap),
             ..crate::SqlitePoolConfig::default()
         },
-        receipt_trust(),
-    ).map(with_test_keys)
+        store_trust(),
+    )
+    .map(with_test_keys)
     .test_unwrap();
 
     let mut full_error = None;
@@ -94,8 +101,10 @@ fn bounded_page_count_rejects_zero_effective_mismatch() {
             max_page_count: Some(0),
             ..crate::SqlitePoolConfig::default()
         },
-        receipt_trust(),
-    ).map(with_test_keys) {
+        store_trust(),
+    )
+    .map(with_test_keys)
+    {
         Ok(_) => panic!("a zero page cap must not open as SQLite's default maximum"),
         Err(error) => error,
     };
@@ -109,7 +118,9 @@ fn bounded_page_count_rejects_zero_effective_mismatch() {
 #[test]
 fn bounded_page_count_rejects_cap_below_existing_database() {
     let (_path_dir, path) = temp_sqlite_path("chio-receipts-below-existing-page-cap");
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap();
+    let store = SqliteReceiptStore::open(&path, store_trust())
+        .map(with_test_keys)
+        .test_unwrap();
     let current_pages: i64 = store
         .connection()
         .test_unwrap()
@@ -124,8 +135,10 @@ fn bounded_page_count_rejects_cap_below_existing_database() {
             max_page_count: Some(requested),
             ..crate::SqlitePoolConfig::default()
         },
-        receipt_trust(),
-    ).map(with_test_keys) {
+        store_trust(),
+    )
+    .map(with_test_keys)
+    {
         Ok(_) => panic!("a page cap below the existing database must not be raised silently"),
         Err(error) => error,
     };
@@ -139,7 +152,9 @@ fn bounded_page_count_rejects_cap_below_existing_database() {
 #[test]
 fn request_lineage_record_persistence_rejects_unsupported_schema() {
     let (_path_dir, path) = temp_sqlite_path("chio-request-lineage-schema");
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap();
+    let store = SqliteReceiptStore::open(&path, store_trust())
+        .map(with_test_keys)
+        .test_unwrap();
     let mut lineage_json = request_lineage_json("req-schema", "anchor-schema", None);
     lineage_json["schema"] = serde_json::Value::String("chio.request_lineage.v1".to_string());
 
@@ -167,7 +182,9 @@ fn request_lineage_record_persistence_rejects_unsupported_schema() {
 #[test]
 fn sqlite_receipt_store_configures_durable_pragmas() {
     let (_path_dir, path) = temp_sqlite_path("chio-receipts-pragmas");
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap();
+    let store = SqliteReceiptStore::open(&path, store_trust())
+        .map(with_test_keys)
+        .test_unwrap();
     let connection = store.connection().test_unwrap();
 
     let journal_mode: String = connection
@@ -194,7 +211,9 @@ fn sqlite_receipt_store_configures_durable_pragmas() {
 #[test]
 fn sqlite_receipt_store_stamps_application_id_and_current_schema_version() {
     let (_path_dir, path) = temp_sqlite_path("chio-receipts-schema-stamp");
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap();
+    let store = SqliteReceiptStore::open(&path, store_trust())
+        .map(with_test_keys)
+        .test_unwrap();
     let connection = store.connection().test_unwrap();
     let app_id: i32 = connection
         .query_row("PRAGMA application_id", [], |row| row.get(0))
@@ -221,7 +240,11 @@ fn sqlite_receipt_store_stamps_application_id_and_current_schema_version() {
 fn receipt_store_refuses_a_schema_version_other_than_current() {
     for version in [0, 7] {
         let (_path_dir, path) = temp_sqlite_path("chio-receipts-schema-refused");
-        drop(SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap());
+        drop(
+            SqliteReceiptStore::open(&path, store_trust())
+                .map(with_test_keys)
+                .test_unwrap(),
+        );
         {
             let connection = rusqlite::Connection::open(&path).test_unwrap();
             connection
@@ -233,8 +256,8 @@ fn receipt_store_refuses_a_schema_version_other_than_current() {
                 .test_unwrap();
         }
         for opened in [
-            SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys),
-            SqliteReceiptStore::open_existing(&path, receipt_trust()).map(with_test_keys),
+            SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys),
+            SqliteReceiptStore::open_existing(&path, store_trust()).map(with_test_keys),
         ] {
             assert!(
                 matches!(&opened, Err(ReceiptStoreError::Schema(chio_security_types::schema::SchemaRefusal::StaleSchema { found, current: 1 })) if *found == version),
@@ -250,7 +273,7 @@ fn receipt_store_refuses_a_schema_version_other_than_current() {
 fn receipt_store_refuses_a_current_stamp_over_a_retired_table_shape(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let (_path_dir, path) = temp_sqlite_path("chio-receipts-retired-shape");
-    drop(SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?);
+    drop(SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?);
     {
         let connection = rusqlite::Connection::open(&path)?;
         connection.execute_batch(
@@ -276,8 +299,8 @@ fn receipt_store_refuses_a_current_stamp_over_a_retired_table_shape(
         )?;
     }
     for opened in [
-        SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys),
-        SqliteReceiptStore::open_existing(&path, receipt_trust()).map(with_test_keys),
+        SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys),
+        SqliteReceiptStore::open_existing(&path, store_trust()).map(with_test_keys),
     ] {
         let error = opened
             .err()
@@ -302,7 +325,7 @@ fn receipt_store_refuses_a_current_stamp_over_a_retired_table_shape(
 #[test]
 fn receipt_cost_projection_covers_full_u64_domain() -> Result<(), Box<dyn std::error::Error>> {
     let (_path_dir, path) = temp_sqlite_path("chio-receipts-cost-projection-domain");
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
     let signed_max = u64::try_from(i64::MAX)?;
     store.append_chio_receipt(&sample_receipt_with_id("no-cost"))?;
     for (id, cost) in [
@@ -314,7 +337,7 @@ fn receipt_cost_projection_covers_full_u64_domain() -> Result<(), Box<dyn std::e
     }
     drop(store);
 
-    let reopened = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let reopened = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
     let connection = reopened.connection()?;
     let rows = connection
         .prepare("SELECT cost_currency, cost_charged_be FROM chio_tool_receipts ORDER BY seq ASC")?
@@ -376,7 +399,7 @@ fn receipt_cost_projection_covers_full_u64_domain() -> Result<(), Box<dyn std::e
 fn receipt_cost_projection_columns_reject_invalid_pairs() -> Result<(), Box<dyn std::error::Error>>
 {
     let (_path_dir, path) = temp_sqlite_path("chio-receipts-cost-projection-constraints");
-    drop(SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?);
+    drop(SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?);
     let mut connection = rusqlite::Connection::open(&path)?;
     let transaction = connection.transaction()?;
 
@@ -412,7 +435,7 @@ fn explicit_audit_rejects_missing_or_divergent_cost_projection(
     for (suffix, replacement) in [("missing", None), ("divergent", Some(0_u64.to_be_bytes()))] {
         let (_path_dir, path) =
             temp_sqlite_path(&format!("chio-receipts-cost-projection-{suffix}"));
-        let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+        let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
         store.append_chio_receipt(&sample_financial_receipt(suffix, u64::MAX)?)?;
         drop(store);
 
@@ -435,7 +458,8 @@ fn explicit_audit_rejects_missing_or_divergent_cost_projection(
         ensure_transparency_projection_guards(&connection)?;
         drop(connection);
 
-        let reopened = SqliteReceiptStore::open_existing(&path, receipt_trust()).map(with_test_keys)?;
+        let reopened =
+            SqliteReceiptStore::open_existing(&path, store_trust()).map(with_test_keys)?;
         let Err(error) = reopened.audit_receipt_cost_projection() else {
             return Err("cost projection audit unexpectedly succeeded".into());
         };
@@ -460,7 +484,7 @@ fn current_receipt_schema_rejects_substituted_cost_indexes(
         ),
     ] {
         let (_path_dir, path) = temp_sqlite_path(&format!("chio-receipts-{name}-substituted"));
-        drop(SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?);
+        drop(SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?);
 
         let connection = rusqlite::Connection::open(&path)?;
         connection.execute_batch(&format!(
@@ -468,12 +492,13 @@ fn current_receipt_schema_rejects_substituted_cost_indexes(
         ))?;
         drop(connection);
 
-        let error = match SqliteReceiptStore::open_existing(&path, receipt_trust()).map(with_test_keys) {
-            Ok(_) => {
-                return Err(std::io::Error::other("substituted cost index was accepted").into())
-            }
-            Err(error) => error,
-        };
+        let error =
+            match SqliteReceiptStore::open_existing(&path, store_trust()).map(with_test_keys) {
+                Ok(_) => {
+                    return Err(std::io::Error::other("substituted cost index was accepted").into())
+                }
+                Err(error) => error,
+            };
         assert!(matches!(
             error,
             ReceiptStoreError::Schema(chio_security_types::schema::SchemaRefusal::CatalogMismatch)
@@ -488,7 +513,7 @@ fn current_receipt_schema_rejects_substituted_cost_indexes(
 fn current_receipt_schema_rejects_substituted_immutability_guard(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let (_path_dir, path) = temp_sqlite_path("chio-receipts-cost-guard-substituted");
-    drop(SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?);
+    drop(SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?);
 
     let connection = rusqlite::Connection::open(&path)?;
     connection.execute_batch(
@@ -501,7 +526,7 @@ fn current_receipt_schema_rejects_substituted_immutability_guard(
     )?;
     drop(connection);
 
-    let error = match SqliteReceiptStore::open_existing(&path, receipt_trust()).map(with_test_keys) {
+    let error = match SqliteReceiptStore::open_existing(&path, store_trust()).map(with_test_keys) {
         Ok(_) => {
             return Err(std::io::Error::other("substituted immutability guard was accepted").into())
         }
@@ -537,7 +562,9 @@ fn open_refuses_foreign_database_without_switching_it_to_wal() {
     }
 
     // Opening it as a receipt store must fail closed as foreign.
-    let error = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap_err();
+    let error = SqliteReceiptStore::open(&path, store_trust())
+        .map(with_test_keys)
+        .test_unwrap_err();
     assert!(
         matches!(&error, ReceiptStoreError::Schema(
             chio_security_types::schema::SchemaRefusal::ForeignDatabase { found: 0, expected }
@@ -572,7 +599,9 @@ fn open_refuses_an_unstamped_db_with_a_lookalike_receipt_table() {
             .test_unwrap();
     }
 
-    let error = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap_err();
+    let error = SqliteReceiptStore::open(&path, store_trust())
+        .map(with_test_keys)
+        .test_unwrap_err();
     assert!(
         matches!(&error, ReceiptStoreError::Schema(
             chio_security_types::schema::SchemaRefusal::ForeignDatabase { found: 0, expected }
@@ -602,7 +631,9 @@ fn open_refuses_an_unstamped_db_carrying_a_receipt_payload_column() {
             .test_unwrap();
     }
 
-    let error = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap_err();
+    let error = SqliteReceiptStore::open(&path, store_trust())
+        .map(with_test_keys)
+        .test_unwrap_err();
     assert!(
         matches!(&error, ReceiptStoreError::Schema(
             chio_security_types::schema::SchemaRefusal::ForeignDatabase { found: 0, expected }
@@ -621,7 +652,9 @@ fn open_refuses_an_unstamped_db_carrying_a_receipt_payload_column() {
 #[test]
 fn flush_receipt_writes_reports_prior_committed_entries() {
     let (_path_dir, path) = temp_sqlite_path("chio-receipts-flush");
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap();
+    let store = SqliteReceiptStore::open(&path, store_trust())
+        .map(with_test_keys)
+        .test_unwrap();
 
     store
         .append_chio_receipt(&sample_receipt_with_id("rcpt-flush-1"))
@@ -651,7 +684,9 @@ fn flush_receipt_writes_reports_prior_committed_entries() {
 #[test]
 fn receipt_store_health_read_only_samples_a_live_store() {
     let (_path_dir, path) = temp_sqlite_path("chio-receipts-health-ro");
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap();
+    let store = SqliteReceiptStore::open(&path, store_trust())
+        .map(with_test_keys)
+        .test_unwrap();
     store
         .append_chio_receipt(&sample_receipt_with_id("rcpt-ro-1"))
         .test_unwrap();
@@ -659,7 +694,12 @@ fn receipt_store_health_read_only_samples_a_live_store() {
         .append_chio_receipt(&sample_receipt_with_id_and_timestamp("rcpt-ro-2", 2))
         .test_unwrap();
 
-    let report = SqliteReceiptStore::receipt_store_health_read_only(&path, &receipt_trust(), &**static_role_keys()).test_unwrap();
+    let report = SqliteReceiptStore::receipt_store_health_read_only(
+        &path,
+        &receipt_trust(),
+        &**static_role_keys(),
+    )
+    .test_unwrap();
     assert!(report.healthy);
     assert_eq!(report.latest_committed_entry_seq, 2);
     assert_eq!(report.latest_checkpointed_entry_seq, 0);
@@ -678,7 +718,12 @@ fn receipt_store_health_read_only_missing_db_reports_not_found_without_creating(
     let _ = fs::remove_file(&path);
     assert!(!path.exists(), "precondition: the DB path must be absent");
 
-    let error = SqliteReceiptStore::receipt_store_health_read_only(&path, &receipt_trust(), &**static_role_keys()).test_unwrap_err();
+    let error = SqliteReceiptStore::receipt_store_health_read_only(
+        &path,
+        &receipt_trust(),
+        &**static_role_keys(),
+    )
+    .test_unwrap_err();
     assert!(
         matches!(error, chio_kernel::ReceiptStoreError::NotFound(_)),
         "unexpected error: {error:?}"
@@ -692,7 +737,9 @@ fn receipt_store_health_read_only_missing_db_reports_not_found_without_creating(
 #[test]
 fn empty_store_reports_zero_committed_entry_for_operator_surfaces() {
     let (_path_dir, path) = temp_sqlite_path("chio-receipts-empty-operator-surfaces");
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap();
+    let store = SqliteReceiptStore::open(&path, store_trust())
+        .map(with_test_keys)
+        .test_unwrap();
     store
         .wait_for_writer_ready(Duration::from_secs(5))
         .test_unwrap();
@@ -736,7 +783,9 @@ fn empty_store_reports_zero_committed_entry_for_operator_surfaces() {
 #[test]
 fn checkpoint_range_requires_contiguous_claim_log() {
     let (_path_dir, path) = temp_sqlite_path("chio-receipts-checkpoint-gap");
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap();
+    let store = SqliteReceiptStore::open(&path, store_trust())
+        .map(with_test_keys)
+        .test_unwrap();
 
     store
         .append_chio_receipt(&sample_receipt_with_id("rcpt-gap-1"))
@@ -770,7 +819,9 @@ fn checkpoint_range_requires_contiguous_claim_log() {
 #[test]
 fn canonical_bytes_range_rejects_partial_checkpoint_range() {
     let (_path_dir, path) = temp_sqlite_path("chio-receipts-partial-range");
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap();
+    let store = SqliteReceiptStore::open(&path, store_trust())
+        .map(with_test_keys)
+        .test_unwrap();
 
     store
         .append_chio_receipt(&sample_receipt_with_id("rcpt-range-1"))
@@ -801,7 +852,9 @@ fn canonical_bytes_range_rejects_partial_checkpoint_range() {
 #[test]
 fn open_creates_kernel_checkpoints_table() {
     let (_path_dir, path) = temp_sqlite_path("chio-receipts-cp-table");
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap();
+    let store = SqliteReceiptStore::open(&path, store_trust())
+        .map(with_test_keys)
+        .test_unwrap();
     // Query the table to confirm it exists.
     let connection = store.connection().test_unwrap();
     let count: i64 = connection
@@ -816,7 +869,9 @@ fn open_creates_kernel_checkpoints_table() {
 #[test]
 fn open_creates_checkpoint_publication_metadata_table() {
     let (_path_dir, path) = temp_sqlite_path("chio-receipts-cp-publication-table");
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap();
+    let store = SqliteReceiptStore::open(&path, store_trust())
+        .map(with_test_keys)
+        .test_unwrap();
     let connection = store.connection().test_unwrap();
     let count: i64 = connection
         .query_row(
@@ -833,7 +888,9 @@ fn open_creates_checkpoint_publication_metadata_table() {
 fn open_existing_missing_path_does_not_create_database_file() {
     let (_path_dir, path) = temp_sqlite_path("chio-receipts-open-existing-missing");
 
-    let error = SqliteReceiptStore::open_existing(&path, receipt_trust()).map(with_test_keys).test_unwrap_err();
+    let error = SqliteReceiptStore::open_existing(&path, store_trust())
+        .map(with_test_keys)
+        .test_unwrap_err();
     assert!(matches!(
         error,
         chio_kernel::ReceiptStoreError::NotFound(message)
@@ -851,7 +908,9 @@ fn open_existing_rejects_touched_empty_database_file() {
     let (_path_dir, path) = temp_sqlite_path("chio-receipts-open-existing-empty");
     fs::write(&path, "").test_unwrap();
 
-    let error = SqliteReceiptStore::open_existing(&path, receipt_trust()).map(with_test_keys).test_unwrap_err();
+    let error = SqliteReceiptStore::open_existing(&path, store_trust())
+        .map(with_test_keys)
+        .test_unwrap_err();
     assert!(
         error
             .to_string()
@@ -870,7 +929,9 @@ fn open_existing_rejects_touched_empty_database_file() {
 fn receipt_pool_sizes_reject_zero_capacity() {
     let (_path_dir, path) = temp_sqlite_path("chio-receipts-zero-pool");
 
-    let reader_error = match SqliteReceiptStore::open_with_pool_sizes(&path, 0, 1, receipt_trust()).map(with_test_keys) {
+    let reader_error = match SqliteReceiptStore::open_with_pool_sizes(&path, 0, 1, store_trust())
+        .map(with_test_keys)
+    {
         Ok(_) => panic!("expected zero reader pool capacity to fail"),
         Err(error) => error,
     };
@@ -880,7 +941,9 @@ fn receipt_pool_sizes_reject_zero_capacity() {
             if message.contains("reader receipt sqlite pool max_size")
     ));
 
-    let writer_error = match SqliteReceiptStore::open_with_pool_sizes(&path, 1, 0, receipt_trust()).map(with_test_keys) {
+    let writer_error = match SqliteReceiptStore::open_with_pool_sizes(&path, 1, 0, store_trust())
+        .map(with_test_keys)
+    {
         Ok(_) => panic!("expected zero writer pool capacity to fail"),
         Err(error) => error,
     };
@@ -897,13 +960,17 @@ fn receipt_pool_sizes_reject_zero_capacity() {
 fn open_existing_refuses_missing_projection_guards_without_repair() {
     let (_path_dir, path) = temp_sqlite_path("chio-receipts-open-existing-guards");
 
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap();
+    let store = SqliteReceiptStore::open(&path, store_trust())
+        .map(with_test_keys)
+        .test_unwrap();
     store
         .append_chio_receipt(&sample_receipt_with_id("rcpt-open-existing-guards"))
         .test_unwrap();
     drop(store);
 
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap();
+    let store = SqliteReceiptStore::open(&path, store_trust())
+        .map(with_test_keys)
+        .test_unwrap();
     for trigger in TRANSPARENCY_PROJECTION_GUARD_TRIGGER_NAMES {
         assert!(
             trigger_exists(&store, trigger),
@@ -934,7 +1001,7 @@ fn open_existing_refuses_missing_projection_guards_without_repair() {
     drop(store);
 
     assert!(matches!(
-        SqliteReceiptStore::open_existing(&path, receipt_trust()).map(with_test_keys),
+        SqliteReceiptStore::open_existing(&path, store_trust()).map(with_test_keys),
         Err(ReceiptStoreError::Schema(
             chio_security_types::schema::SchemaRefusal::CatalogMismatch
         ))
@@ -975,7 +1042,7 @@ fn concurrent_first_opens_of_one_receipt_database_both_succeed(
                 let path = path.clone();
                 thread::spawn(move || {
                     barrier.wait();
-                    SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)
+                    SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)
                 })
             })
             .collect();
@@ -996,7 +1063,12 @@ fn concurrent_first_opens_of_one_receipt_database_both_succeed(
             store.flush_receipt_writes()?;
         }
         drop(stores);
-        assert_eq!(SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?.tool_receipt_count()?, 2);
+        assert_eq!(
+            SqliteReceiptStore::open(&path, store_trust())
+                .map(with_test_keys)?
+                .tool_receipt_count()?,
+            2
+        );
     }
     Ok(())
 }

@@ -14,9 +14,9 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::oci::{
-    has_explicit_registry, has_explicit_tag, normalized_reqwest_url_authority,
-    GuardRegistryClient, GuardRegistryError, RegistryAuthState, RegistryCredentials, RegistryScope,
-    Result, GUARD_ARTIFACT_MEDIA_TYPE, GUARD_CONFIG_MEDIA_TYPE, GUARD_MANIFEST_LAYER_MEDIA_TYPE,
+    has_explicit_registry, has_explicit_tag, normalized_reqwest_url_authority, GuardRegistryClient,
+    GuardRegistryError, RegistryAuthState, RegistryCredentials, RegistryScope, Result,
+    GUARD_ARTIFACT_MEDIA_TYPE, GUARD_CONFIG_MEDIA_TYPE, GUARD_MANIFEST_LAYER_MEDIA_TYPE,
     GUARD_MANIFEST_LAYER_ROLE, GUARD_MODULE_LAYER_MEDIA_TYPE, GUARD_MODULE_LAYER_ROLE,
     GUARD_WIT_LAYER_MEDIA_TYPE, GUARD_WIT_LAYER_ROLE, OCI_SCHEME,
 };
@@ -290,7 +290,8 @@ impl GuardPublishArtifact {
                 self.layers.len()
             )));
         }
-        for (index, (descriptor, layer)) in self.manifest.layers.iter().zip(&self.layers).enumerate()
+        for (index, (descriptor, layer)) in
+            self.manifest.layers.iter().zip(&self.layers).enumerate()
         {
             if descriptor.digest != sha256_digest(&layer.data)
                 || descriptor.media_type != layer.media_type
@@ -339,22 +340,39 @@ impl GuardRegistryClient {
         );
 
         let config_digest = artifact.manifest.config.digest.clone();
-        self.push_blob(&mut auth, &base, reference.registry(), &artifact.config.data, &config_digest)
-            .await?;
+        self.push_blob(
+            &mut auth,
+            &base,
+            reference.registry(),
+            &artifact.config.data,
+            &config_digest,
+        )
+        .await?;
         for (descriptor, layer) in artifact.manifest.layers.iter().zip(&artifact.layers) {
-            self.push_blob(&mut auth, &base, reference.registry(), &layer.data, &descriptor.digest)
-                .await?;
+            self.push_blob(
+                &mut auth,
+                &base,
+                reference.registry(),
+                &layer.data,
+                &descriptor.digest,
+            )
+            .await?;
         }
 
         let manifest_url = format!("{base}/manifests/{}", reference.tag());
         let response = self
-            .send_authorized(&mut auth, &manifest_url, PUBLISH_MAX_RESPONSE_BYTES, |client| {
-                client
-                    .put(manifest_url.as_str())
-                    .header(USER_AGENT, "chio-guard-registry")
-                    .header(CONTENT_TYPE, manifest_media_type.as_str())
-                    .body(manifest_json.clone())
-            })
+            .send_authorized(
+                &mut auth,
+                &manifest_url,
+                PUBLISH_MAX_RESPONSE_BYTES,
+                |client| {
+                    client
+                        .put(manifest_url.as_str())
+                        .header(USER_AGENT, "chio-guard-registry")
+                        .header(CONTENT_TYPE, manifest_media_type.as_str())
+                        .body(manifest_json.clone())
+                },
+            )
             .await?;
         expect_status(&manifest_url, &response, StatusCode::CREATED)?;
         if let Some(reported) = response.headers().get(DOCKER_CONTENT_DIGEST) {
@@ -362,9 +380,7 @@ impl GuardRegistryClient {
             if reported != manifest_digest {
                 return Err(GuardRegistryError::PublishRejected {
                     url: manifest_url,
-                    message: format!(
-                        "registry stored manifest {reported}, sent {manifest_digest}"
-                    ),
+                    message: format!("registry stored manifest {reported}, sent {manifest_digest}"),
                 });
             }
         }
@@ -447,8 +463,7 @@ fn upload_location(start_url: &str, registry: &str, response: &ContractResponse)
     let upload = start
         .join(location)
         .map_err(|_| rejected("invalid upload Location"))?;
-    if upload.scheme() != start.scheme() || normalized_reqwest_url_authority(&upload)? != registry
-    {
+    if upload.scheme() != start.scheme() || normalized_reqwest_url_authority(&upload)? != registry {
         return Err(rejected("upload Location leaves the registry origin"));
     }
     Ok(upload.to_string())

@@ -3,14 +3,15 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use chio_core::capability::scope::{ChioScope, Operation, ToolGrant};
 use chio_core::capability::attenuation::scope_hash;
+use chio_core::capability::scope::{ChioScope, Operation, ToolGrant};
 use chio_core::crypto::{AuthorityRole, KeySet, Keypair, RoleSigner, Signer};
 use chio_guards::InternalNetworkGuard;
 use chio_kernel::{
-    AuthorityProfile, ChioKernel, KernelAuthorities, KernelAuthoritiesSpec, KernelConfig, KernelError, MemoryBudgetConfig, NestedFlowBridge,
-    SecurityInvocationContext, SecurityInvocationContextV1, ToolCallRequest, ToolServerConnection,
-    Verdict, DEFAULT_CHECKPOINT_BATCH_SIZE, DEFAULT_MAX_STREAM_DURATION_SECS,
+    AuthorityProfile, ChioKernel, KernelAuthorities, KernelAuthoritiesSpec, KernelConfig,
+    KernelError, MemoryBudgetConfig, NestedFlowBridge, SecurityInvocationContext,
+    SecurityInvocationContextV1, ToolCallRequest, ToolServerConnection, Verdict,
+    DEFAULT_CHECKPOINT_BATCH_SIZE, DEFAULT_MAX_STREAM_DURATION_SECS,
     DEFAULT_MAX_STREAM_TOTAL_BYTES,
 };
 use chio_security_kernel::{ContainmentGuard, MissingContextPolicy};

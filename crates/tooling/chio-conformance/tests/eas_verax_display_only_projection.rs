@@ -8,8 +8,10 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, Keypair};
 use chio_web3::anchors::{
-    verify_anchor_inclusion_proof, AnchorInclusionProof, CHIO_ANCHOR_INCLUSION_PROOF_SCHEMA,
+    verify_anchor_inclusion_proof, AnchorInclusionProof, Web3OperatorPins,
+    CHIO_ANCHOR_INCLUSION_PROOF_SCHEMA,
 };
 use serde_json::{json, Value};
 
@@ -23,6 +25,32 @@ const EAS_ATTESTED_ROOT: &str =
 
 const VERAX_ATTESTED_ROOT: &str =
     "0xabababababababababababababababababababababababababababababababab";
+
+/// The chio-web3 reference generator signs the example under fixed seeds:
+/// operator Subject `[7; 32]`, Receipt `[17; 32]`, Checkpoint `[19; 32]`.
+fn operator_keys() -> (Keypair, Keypair, Keypair) {
+    (
+        Keypair::from_seed(&[7; 32]),
+        Keypair::from_seed(&[17; 32]),
+        Keypair::from_seed(&[19; 32]),
+    )
+}
+
+fn verify(proof: &AnchorInclusionProof) -> Result<(), chio_web3::error::Web3ContractError> {
+    let (subject, receipt, checkpoint) = operator_keys();
+    let pins = Web3OperatorPins {
+        subject: subject.public_key().id(),
+        receipt: receipt.public_key().id(),
+        checkpoint: checkpoint.public_key().id(),
+    };
+    let keys = DisjointRoleKeys::from_pins([
+        (AuthorityRole::Subject, subject.public_key()),
+        (AuthorityRole::Receipt, receipt.public_key()),
+        (AuthorityRole::Checkpoint, checkpoint.public_key()),
+    ])
+    .expect("disjoint operator role keys");
+    verify_anchor_inclusion_proof(proof, &pins, &keys)
+}
 
 fn fixture_value() -> Value {
     serde_json::from_str(ANCHOR_INCLUSION_PROOF_FIXTURE).expect("anchor inclusion fixture parses")
@@ -114,8 +142,7 @@ fn attested_root_spliced_into_a_genuine_proof_fails_closed() {
         inclusion_only["receipt_inclusion"]["merkle_root"] = json!(attested_root);
         let proof: AnchorInclusionProof =
             serde_json::from_value(inclusion_only).expect("spliced proof still deserializes");
-        let err = verify_anchor_inclusion_proof(&proof)
-            .expect_err("an attested inclusion root must fail closed");
+        let err = verify(&proof).expect_err("an attested inclusion root must fail closed");
         assert!(
             err.to_string()
                 .contains("receipt inclusion merkle_root must match checkpoint statement"),
@@ -128,7 +155,7 @@ fn attested_root_spliced_into_a_genuine_proof_fails_closed() {
         committed_everywhere["chain_anchor"]["anchored_merkle_root"] = json!(attested_root);
         let proof: AnchorInclusionProof =
             serde_json::from_value(committed_everywhere).expect("spliced proof still deserializes");
-        let err = verify_anchor_inclusion_proof(&proof)
+        let err = verify(&proof)
             .expect_err("an attested root without a kernel-signed commitment must fail closed");
         assert!(
             err.to_string()
@@ -142,5 +169,5 @@ fn attested_root_spliced_into_a_genuine_proof_fails_closed() {
 fn genuine_recomputing_proof_verifies() {
     let proof: AnchorInclusionProof =
         serde_json::from_value(fixture_value()).expect("genuine proof deserializes");
-    verify_anchor_inclusion_proof(&proof).expect("genuine recomputing proof must verify");
+    verify(&proof).expect("genuine recomputing proof must verify");
 }

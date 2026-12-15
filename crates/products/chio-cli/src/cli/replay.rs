@@ -485,7 +485,8 @@ fn run_log_replay_from_tee(
     for (index, item) in iter.enumerate() {
         match item {
             Ok(record) => {
-                if let Err(err) = validate_frame(&record.frame, "chio-tee-frame.v1", tenant_pubkey) {
+                if let Err(err) = validate_frame(&record.frame, "chio-tee-frame.v1", tenant_pubkey)
+                {
                     let kind = match err.exit_code() {
                         EXIT_BAD_TENANT_SIG => DivergenceKind::SignatureMismatch,
                         EXIT_REDACTION_MISMATCH => DivergenceKind::RedactionMismatch,

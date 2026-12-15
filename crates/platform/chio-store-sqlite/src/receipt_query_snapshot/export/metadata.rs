@@ -323,9 +323,11 @@ pub(super) fn checkpoints(
                 crate::receipt_store::sqlite_u64(seq, "checkpoint sequence")?,
             )?
             .ok_or_else(|| invalid(format!("authenticated checkpoint {seq} is missing")))?;
-            let checkpoint =
-                crate::receipt_store::support::parse_persisted_checkpoint_row(row, &checkpoint_keys)
-                    .map_err(|error| invalid(error.to_string()))?;
+            let checkpoint = crate::receipt_store::support::parse_persisted_checkpoint_row(
+                row,
+                &checkpoint_keys,
+            )
+            .map_err(|error| invalid(error.to_string()))?;
             if checkpoint_digest(&checkpoint)? != authenticated.canonical_sha256 {
                 return Err(invalid(format!("checkpoint {seq} no longer holds the signed checkpoint the snapshot authenticated")));
             }
@@ -444,16 +446,9 @@ pub(super) fn lineage(
                 );
                 if matches!(source, LineageSource::Local(_)) && depends {
                     return live
-                        .query_row(
-                            &select,
-                            params![capability, source.rowid()],
-                            |row| {
-                                crate::capability_lineage::snapshot_from_row(
-                                    row,
-                                    &*capability_keys,
-                                )
-                            },
-                        )
+                        .query_row(&select, params![capability, source.rowid()], |row| {
+                            crate::capability_lineage::snapshot_from_row(row, &*capability_keys)
+                        })
                         .map(Some)
                         .map_err(|error| {
                             crate::capability_lineage::lineage_reader_error(error, &capability)

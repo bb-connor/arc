@@ -8,14 +8,14 @@ use chio_fiscal::{
     FiscalActivationBuilder, FiscalActivationTarget, FiscalAdmissionAuthority,
     FiscalAdmissionTrustRegistry, FiscalApprovalBuilder, FiscalAuthorityState,
     FiscalBootstrapState, FiscalCharterBuilder, FiscalCharterRegistry, FiscalContinuityChange,
-    FiscalContinuityCheckpointBuilder, FiscalDomain, FiscalEnrollment, FiscalDomainState, FiscalGenesisPolicy,
-    FiscalParams, FiscalProposalAdmissionBuilder, FiscalProposalAdmissionState,
-    FiscalProposalBuilder, FiscalProposalTarget, FiscalRuntimeAdapter,
-    FiscalRuntimeAdapterRegistry, FiscalRuntimeReadinessBuilder, FiscalScheduleBuilder,
-    FiscalScheduleHead, FiscalStagedTransition, VerifiedFiscalActivation, VerifiedFiscalCharter,
-    VerifiedFiscalContinuityAdvance, VerifiedFiscalContinuityCheckpoint, VerifiedFiscalProposal,
-    VerifiedFiscalProposalAdmission, VerifiedFiscalRuntimeReadiness, VerifiedFiscalSchedule,
-    FISCAL_RUNTIME_ADAPTER_COUNT,
+    FiscalContinuityCheckpointBuilder, FiscalDomain, FiscalDomainState, FiscalEnrollment,
+    FiscalGenesisPolicy, FiscalParams, FiscalProposalAdmissionBuilder,
+    FiscalProposalAdmissionState, FiscalProposalBuilder, FiscalProposalTarget,
+    FiscalRuntimeAdapter, FiscalRuntimeAdapterRegistry, FiscalRuntimeReadinessBuilder,
+    FiscalScheduleBuilder, FiscalScheduleHead, FiscalStagedTransition, VerifiedFiscalActivation,
+    VerifiedFiscalCharter, VerifiedFiscalContinuityAdvance, VerifiedFiscalContinuityCheckpoint,
+    VerifiedFiscalProposal, VerifiedFiscalProposalAdmission, VerifiedFiscalRuntimeReadiness,
+    VerifiedFiscalSchedule, FISCAL_RUNTIME_ADAPTER_COUNT,
 };
 use tempfile::TempDir;
 
@@ -530,10 +530,8 @@ fn fiscal_rotation_fixture(
         )?),
     }
     .sign(&fixture.policy, &key(8))?;
-    let charters = FiscalCharterRegistry::new(vec![
-        fixture.charter.clone(),
-        successor_charter.clone(),
-    ])?;
+    let charters =
+        FiscalCharterRegistry::new(vec![fixture.charter.clone(), successor_charter.clone()])?;
     let advance = VerifiedFiscalContinuityAdvance::verify(
         &current.next_checkpoint,
         next_signed,

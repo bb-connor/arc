@@ -131,15 +131,16 @@ impl<R: std::io::BufRead> Iterator for FrameIter<R> {
             if slice.iter().all(|b| b.is_ascii_whitespace()) {
                 continue;
             }
-            let frame: chio_tee_frame::UnverifiedFrame = match crate::input::decode(slice, MAX_LINE_BYTES) {
-                Ok(f) => f,
-                Err(error) => {
-                    return Some(Err(NdjsonError::Parse {
-                        line: self.line,
-                        source: error,
-                    }));
-                }
-            };
+            let frame: chio_tee_frame::UnverifiedFrame =
+                match crate::input::decode(slice, MAX_LINE_BYTES) {
+                    Ok(f) => f,
+                    Err(error) => {
+                        return Some(Err(NdjsonError::Parse {
+                            line: self.line,
+                            source: error,
+                        }));
+                    }
+                };
             return Some(Ok(FrameRecord {
                 line: self.line,
                 frame,

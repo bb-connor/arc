@@ -42,7 +42,7 @@ correlation and event scans, response plans and effects, overlay contributions,
 lineage fences and scheduler claims. Every tested read first proves the tenant A
 record exists, then supplies A's unchanged identifiers with tenant B's scope.
 The SQLite read checks repeat after restart. The subsequent batch below maps every table to a principal family or explicit
-runtime gap; full runtime closure remains open. See the [execution record](../reviews/2026-09-28-reader-accounting-recovery-execution.md).
+runtime gap; full runtime closure remains open. See the [execution record](../history/reviews/2026-09-28-reader-accounting-recovery-execution.md).
 
 
 ## Runtime evidence matrix (2026-09-28)
@@ -93,12 +93,12 @@ local completion still supplies no authorization-consumption participant.
 This closes the explicit table-family gap. Packet 10.3's exhaustive runtime item
 remains open for independent per-statement and broader principal coverage.
 PostgreSQL surfaces and hosted deployment acceptance remain outside this SQLite
-matrix. See the [batch execution record](../reviews/2026-09-28-kernel-admission-reader-execution.md)
-and the [preceding execution record](../reviews/2026-09-28-signed-reader-tenant-execution.md).
+matrix. See the [batch execution record](../history/reviews/2026-09-28-kernel-admission-reader-execution.md)
+and the [preceding execution record](../history/reviews/2026-09-28-signed-reader-tenant-execution.md).
 
 ## Compliance and product-truth review (October 1, 2026)
 
-The [compliance and product-truth review](../reviews/2026-10-01-compliance-product-truth-review.md) re-verified at `122414b48e` the product defects behind the repository's compliance, security and supply-chain claims: 69 findings, 3 High. AP12 (Low) concerns tenant secrets on the command line:
+The [compliance and product-truth review](../history/reviews/2026-10-01-compliance-product-truth-review.md) re-verified at `122414b48e` the product defects behind the repository's compliance, security and supply-chain claims: 69 findings, 3 High. AP12 (Low) concerns tenant secrets on the command line:
 
 - **AP12, Low.** Tenant credentials are declared in the `--access-config` file as SHA-256 digests
   (see [Trust-Control Access Configuration](../reference/TRUST_CONTROL_ACCESS.md)), so no tenant

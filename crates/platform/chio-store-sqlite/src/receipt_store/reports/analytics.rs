@@ -522,14 +522,13 @@ impl SqliteReceiptStore {
         let connection = self.connection()?;
         register_cost_aggregates(&connection)?;
         let receipt_ceiling = sqlite_i64(limits.rows, "analytics receipt ceiling")?;
-        let mut owner =
-            ReportSnapshot::new(
-                &connection,
-                "receipt analytics report",
-                limits,
-                trusted,
-                self.capability_issuer_keys()?,
-            )?;
+        let mut owner = ReportSnapshot::new(
+            &connection,
+            "receipt analytics report",
+            limits,
+            trusted,
+            self.capability_issuer_keys()?,
+        )?;
         after_snapshot()?;
         let (snapshot, budget) = owner.split();
         let result = (|| {

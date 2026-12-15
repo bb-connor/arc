@@ -171,10 +171,7 @@ impl RootCa {
 impl fmt::Debug for RootCa {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("RootCa")
-            .field(
-                "certificate_sha256",
-                &Hex(&self.certificate_sha256()),
-            )
+            .field("certificate_sha256", &Hex(&self.certificate_sha256()))
             .finish_non_exhaustive()
     }
 }

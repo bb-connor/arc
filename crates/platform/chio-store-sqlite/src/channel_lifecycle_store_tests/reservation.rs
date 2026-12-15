@@ -782,7 +782,10 @@ fn reservation_flow_from(
         authority_signature: sign_channel_reservation_authority(
             &reservation_body,
             &parties,
-            &role_signer(AuthorityRole::ChannelReservation, &reservation_authority_key),
+            &role_signer(
+                AuthorityRole::ChannelReservation,
+                &reservation_authority_key,
+            ),
         )?,
         body: reservation_body,
     };

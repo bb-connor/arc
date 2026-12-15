@@ -46,11 +46,7 @@ async fn unpaid_epoch_drops_the_marker_until_renewal() -> TestResult {
     );
     let paid_through = stack
         .store
-        .paid_through_epoch(
-            &stack.web.finding_id,
-            LISTING_ID,
-            &stack.web.schedule_hex(),
-        )?
+        .paid_through_epoch(&stack.web.finding_id, LISTING_ID, &stack.web.schedule_hex())?
         .ok_or_else(|| missing("paid-through epoch after renewal"))?;
     assert!(paid_through >= 1);
     Ok(())

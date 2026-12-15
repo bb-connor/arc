@@ -10,7 +10,10 @@ use std::sync::OnceLock;
 use std::thread;
 use std::time::Duration;
 
-use chio_api_protect::{ProtectConfig, ProtectProxy, DEFAULT_UPSTREAM_REQUEST_TIMEOUT};
+use chio_api_protect::{
+    ProtectConfig, ProtectProxy, ProtectRoleCustody, DEFAULT_UPSTREAM_REQUEST_TIMEOUT,
+};
+use chio_core::Keypair;
 use chio_external_guards::external::bedrock::{BedrockGuardrailConfig, BedrockGuardrailGuard};
 use chio_external_guards::external::{ExternalGuard, GuardCallContext};
 use tiny_http::{Header, Response, Server};
@@ -171,6 +174,42 @@ async fn external_guard_dispatch_rejects_oversized_response() {
     );
 }
 
+/// Operator role custody under `dir`: one `chio-seed.v1` file per sidecar
+/// role and the key each file enrolls.
+fn role_custody(dir: &std::path::Path) -> ProtectRoleCustody {
+    use std::io::Write as _;
+    let mut keys = Vec::new();
+    for (role, seed) in [
+        ("receipt", 0x71u8),
+        ("dispatch", 0x72),
+        ("capability", 0x73),
+    ] {
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt as _;
+            options.mode(0o600);
+        }
+        let hex: String = std::iter::repeat_n(format!("{seed:02x}"), 32).collect();
+        options
+            .open(dir.join(format!("{role}.seed")))
+            .expect("create role seed file")
+            .write_all(format!("chio-seed.v1 {role} {hex}\n").as_bytes())
+            .expect("write role seed file");
+        keys.push(Keypair::from_seed(&[seed; 32]).public_key());
+    }
+    let [receipt, dispatch, capability]: [_; 3] = keys.try_into().expect("three role keys");
+    ProtectRoleCustody {
+        receipt_seed_file: dir.join("receipt.seed"),
+        dispatch_seed_file: dir.join("dispatch.seed"),
+        capability_seed_file: dir.join("capability.seed"),
+        receipt,
+        dispatch,
+        capability,
+    }
+}
+
 fn reserve_loopback_addr() -> SocketAddr {
     let listener = TcpListener::bind("127.0.0.1:0").expect("reserve loopback port");
     listener.local_addr().expect("reserved local addr")
@@ -196,6 +235,7 @@ async fn api_protect_upstream_proxy_rejects_redirect_to_link_local() {
         let _ = request.respond(Response::empty(302).with_header(location));
     });
     let proxy_addr = reserve_loopback_addr();
+    let seeds = tempfile::tempdir().expect("role seed directory");
     let config = ProtectConfig {
         transport: Default::default(),
         approval: None,
@@ -212,8 +252,7 @@ async fn api_protect_upstream_proxy_rejects_redirect_to_link_local() {
         allow_ephemeral_receipts: true,
         sidecar_control_token: None,
         receipt_retention: None,
-        signer_seed_file: None,
-        signer_seed_hex: None,
+        role_custody: Some(role_custody(seeds.path())),
         trusted_capability_issuers: Vec::new(),
         dpop_replay_authority: None,
         control_url: None,
@@ -264,6 +303,7 @@ async fn api_protect_upstream_proxy_rejects_redirect_to_loopback_authority() {
         let _ = request.respond(Response::empty(302).with_header(location));
     });
     let proxy_addr = reserve_loopback_addr();
+    let seeds = tempfile::tempdir().expect("role seed directory");
     let config = ProtectConfig {
         transport: Default::default(),
         approval: None,
@@ -280,8 +320,7 @@ async fn api_protect_upstream_proxy_rejects_redirect_to_loopback_authority() {
         allow_ephemeral_receipts: true,
         sidecar_control_token: None,
         receipt_retention: None,
-        signer_seed_file: None,
-        signer_seed_hex: None,
+        role_custody: Some(role_custody(seeds.path())),
         trusted_capability_issuers: Vec::new(),
         dpop_replay_authority: None,
         control_url: None,
@@ -336,6 +375,7 @@ async fn api_protect_upstream_proxy_rejects_oversized_response() {
         let _ = request.respond(Response::from_data(body));
     });
     let proxy_addr = reserve_loopback_addr();
+    let seeds = tempfile::tempdir().expect("role seed directory");
     let config = ProtectConfig {
         transport: Default::default(),
         approval: None,
@@ -352,8 +392,7 @@ async fn api_protect_upstream_proxy_rejects_oversized_response() {
         allow_ephemeral_receipts: true,
         sidecar_control_token: None,
         receipt_retention: None,
-        signer_seed_file: None,
-        signer_seed_hex: None,
+        role_custody: Some(role_custody(seeds.path())),
         trusted_capability_issuers: Vec::new(),
         dpop_replay_authority: None,
         control_url: None,

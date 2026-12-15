@@ -10,7 +10,10 @@ use chio_kernel::admission_operation::governed_approval_claim::{
 
 /// Pin a fresh Subject approver for the tenant and attach its approval.
 /// Returns the approver so a test can re-sign an edited token.
-fn add_approval(route: &mut Route, request: &mut ToolCallRequest) -> AnchoredTestResult<RoleSigner> {
+fn add_approval(
+    route: &mut Route,
+    request: &mut ToolCallRequest,
+) -> AnchoredTestResult<RoleSigner> {
     let tenant_id = "composed-approval-tenant";
     let approver_key = Keypair::generate();
     let approver_id = approver_key.public_key().id();

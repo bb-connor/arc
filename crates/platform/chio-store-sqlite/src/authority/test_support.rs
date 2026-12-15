@@ -341,10 +341,7 @@ impl TestAuthorityHost {
 
     /// Call only after a successful prepared rotation, retirement or revocation. Commit
     /// time is the only input from outside the original host plan.
-    pub fn activate_successor(
-        &self,
-        status: &AuthorityStatus,
-    ) -> Result<(), AuthorityStoreError> {
+    pub fn activate_successor(&self, status: &AuthorityStatus) -> Result<(), AuthorityStoreError> {
         let mut state = self.publisher.lock()?;
         let State {
             active,

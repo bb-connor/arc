@@ -5,16 +5,16 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use chio_federation::quorum_cert::{
-    verify_for_execution, verify_roster_chain, Digest32, MemberId, QuorumActionPreimageV1, QuorumAuthorizationDomain,
-    QuorumClearingRoundFinalizeActionV1, SignOnceLedger, VerifiedRosterCache,
-    CHIO_QUORUM_CLEARING_ROUND_FINALIZE_ACTION_SCHEMA,
+    verify_for_execution, verify_roster_chain, Digest32, MemberId, QuorumActionPreimageV1,
+    QuorumAuthorizationDomain, QuorumClearingRoundFinalizeActionV1, SignOnceLedger,
+    VerifiedRosterCache, CHIO_QUORUM_CLEARING_ROUND_FINALIZE_ACTION_SCHEMA,
 };
 use chio_federation::test_support::{QuorumFixture, QuorumSlotFixture, QUORUM_FIXTURE_NOW};
-use chio_test_support::stack::on_big_stack;
 use chio_store_sqlite::{
     QuorumCollectionRequest, QuorumCollectionState, QuorumRotationState, QuorumStoreError,
     SqliteAuthorityStore, SqliteQuorumStore,
 };
+use chio_test_support::stack::on_big_stack;
 use tempfile::TempDir;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -56,7 +56,9 @@ impl StoreFixture {
         })
     }
 
-    fn open(&self) -> Result<(SqliteAuthorityStore, SqliteQuorumStore), Box<dyn std::error::Error>> {
+    fn open(
+        &self,
+    ) -> Result<(SqliteAuthorityStore, SqliteQuorumStore), Box<dyn std::error::Error>> {
         let authority = SqliteAuthorityStore::open_serving_with_clock(
             &self.database,
             &self.lock_root,
@@ -130,10 +132,7 @@ fn rotation_stage_drains_the_epoch_and_reopens_only_after_discard() -> TestResul
     drop(authority);
 
     let (_authority, quorum) = fixture.open()?;
-    assert_eq!(
-        quorum.load_rotation(&staged.rotation_id)?,
-        Some(discarded)
-    );
+    assert_eq!(quorum.load_rotation(&staged.rotation_id)?, Some(discarded));
     Ok(())
 }
 
@@ -153,7 +152,9 @@ fn sealed_genesis_link_survives_reopen() -> TestResult {
     let quorum_fixture = QuorumFixture::new(QuorumAuthorizationDomain::ClearingRoundFinalize)?;
     let evidence = quorum_fixture.completed_evidence(&clearing(), SCOPE)?;
     let roster_digest = evidence.authorization.body.roster_digest;
-    let resolved = quorum_fixture.roster_resolver()?.resolve_link(&roster_digest)?;
+    let resolved = quorum_fixture
+        .roster_resolver()?
+        .resolve_link(&roster_digest)?;
     // The link verifies through the sealed log before the store keeps it.
     let history = quorum_fixture.history()?;
     verify_roster_chain(
@@ -182,7 +183,9 @@ fn sealed_genesis_link_survives_reopen() -> TestResult {
     let mut drifted = resolved.link.clone();
     drifted.roster.key_epoch += 1;
     let fence = authority.mutation_fence();
-    assert!(quorum.record_roster_link(&drifted, None, &fence, 3_000).is_err());
+    assert!(quorum
+        .record_roster_link(&drifted, None, &fence, 3_000)
+        .is_err());
     Ok(())
 }
 
@@ -215,8 +218,14 @@ fn collection_binds_collects_and_completes() -> TestResult {
     let (authority, quorum) = fixture.open()?;
     let fence = authority.mutation_fence();
 
-    let lease =
-        quorum.claim_collection_session(&request, "worker-1", "lease-1", LEASE_TTL_MS, &fence, NOW_MS)?;
+    let lease = quorum.claim_collection_session(
+        &request,
+        "worker-1",
+        "lease-1",
+        LEASE_TTL_MS,
+        &fence,
+        NOW_MS,
+    )?;
     let rebound = quorum.claim_collection_session(
         &request,
         "worker-1",
@@ -227,26 +236,47 @@ fn collection_binds_collects_and_completes() -> TestResult {
     )?;
     assert_eq!(rebound, lease);
     assert!(matches!(
-        quorum.claim_collection_session(&request, "worker-2", "lease-2", LEASE_TTL_MS, &fence, NOW_MS + 2),
+        quorum.claim_collection_session(
+            &request,
+            "worker-2",
+            "lease-2",
+            LEASE_TTL_MS,
+            &fence,
+            NOW_MS + 2
+        ),
         Err(QuorumStoreError::Conflict(_))
     ));
 
     let signatures = slots.member_signatures(&body)?;
     let mut accepted = None;
     for signature in &signatures {
-        accepted = Some(quorum.submit_member_signature(&request, &lease, signature, &fence, NOW_MS + 3)?);
+        accepted = Some(quorum.submit_member_signature(
+            &request,
+            &lease,
+            signature,
+            &fence,
+            NOW_MS + 3,
+        )?);
     }
     let accepted = accepted.ok_or("the roster has no members")?;
     assert_eq!(accepted.signature_count, signatures.len());
     let first = signatures.first().ok_or("the roster has no members")?;
-    let resubmitted = quorum.submit_member_signature(&request, &lease, first, &fence, NOW_MS + 4)?;
+    let resubmitted =
+        quorum.submit_member_signature(&request, &lease, first, &fence, NOW_MS + 4)?;
     assert_eq!(resubmitted, accepted);
 
-    let completed = quorum.complete_collection_session(&request, &lease, "archive", &fence, NOW_MS + 5)?;
+    let completed =
+        quorum.complete_collection_session(&request, &lease, "archive", &fence, NOW_MS + 5)?;
     assert_eq!(completed.body.authorization_id, body.authorization_id);
-    let verified = verify_for_execution(&completed, &slots.expected(&action)?, &context, QUORUM_FIXTURE_NOW)?;
+    let verified = verify_for_execution(
+        &completed,
+        &slots.expected(&action)?,
+        &context,
+        QUORUM_FIXTURE_NOW,
+    )?;
     assert!(verified.verify_action_preimage(&action).is_ok());
-    let again = quorum.complete_collection_session(&request, &lease, "archive", &fence, NOW_MS + 6)?;
+    let again =
+        quorum.complete_collection_session(&request, &lease, "archive", &fence, NOW_MS + 6)?;
     assert_eq!(again.canonical_bytes()?, completed.canonical_bytes()?);
     let session = quorum
         .load_collection_session(&lease.session_id)?

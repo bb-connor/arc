@@ -25,7 +25,6 @@ fn local_echo_capability(
     (snapshot, capability)
 }
 
-
 #[test]
 fn emergency_stop_forces_deny_on_next_evaluate() {
     let (kernel, agent_kp, scope) = kernel_with_echo();
@@ -200,9 +199,7 @@ fn emergency_stop_receipt_records_deny_decision() {
     let request = make_request("req-receipt", &cap, "read_file", "srv-a");
 
     kernel.emergency_stop("audit trail").unwrap();
-    let response = kernel
-        .evaluate_tool_call_blocking(&request)
-        .unwrap();
+    let response = kernel.evaluate_tool_call_blocking(&request).unwrap();
 
     assert_eq!(response.verdict, Verdict::Deny);
     assert_eq!(response.receipt.signer, receipt_key.id());
@@ -265,9 +262,7 @@ fn kernels_bound_to_one_stop_control_stop_together() {
         .stop_control()
         .stop(operator_stop("incident"))
         .unwrap();
-    let denied = second
-        .evaluate_tool_call_blocking(&request)
-        .unwrap();
+    let denied = second.evaluate_tool_call_blocking(&request).unwrap();
     assert_eq!(denied.verdict, Verdict::Deny);
 
     second.emergency_stop("component failed").unwrap();

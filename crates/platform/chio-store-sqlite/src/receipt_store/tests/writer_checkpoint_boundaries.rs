@@ -148,7 +148,8 @@ fn timeout_counter_exhaustion_never_wraps_or_releases_unowned_slots() {
 #[test]
 fn receipt_count_overflow_rolls_back_the_actual_append_transaction() -> TestResult {
     let directory = tempfile::tempdir()?;
-    let store = SqliteReceiptStore::open(directory.path().join("receipt.db"), receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(directory.path().join("receipt.db"), store_trust())
+        .map(with_test_keys)?;
     let mut head = VerifiedHead {
         verified_under: Arc::downgrade(test_trusted()),
         latest_checkpoint: None,
@@ -178,7 +179,7 @@ fn receipt_count_overflow_rolls_back_the_actual_append_transaction() -> TestResu
 fn checkpoint_predecessor_is_typed_constrained_and_checked_on_read() -> TestResult {
     let directory = tempfile::tempdir()?;
     let path = directory.path().join("receipt.db");
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
     for index in 0..2 {
         store.append_chio_receipt_returning_seq(&sample_receipt_with_id(&format!(
             "checkpoint-{index}"
@@ -216,7 +217,7 @@ fn checkpoint_predecessor_is_typed_constrained_and_checked_on_read() -> TestResu
 }
 
 fn seed_checkpoint_chain(path: &Path) -> TestResult {
-    let store = SqliteReceiptStore::open(path, receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(path, store_trust()).map(with_test_keys)?;
     for index in 0..2 {
         store.append_chio_receipt(&sample_receipt_with_id(&format!("upgrade-{index}")))?;
         store.create_next_receipt_checkpoint(1, checkpoint_signer(&checkpoint_role_signer()))?;
@@ -276,7 +277,7 @@ fn checkpoint_archive_reopens_with_exact_typed_predecessors() -> TestResult {
     let path = directory.path().join("live.db");
     let archive = directory.path().join("archive.db");
     seed_checkpoint_chain(&path)?;
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
     let original = signed_checkpoint_rows(&*store.connection()?)?;
     assert_eq!(
         store.archive_receipts_before(2, archive.to_str().ok_or("archive path")?)?,
@@ -344,7 +345,7 @@ fn retained_prefix_rejects_corruption_and_unknown_schema() -> TestResult {
         let live = directory.path().join("live.db");
         let archive = directory.path().join("archive.db");
         seed_checkpoint_chain(&live)?;
-        let store = SqliteReceiptStore::open(&live, receipt_trust()).map(with_test_keys)?;
+        let store = SqliteReceiptStore::open(&live, store_trust()).map(with_test_keys)?;
         store.archive_receipts_before(2, archive.to_str().ok_or("path")?)?;
         drop(store);
         let connection = Connection::open(&archive)?;
@@ -353,7 +354,7 @@ fn retained_prefix_rejects_corruption_and_unknown_schema() -> TestResult {
         connection.execute_batch(corruption)?;
         connection.execute_batch("PRAGMA ignore_check_constraints = OFF")?;
         drop(connection);
-        let store = SqliteReceiptStore::open(&live, receipt_trust()).map(with_test_keys)?;
+        let store = SqliteReceiptStore::open(&live, store_trust()).map(with_test_keys)?;
         assert!(store.append_chio_receipt(&sample_receipt_with_id("must-refuse")).is_err());
     }
     Ok(())
@@ -382,7 +383,7 @@ fn co_archival_refuses_divergent_checkpoint_predecessor_before_deletion() -> Tes
          DETACH DATABASE archive;",
     )?;
     drop(connection);
-    let store = SqliteReceiptStore::open(&live, receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(&live, store_trust()).map(with_test_keys)?;
     let error = store
         .archive_receipts_before(2, archive.to_str().ok_or("path")?)
         .err()
@@ -411,7 +412,7 @@ fn overflowing_retention_duration_refuses_before_archiving_or_deleting() -> Test
     let directory = tempfile::tempdir()?;
     let path = directory.path().join("live.sqlite");
     let archive = directory.path().join("archive.sqlite");
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
     store.append_chio_receipt(&sample_receipt_with_id("duration-overflow"))?;
     store.flush_receipt_writes()?;
     let config = chio_kernel::RetentionConfig {

@@ -8,8 +8,8 @@ use std::sync::{Arc, Barrier};
 
 use super::test_fixtures::{passport_issued_at, Fallible};
 use super::*;
-use crate::signed_input::lock_registry;
 use crate::passport_verifier::test_fixtures::fixture_issuer_keys;
+use crate::signed_input::lock_registry;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 

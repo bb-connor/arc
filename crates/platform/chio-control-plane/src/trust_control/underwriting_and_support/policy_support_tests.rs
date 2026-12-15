@@ -8,7 +8,11 @@ fn capability_budget_report_reads_all_matching_rows_before_display_limit(
         directory.path().join("receipts.db"),
         crate::test_keys::receipt_trust(&[crate::test_keys::public_key(71)])
             .map_err(|error| error.to_string())?,
-    )?;
+    )?
+    .with_export_signer_keys(std::sync::Arc::new(crate::test_keys::pins(&[(
+        chio_core::crypto::AuthorityRole::Capability,
+        72,
+    )])));
     let budgets = SqliteBudgetStore::open(directory.path().join("budgets.db"))?;
     for (capability, grant) in [("cap-a", 0), ("cap-a", 1), ("cap-b", 0)] {
         assert!(budgets.try_increment(capability, grant, None)?);
@@ -116,9 +120,15 @@ mod liability_verification_keys {
         let attestation = attestation_signer.public_key()?;
         let pins = [crate::test_keys::public_key(2)];
         let keys = LiabilityVerificationKeys::new(own_capability(&own)?, &attestation, &pins);
-        assert!(not_pinned(check_principal(&keys, &crate::test_keys::public_key(3))));
+        assert!(not_pinned(check_principal(
+            &keys,
+            &crate::test_keys::public_key(3)
+        )));
         let unconfigured = LiabilityVerificationKeys::new(own_capability(&own)?, &attestation, &[]);
-        assert!(not_pinned(check_principal(&unconfigured, &crate::test_keys::public_key(2))));
+        assert!(not_pinned(check_principal(
+            &unconfigured,
+            &crate::test_keys::public_key(2)
+        )));
         Ok(())
     }
 
@@ -143,7 +153,10 @@ mod liability_verification_keys {
         let principal = crate::test_keys::public_key(2);
         let pins = [principal.clone()];
         let keys = LiabilityVerificationKeys::new(own_capability(&own)?, &attestation, &pins);
-        assert!(not_pinned(check_principal(&keys, &crate::test_keys::public_key(3))));
+        assert!(not_pinned(check_principal(
+            &keys,
+            &crate::test_keys::public_key(3)
+        )));
         assert_eq!(check_principal(&keys, &principal)?, principal);
         Ok(())
     }
@@ -159,7 +172,10 @@ mod liability_verification_keys {
             Some(attestation.clone())
         );
         assert!(keys
-            .resolve(AuthorityRole::TrustServiceAttestation, &crate::test_keys::public_key(8).id())
+            .resolve(
+                AuthorityRole::TrustServiceAttestation,
+                &crate::test_keys::public_key(8).id()
+            )
             .is_none());
         assert!(keys
             .resolve(AuthorityRole::TrustServiceAttestation, &own.id())

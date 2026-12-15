@@ -251,7 +251,11 @@ impl SqliteKeyLogWitness {
             if checkpoint.checkpoint_hash()? == candidate.checkpoint_hash()? {
                 // A retry can return without applying a page.
                 history
-                    .replay(&self.policy, now, self.sealed_through(&transaction, &history)?)?
+                    .replay(
+                        &self.policy,
+                        now,
+                        self.sealed_through(&transaction, &history)?,
+                    )?
                     .ok_or(KeyringError::StateInvariant(
                         "witness decision has no retained history",
                     ))?;

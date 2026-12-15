@@ -67,15 +67,19 @@ pub fn signer() -> BackgroundCheckpointSigner {
 
 /// Open `path` under the workload's pinned Receipt and Checkpoint keys.
 pub fn open_store(path: &Path) -> Result<SqliteReceiptStore, String> {
-    let trust = super::receipt_trust::receipt_trust(&keypair()).map_err(|error| error.to_string())?;
+    let trust =
+        super::receipt_trust::receipt_trust(&keypair()).map_err(|error| error.to_string())?;
     let checkpoints = DisjointRoleKeys::from_pins([(
         AuthorityRole::Checkpoint,
         checkpoint_keypair().public_key(),
     )])
     .map_err(|error| error.to_string())?;
-    Ok(SqliteReceiptStore::open(path, trust)
-        .map_err(|error| error.to_string())?
-        .with_checkpoint_signer_keys(Arc::new(checkpoints)))
+    SqliteReceiptStore::open(
+        path,
+        chio_store_sqlite::ReceiptStoreTrust::new(trust)
+            .with_checkpoint_signer_keys(Arc::new(checkpoints)),
+    )
+    .map_err(|error| error.to_string())
 }
 
 pub fn tool_receipt(id: &str, timestamp: u64, keypair: &Keypair) -> ChioReceipt {

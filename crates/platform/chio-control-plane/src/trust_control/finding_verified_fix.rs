@@ -305,8 +305,9 @@ impl FindingVerifiedFixDraft {
             finding_issued_at,
             expires_at,
         )?;
-        let finding_ref = chio_finding::verify_finding(&finding, &finding.issuer, &profile.role_keys()?)
-            .map_err(string_error)?;
+        let finding_ref =
+            chio_finding::verify_finding(&finding, &finding.issuer, &profile.role_keys()?)
+                .map_err(string_error)?;
         let listing_id = format!("finding-{}", &finding.finding_id[..24]);
         let fee_schedule =
             build_fee_schedule(profile, &keys.fee_schedule_operator, finding_issued_at)?;

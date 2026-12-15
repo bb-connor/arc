@@ -693,9 +693,7 @@ fn trust_control_post_wrappers_send_json_bodies_and_encoded_paths() {
             negative_events: Vec::new(),
             weighting_profile: chio_credentials::PortableReputationWeightingProfile {
                 profile_id: "profile-1".to_string(),
-                allowed_issuers: std::collections::BTreeSet::from([
-                    crate::test_keys::key_id(91),
-                ]),
+                allowed_issuers: std::collections::BTreeSet::from([crate::test_keys::key_id(91)]),
                 issuer_weights: BTreeMap::from([(crate::test_keys::key_id(91), 1)]),
                 max_summary_age_secs: 3600,
                 max_event_age_secs: 3600,
@@ -974,7 +972,7 @@ fn sample_capability_token() -> chio_core::capability::token::CapabilityToken {
         body,
         &crate::test_keys::capability_signer(issuer),
     )
-        .test_expect("sign sample capability")
+    .test_expect("sign sample capability")
 }
 
 fn sample_tool_receipt(id: &str) -> ChioReceipt {

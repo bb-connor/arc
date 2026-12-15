@@ -302,9 +302,7 @@ fn assert_outcome_unknown(
     // An unknown outcome must not admit another effect or refund captured quota.
     assert_unknown_replay(
         &fixture.incident,
-        fixture
-            .kernel
-            .evaluate_tool_call_blocking(&fixture.request),
+        fixture.kernel.evaluate_tool_call_blocking(&fixture.request),
         &operation,
         &fixture.store,
     );
@@ -386,12 +384,7 @@ fn monotonic_regression_retains_the_executed_operation(nested: bool) -> TestResu
     })?;
     let entry = fixture.entry(nested)?;
     let response = evaluate(&fixture, entry);
-    assert_outcome_unknown(
-        &fixture,
-        response,
-        1,
-        ClockError::MonotonicRegression,
-    )
+    assert_outcome_unknown(&fixture, response, 1, ClockError::MonotonicRegression)
 }
 
 fn persistent_end_read_failure_withholds_the_terminal_receipt(nested: bool) -> TestResult {
@@ -428,9 +421,7 @@ fn persistent_end_read_failure_withholds_the_terminal_receipt(nested: bool) -> T
         (quota.reserved_invocations, quota.captured_invocations),
         (0, 1)
     );
-    let replay = fixture
-        .kernel
-        .evaluate_tool_call_blocking(&fixture.request);
+    let replay = fixture.kernel.evaluate_tool_call_blocking(&fixture.request);
     assert!(
         matches!(replay, Err(KernelError::Clock(ClockError::Unavailable))),
         "{replay:?}"

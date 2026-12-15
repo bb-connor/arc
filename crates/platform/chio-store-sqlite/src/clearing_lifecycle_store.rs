@@ -89,15 +89,16 @@ impl SqliteClearingLifecycleStore {
             &proof_digest,
             replay,
         )?;
-        let checkpoint = replay
-            .claimed_admission_checkpoint()
-            .map(
-                |(store_id, sequence, digest)| EconomicStageAdmissionCheckpoint {
-                    store_id,
-                    sequence,
-                    digest,
-                },
-            );
+        let checkpoint =
+            replay
+                .claimed_admission_checkpoint()
+                .map(
+                    |(store_id, sequence, digest)| EconomicStageAdmissionCheckpoint {
+                        store_id,
+                        sequence,
+                        digest,
+                    },
+                );
         let record = self.cache.stage_clearing_lifecycle_batch(
             advance,
             descriptor,

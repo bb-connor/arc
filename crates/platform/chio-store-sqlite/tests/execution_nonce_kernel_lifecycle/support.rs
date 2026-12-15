@@ -204,9 +204,11 @@ impl Fixture {
         )?;
         Ok(SqliteReceiptStore::open(
             self.directory.path().join("receipts.db"),
-            chio_kernel::receipt_store::ReceiptTrustSource::fixed(trusted),
-        )?
-        .with_checkpoint_signer_keys(Arc::new(pins()?)))
+            chio_store_sqlite::ReceiptStoreTrust::new(
+                chio_kernel::receipt_store::ReceiptTrustSource::fixed(trusted),
+            )
+            .with_checkpoint_signer_keys(Arc::new(pins()?)),
+        )?)
     }
 
     pub fn database(&self) -> PathBuf {

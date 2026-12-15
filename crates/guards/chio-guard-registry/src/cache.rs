@@ -330,11 +330,12 @@ pub(crate) fn validate_cache_admission(
 
 /// Refuse a cache directory holding any entry outside [`CACHE_FILE_NAMES`].
 fn ensure_closed_layout(layout: &GuardCacheLayout) -> Result<()> {
-    let entries = fs::read_dir(layout.directory()).map_err(|source| GuardRegistryError::CacheIo {
-        operation: "list",
-        path: layout.directory().to_path_buf(),
-        source,
-    })?;
+    let entries =
+        fs::read_dir(layout.directory()).map_err(|source| GuardRegistryError::CacheIo {
+            operation: "list",
+            path: layout.directory().to_path_buf(),
+            source,
+        })?;
     for entry in entries {
         let entry = entry.map_err(|source| GuardRegistryError::CacheIo {
             operation: "list",

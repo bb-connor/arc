@@ -4,21 +4,21 @@
 // Surfaces: hosted_mcp, native_chio.
 //
 // Coverage strategy: import the production
-// `chio_tee_frame::schema::{validate_signed, verify_tenant_sig}`
-// functions directly. Build a `chio_tee_frame::Frame` and sign its
-// canonical-JSON payload with a known tenant keypair. Then exercise
-// four forgery / misbinding deny branches:
+// `chio_tee_frame::schema::{sign_frame_body, verify_tenant_sig}`
+// functions directly. Build a `chio_tee_frame::UnsignedFrame` and sign
+// its canonical-JSON payload with a known tenant CaptureFrame key. Then
+// exercise four forgery / misbinding deny branches:
 //
 //   1. Verifier-key swap. Present the genuinely-signed frame to a
 //      verifier holding a different tenant public key. The
-//      production `validate_signed` MUST return
+//      production `verify_tenant_sig` MUST return
 //      `SchemaError::TenantSigVerification`.
 //   2. Tampered body. Mutate `request_blob_sha256` after signing.
 //      The canonical-JSON payload no longer matches the signature
-//      and `validate_signed` MUST reject with
+//      and `verify_tenant_sig` MUST reject with
 //      `SchemaError::TenantSigVerification`.
-//   3. Forged signature. Replace `tenant_sig` with random 64-byte
-//      data. `verify_tenant_sig` MUST reject with
+//   3. Forged signature. Replace `tenant_sig` with the genuine
+//      signature's bytes inverted. `verify_tenant_sig` MUST reject with
 //      `SchemaError::TenantSigVerification`.
 //   4. Cross-TEE misbinding (rebinding attack). Take a frame
 //      genuinely signed for one tee_id and swap the tee_id to a
@@ -26,7 +26,7 @@
 //      attacker is replaying a valid quote against the wrong TEE
 //      principal; canonical-JSON includes tee_id, so the signature
 //      no longer verifies under the genuine public key and
-//      `validate_signed` MUST reject with
+//      `verify_tenant_sig` MUST reject with
 //      `SchemaError::TenantSigVerification`. This is a distinct
 //      production deny path from #2 (request_blob_sha256) because
 //      it pins the threat-row's "or misbinding" sub-vector
@@ -38,18 +38,19 @@
 // mutations are not covered by this row.
 //
 // Production call sites:
-//   `crates/trust/chio-tee-frame/src/schema.rs:95` (`validate_signed`).
-//   `crates/trust/chio-tee-frame/src/schema.rs:119` (`verify_tenant_sig`).
+//   `crates/trust/chio-tee-frame/src/schema.rs` (`sign_frame_body`,
+//   `verify_tenant_sig`).
 
 use std::path::PathBuf;
 
-use base64::Engine;
-use chio_core::crypto::Keypair;
-use chio_tee_frame::frame::{Frame, Otel, Provenance, Upstream, UpstreamSystem, Verdict};
-use chio_tee_frame::schema::{
-    signing_body, validate_signed, verify_tenant_sig, SchemaError, SCHEMA_VERSION,
-    TEE_CAPTURE_FRAME_SCHEMA,
+use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, Keypair, Signature};
+use chio_tee_frame::frame::{
+    FrameInputs, Otel, Provenance, UnsignedFrame, UnverifiedFrame, Upstream, UpstreamSystem,
+    Verdict,
 };
+use chio_tee_frame::schema::{sign_frame_body, verify_tenant_sig, SchemaError};
+
+use crate::common::role_signer;
 
 const VALIDATOR_EVIDENCE_FILES: &[(&str, Option<&str>)] = &[
     (
@@ -84,9 +85,8 @@ fn repo_path(relative: &str) -> PathBuf {
         .join(relative)
 }
 
-fn unsigned_frame() -> Frame {
-    Frame {
-        schema_version: SCHEMA_VERSION.to_string(),
+fn frame_inputs() -> FrameInputs {
+    FrameInputs {
         event_id: "01H7ZZZZZZZZZZZZZZZZZZZZZZ".to_string(),
         ts: "2026-05-08T00:00:00.000Z".to_string(),
         tee_id: "tee-prod-1".to_string(),
@@ -109,31 +109,32 @@ fn unsigned_frame() -> Frame {
         verdict: Verdict::Allow,
         deny_reason: None,
         would_have_blocked: false,
-        // Zero-filled signature; overwritten by `signed_frame()` before any signature-validation path is exercised.
-        tenant_sig: format!(
-            "ed25519:{}",
-            base64::engine::general_purpose::STANDARD.encode([0u8; 64])
-        ),
     }
 }
 
-fn signed_frame() -> (Frame, [u8; 32]) {
-    let keypair = Keypair::from_seed(&[0x42u8; 32]);
-    let public_key = keypair.public_key_bytes();
-    let mut frame = unsigned_frame();
-    let body = match signing_body(&frame) {
-        Ok(body) => body,
-        Err(err) => panic!("signing_body: {err}"),
+/// The fixture frame signed by the legitimate tenant under the
+/// CaptureFrame role, and that tenant's key.
+fn signed_frame() -> (UnverifiedFrame, Keypair) {
+    let tenant = Keypair::from_seed(&[0x42u8; 32]);
+    let unsigned = match UnsignedFrame::build(frame_inputs()) {
+        Ok(unsigned) => unsigned,
+        Err(err) => panic!("UnsignedFrame::build: {err}"),
     };
-    let signature = match keypair.sign_wrapped(TEE_CAPTURE_FRAME_SCHEMA, &body) {
-        Ok(signature) => signature,
-        Err(err) => panic!("sign_wrapped: {err}"),
-    };
-    frame.tenant_sig = format!(
-        "ed25519:{}",
-        base64::engine::general_purpose::STANDARD.encode(signature.to_bytes())
-    );
-    (frame, public_key)
+    match sign_frame_body(unsigned, &role_signer(&tenant, AuthorityRole::CaptureFrame)) {
+        Ok(frame) => (frame, tenant),
+        Err(err) => panic!("sign_frame_body: {err}"),
+    }
+}
+
+/// Verify `frame` for the host-chosen `tenant`, pinned as its only
+/// CaptureFrame key.
+fn verify_for(frame: UnverifiedFrame, tenant: &Keypair) -> Result<(), SchemaError> {
+    let keys =
+        match DisjointRoleKeys::from_pins([(AuthorityRole::CaptureFrame, tenant.public_key())]) {
+            Ok(keys) => keys,
+            Err(err) => panic!("tenant pin must enroll: {err}"),
+        };
+    verify_tenant_sig(frame, tenant.public_key().id(), &keys).map(|_| ())
 }
 
 #[test]
@@ -143,14 +144,14 @@ fn threat_tee_quote_forgery_wrong_tenant_key_rejected() {
     // Attacker scenario: the frame is genuinely signed by the legitimate
     // tenant key, but a misbinding causes the verifier to use a
     // different tenant's public key (e.g. tenant_id swap). The
-    // production validate_signed MUST reject.
-    let (frame, _genuine_pk) = signed_frame();
-    let attacker_pk = Keypair::from_seed(&[0xAAu8; 32]).public_key_bytes();
-    assert_ne!(_genuine_pk, attacker_pk);
+    // production verify_tenant_sig MUST reject.
+    let (frame, genuine) = signed_frame();
+    let attacker = Keypair::from_seed(&[0xAAu8; 32]);
+    assert_ne!(genuine.public_key().id(), attacker.public_key().id());
 
-    let err = match validate_signed(&frame, &attacker_pk) {
+    let err = match verify_for(frame, &attacker) {
         Ok(()) => panic!(
-            "validate_signed MUST reject when the tenant public key does \
+            "verify_tenant_sig MUST reject when the tenant public key does \
              not match the signing key (misbinding); got Ok"
         ),
         Err(err) => err,
@@ -168,12 +169,12 @@ fn threat_tee_quote_forgery_tampered_body_rejected() {
     // Attacker scenario: an attacker post-signing alters the request
     // blob hash to claim a different attestation payload. The
     // canonical-JSON signing payload no longer matches the signature.
-    let (mut frame, public_key) = signed_frame();
+    let (mut frame, tenant) = signed_frame();
     frame.request_blob_sha256 = "c".repeat(64);
 
-    let err = match validate_signed(&frame, &public_key) {
+    let err = match verify_for(frame, &tenant) {
         Ok(()) => panic!(
-            "validate_signed MUST reject when the request_blob_sha256 \
+            "verify_tenant_sig MUST reject when the request_blob_sha256 \
              field has been tampered with after signing; got Ok"
         ),
         Err(err) => err,
@@ -188,20 +189,19 @@ fn threat_tee_quote_forgery_tampered_body_rejected() {
 fn threat_tee_quote_forgery_forged_signature_rejected() {
     // covers: tee_quote_forgery
     //
-    // Attacker scenario: an attacker constructs a frame and substitutes
-    // a 64-byte blob of their choosing for `tenant_sig`. The signature
-    // surface MUST reject because no Ed25519 signature over the
-    // canonical-JSON body can match a forged byte sequence under the
-    // genuine tenant's public key.
-    let (_legit_frame, public_key) = signed_frame();
-    let mut forged = unsigned_frame();
-    forged.tenant_sig = format!(
-        "ed25519:{}",
-        base64::engine::general_purpose::STANDARD.encode([0xFFu8; 64])
-    );
+    // Attacker scenario: an attacker substitutes a signature-sized blob
+    // of their choosing for `tenant_sig`. The signature surface MUST
+    // reject because no signature over the canonical-JSON body can match
+    // a forged byte sequence under the genuine tenant's public key.
+    let (mut forged, tenant) = signed_frame();
+    let inverted: Vec<u8> = forged.tenant_sig.as_bytes().iter().map(|b| !b).collect();
+    forged.tenant_sig = match Signature::from_bytes(&inverted) {
+        Ok(signature) => signature,
+        Err(err) => panic!("forged signature bytes must decode: {err}"),
+    };
 
-    let err = match verify_tenant_sig(&forged, &public_key) {
-        Ok(()) => panic!("verify_tenant_sig MUST reject a forged 64-byte signature; got Ok"),
+    let err = match verify_for(forged, &tenant) {
+        Ok(()) => panic!("verify_tenant_sig MUST reject a forged signature; got Ok"),
         Err(err) => err,
     };
     assert!(
@@ -219,21 +219,21 @@ fn threat_tee_quote_forgery_cross_tee_misbinding_rejected() {
     // attacker swaps the `tee_id` field after signing while keeping
     // the original `tenant_sig`. Because canonical-JSON includes
     // tee_id, the signing payload no longer matches the signature
-    // under the genuine tenant public key; `validate_signed` MUST
+    // under the genuine tenant public key; `verify_tenant_sig` MUST
     // reject. This pins the threat-row's "or misbinding" half of
     // its name as a distinct deny path from #2 (request_blob_sha256
     // tampering, which is a generic body-tamper case rather than a
     // cross-TEE binding violation).
-    let (mut frame, public_key) = signed_frame();
+    let (mut frame, tenant) = signed_frame();
     assert_eq!(
         frame.tee_id, "tee-prod-1",
         "test fixture invariant: signed_frame() must build a tee-prod-1 frame so the misbinding swap produces a distinct canonical-JSON payload"
     );
     frame.tee_id = "tee-prod-2".to_string();
 
-    let err = match validate_signed(&frame, &public_key) {
+    let err = match verify_for(frame, &tenant) {
         Ok(()) => panic!(
-            "validate_signed MUST reject when tee_id has been rebound \
+            "verify_tenant_sig MUST reject when tee_id has been rebound \
              after signing (cross-TEE misbinding); got Ok"
         ),
         Err(err) => err,
@@ -285,10 +285,10 @@ fn threat_tee_quote_forgery_genuine_frame_round_trips() {
     // covers: tee_quote_forgery
     //
     // Sanity arm: a frame correctly signed by the legitimate tenant
-    // key passes validate_signed under that same key. Guards against
+    // key passes verify_tenant_sig under that same key. Guards against
     // a deny path that over-rejects valid evidence.
-    let (frame, public_key) = signed_frame();
-    if let Err(err) = validate_signed(&frame, &public_key) {
+    let (frame, tenant) = signed_frame();
+    if let Err(err) = verify_for(frame, &tenant) {
         panic!(
             "legitimate signed frame MUST validate (otherwise the deny \
              guard is over-rejecting); got {err:?}"

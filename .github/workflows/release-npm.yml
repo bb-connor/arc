@@ -1,7 +1,7 @@
 name: Release npm
 
 # Publishes Chio TypeScript SDKs to npm on git tag push, using OIDC-backed
-# `npm publish --provenance`. See `docs/install/PUBLISHING.md` for tag
+# `npm publish --provenance`. See `docs/internal/release/PUBLISHING.md` for tag
 # format, npm org trust setup, and rollback procedures.
 #
 # Tag formats:
@@ -196,7 +196,7 @@ jobs:
           node-version: "22"
           # `registry-url` must be set here so that later `npm publish`
           # invocations pick up the OIDC-provisioned token via
-          # $NODE_AUTH_TOKEN. See docs/install/PUBLISHING.md.
+          # $NODE_AUTH_TOKEN. See docs/internal/release/PUBLISHING.md.
           registry-url: "https://registry.npmjs.org"
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
@@ -756,7 +756,7 @@ jobs:
         # Produces a detached `.sig` and Fulcio leaf cert `.pem` for
         # the npm tarball. npm provenance (--provenance) and cosign keyless
         # are complementary; cosign is verified client-side via the recipe
-        # in docs/install/VERIFY.md.
+        # in docs/start-here/install/VERIFY.md.
         shell: bash
         env:
           COSIGN_YES: "true"
@@ -907,7 +907,7 @@ jobs:
   release-attest:
     name: Attach cosign signatures to GitHub Release
     # Attaches `.sig` + `.pem` for every npm tarball to the GitHub Release.
-    # Verification recipe: docs/install/VERIFY.md.
+    # Verification recipe: docs/start-here/install/VERIFY.md.
     # Gates on `publish` so signed artifacts only attach after the
     # npm-environment-protected publish job has actually succeeded.
     needs: [plan, build, publish]

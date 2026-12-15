@@ -1090,9 +1090,18 @@ mod tests {
             Some(Keypair::from_seed(&[35; 32]).public_key().id()),
             &anchor,
             &DisjointRoleKeys::from_pins([
-                (AuthorityRole::Receipt, Keypair::from_seed(&[35; 32]).public_key()),
-                (AuthorityRole::Subject, Keypair::from_seed(&[31; 32]).public_key()),
-                (AuthorityRole::Subject, Keypair::from_seed(&[32; 32]).public_key()),
+                (
+                    AuthorityRole::Receipt,
+                    Keypair::from_seed(&[35; 32]).public_key(),
+                ),
+                (
+                    AuthorityRole::Subject,
+                    Keypair::from_seed(&[31; 32]).public_key(),
+                ),
+                (
+                    AuthorityRole::Subject,
+                    Keypair::from_seed(&[32; 32]).public_key(),
+                ),
                 (
                     AuthorityRole::ChannelFunding,
                     Keypair::from_seed(&[33; 32]).public_key(),

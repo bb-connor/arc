@@ -15,7 +15,7 @@
     "signature_envelope": {
       "payload_digest": "sha256:future-dated-005",
       "signed_at": "2026-05-01T00:00:00Z",
-      "signature": "ed25519:future-dated-005"
+      "signature": "sig1.future-dated-005"
     },
     "request": {
       "received_at": "2026-04-30T15:03:00Z"

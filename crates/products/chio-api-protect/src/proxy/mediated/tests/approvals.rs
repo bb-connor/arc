@@ -119,7 +119,10 @@ impl ApprovalHarness {
                 self.directory.path().join("revocations.db"),
             )?);
         let evidence_path = self.directory.path().join("receipts.db");
-        let evidence = Arc::new(chio_store_sqlite::SqliteReceiptStore::open(&evidence_path)?);
+        let evidence = Arc::new(chio_store_sqlite::SqliteReceiptStore::open(
+            &evidence_path,
+            crate::proxy::test_custody::signers().receipt_trust()?,
+        )?);
         let policy_hash = chio_core_types::sha256_hex(policy.as_bytes());
         let mut kernel = build_mediation_kernel(
             &crate::proxy::test_custody::signers_with_capability(&self.signer),
@@ -294,6 +297,19 @@ async fn ap23_signed_approval_survives_restart_and_dispatches_exact_call_once() 
     assert_eq!(status, StatusCode::OK, "{started}");
     let authorization: SignedCallerDispatchAuthorizationV1 =
         serde_json::from_value(started["authorization"].clone())?;
+    // The executor verifies the authorization under the kernel's own
+    // authority selection and signs its report under its Subject key.
+    let original = state
+        .mediation_kernel
+        .as_ref()
+        .ok_or("kernel")?
+        .lock()
+        .await
+        .authority_snapshot();
+    let executor = chio_core_types::RoleSigner::new(
+        chio_core_types::AuthorityRole::Subject,
+        Arc::new(harness.executor_key.clone()),
+    );
     let effects = AtomicUsize::new(0);
     let ledger = SqliteCallerExecutionLedger::provision_with_clock(
         &harness.directory.path().join("executor.db"),
@@ -304,9 +320,9 @@ async fn ap23_signed_approval_survives_restart_and_dispatches_exact_call_once() 
     for _ in 0..2 {
         ledger.execute_once(
             &authorization,
-            &harness.signer.public_key(),
+            &original,
             &authorization.authorization.invocation,
-            &harness.executor_key,
+            &executor,
             || {
                 effects.fetch_add(1, Ordering::SeqCst);
                 Ok(CallerExecutionReport {

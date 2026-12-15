@@ -10,9 +10,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use chio_core::capability::attenuation::scope_hash;
-use chio_core::crypto::{
-    AuthorityRole, DisjointRoleKeys, KeySet, Keypair, PublicKey, RoleSigner,
-};
+use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, KeySet, Keypair, PublicKey, RoleSigner};
 use chio_kernel::receipt_store::{ReceiptTrustSource, TrustedKernelKeys};
 use chio_test_support::ctx::TestUnwrap;
 use rusqlite::{params, Connection};
@@ -242,18 +240,8 @@ fn qualified_capability_snapshots_advance_the_external_rollback_generation(
         Ok(value.parse()?)
     };
     let before = generation()?;
-    let first = make_token(
-        "cap-anchored-unbounded",
-        &Keypair::generate(),
-        1_000,
-        2_000,
-    );
-    let second = make_token(
-        "cap-anchored-bounded",
-        &Keypair::generate(),
-        1_000,
-        2_000,
-    );
+    let first = make_token("cap-anchored-unbounded", &Keypair::generate(), 1_000, 2_000);
+    let second = make_token("cap-anchored-bounded", &Keypair::generate(), 1_000, 2_000);
 
     store.record_capability_snapshot(&first, None)?;
     assert_eq!(generation()?, before + 1);
@@ -376,12 +364,7 @@ fn reopen_does_not_normalize_synthetic_anchor_with_signed_token(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let (_path_dir, path) = temp_sqlite_path("cl-corrupt-synthetic-signed");
     let store = open_store(&path)?;
-    let token = make_token(
-        "cap-corrupt-synthetic",
-        &Keypair::generate(),
-        1_000,
-        2_000,
-    );
+    let token = make_token("cap-corrupt-synthetic", &Keypair::generate(), 1_000, 2_000);
     store.record_capability_snapshot(&token, None)?;
     drop(store);
 
@@ -491,7 +474,9 @@ fn replication_rejects_signed_capability_downgrade_conflict_and_mismatch(
     let mut conflicting_body = token.body();
     // A capability-scoped aggregate budget cannot sit on a delegable scope.
     for grant in &mut conflicting_body.scope.grants {
-        grant.operations.retain(|operation| *operation != Operation::Delegate);
+        grant
+            .operations
+            .retain(|operation| *operation != Operation::Delegate);
     }
     conflicting_body.aggregate_invocation_budget = Some(AggregateInvocationBudget {
         scope: AggregateInvocationScope::Capability,

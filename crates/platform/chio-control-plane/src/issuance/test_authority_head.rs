@@ -229,11 +229,12 @@ pub(crate) fn seeded_enrollment(
             }],
         },
     )?;
-    let pins = DisjointRoleKeys::from_pins(
-        seeds
-            .iter()
-            .map(|seed| (AuthorityRole::Capability, crate::test_keys::public_key(*seed))),
-    )?;
+    let pins = DisjointRoleKeys::from_pins(seeds.iter().map(|seed| {
+        (
+            AuthorityRole::Capability,
+            crate::test_keys::public_key(*seed),
+        )
+    }))?;
     AuthorityEnrollment::new(anchor, pins)
 }
 
@@ -454,7 +455,9 @@ impl TestAuthorityChain {
     ) -> Result<AuthorityStatus, AuthorityStoreError> {
         let (next, lease) = self.successor(seed)?;
         let status = match verify_until {
-            Some(verify_until) => authority.rotate_with_verification_deadline(verify_until, lease)?,
+            Some(verify_until) => {
+                authority.rotate_with_verification_deadline(verify_until, lease)?
+            }
             None => authority.rotate(lease)?,
         };
         self.activate(seed, next)?;

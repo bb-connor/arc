@@ -435,8 +435,14 @@ mod tests {
     fn subject_keys() -> Arc<DisjointRoleKeys> {
         Arc::new(
             DisjointRoleKeys::from_pins([
-                (AuthorityRole::Subject, Keypair::from_seed(&ISSUER_A).public_key()),
-                (AuthorityRole::Subject, Keypair::from_seed(&ISSUER_B).public_key()),
+                (
+                    AuthorityRole::Subject,
+                    Keypair::from_seed(&ISSUER_A).public_key(),
+                ),
+                (
+                    AuthorityRole::Subject,
+                    Keypair::from_seed(&ISSUER_B).public_key(),
+                ),
             ])
             .unwrap(),
         )
@@ -465,7 +471,10 @@ mod tests {
             .max_size(2)
             .build(manager)
             .unwrap();
-        (dir, SqliteIouEnvelopeStore::open_with_pool(pool, subject_keys()).unwrap())
+        (
+            dir,
+            SqliteIouEnvelopeStore::open_with_pool(pool, subject_keys()).unwrap(),
+        )
     }
 
     #[test]
@@ -564,13 +573,10 @@ mod tests {
         let kp_b = Keypair::from_seed(&ISSUER_B);
         let receipt_a = make_priced_receipt(&kp_a, "rcpt-store-3", 100);
         let env_a = account(Keypair::from_seed(&ISSUER_A), &kp_a)
-        .evaluate(&receipt_a)
-        .unwrap()
-        .unwrap();
-        let env_b = account(kp_b, &kp_a)
-        .evaluate(&receipt_a)
-        .unwrap()
-        .unwrap();
+            .evaluate(&receipt_a)
+            .unwrap()
+            .unwrap();
+        let env_b = account(kp_b, &kp_a).evaluate(&receipt_a).unwrap().unwrap();
         assert_eq!(env_a.body.receipt_id, env_b.body.receipt_id);
         assert_ne!(env_a.signer, env_b.signer);
         let (_dir, store) = open_store();
@@ -625,15 +631,14 @@ mod tests {
         }
         let path = dir.path().join("qualified-iou.sqlite3");
         let snapshot = dir.path().join("before-iou.sqlite3");
-        let receipt_store =
-            crate::evidence_export::tests::with_evidence_keys(
-                crate::SqliteReceiptStore::open_for_finding_pool(
-                    &path,
-                    anchor_dir.path(),
-                    crate::evidence_export::tests::evidence_receipt_trust(),
-                )
-                .unwrap(),
-            );
+        let receipt_store = crate::evidence_export::tests::with_evidence_keys(
+            crate::SqliteReceiptStore::open_for_finding_pool(
+                &path,
+                anchor_dir.path(),
+                crate::evidence_export::tests::evidence_store_trust(),
+            )
+            .unwrap(),
+        );
         let store = SqliteIouEnvelopeStore::open_alongside(&receipt_store, subject_keys()).unwrap();
         let connection = rusqlite::Connection::open(&path).unwrap();
         connection
@@ -682,13 +687,10 @@ mod tests {
         let kp_b = Keypair::from_seed(&ISSUER_B);
         let receipt = make_priced_receipt(&kp_a, "rcpt-writer-fail-1", 100);
         let env_a = account(Keypair::from_seed(&ISSUER_A), &kp_a)
-        .evaluate(&receipt)
-        .unwrap()
-        .unwrap();
-        let env_b = account(kp_b, &kp_a)
-        .evaluate(&receipt)
-        .unwrap()
-        .unwrap();
+            .evaluate(&receipt)
+            .unwrap()
+            .unwrap();
+        let env_b = account(kp_b, &kp_a).evaluate(&receipt).unwrap().unwrap();
         assert_eq!(env_a.body.receipt_id, env_b.body.receipt_id);
         assert_ne!(env_a.signer, env_b.signer);
 

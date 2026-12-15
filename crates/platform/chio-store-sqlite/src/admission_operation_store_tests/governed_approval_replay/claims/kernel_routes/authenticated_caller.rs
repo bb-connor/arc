@@ -75,11 +75,8 @@ fn authenticated_caller_start_retains_approval_without_legacy_replay_or_reacquis
             })
         },
     )?;
-    let mut reopened = kernel_recovery::kernel_with_signer(
-        &route.fixture,
-        route.signer.clone(),
-        &route.origins,
-    )?;
+    let mut reopened =
+        kernel_recovery::kernel_with_signer(&route.fixture, route.signer.clone(), &route.origins)?;
     crate::test_authority::pin_capability_scope(&reopened, &policy_scope(&[1]))?;
     reopened.set_caller_executor(executor)?;
     reopened.set_operation_owned_governed_approval_authority(route.binding.clone())?;

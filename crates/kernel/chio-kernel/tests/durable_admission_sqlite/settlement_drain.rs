@@ -32,12 +32,9 @@ fn settlement_drain_completes_257_persisted_claims() -> Result<(), Box<dyn Error
     secure_directory(root.path())?;
     let keypair = Keypair::from_seed(&[117; 32]);
     let config = kernel_config(keypair.clone())?;
-    let receipts = Arc::new(pin_kernel_checkpoints(
-        SqliteReceiptStore::open(
-            root.path().join("receipts.sqlite3"),
-            receipt_trust(keypair.public_key())?,
-        )?,
-        &config.authorities,
+    let receipts = Arc::new(SqliteReceiptStore::open(
+        root.path().join("receipts.sqlite3"),
+        kernel_checkpoint_trust(receipt_trust(keypair.public_key())?, &config.authorities)?,
     )?);
     let outcomes = Arc::new(SqliteSettlementOutcomeStore::open_alongside(&receipts)?);
     let mut kernel = ChioKernel::new_with_clock(config, chio_test_support::clock::clock())?;

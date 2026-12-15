@@ -32,17 +32,12 @@
 //   `crates/core/chio-core-types/src/receipt/body.rs`
 //     (`ChioReceipt::verify_signature`).
 
-use std::sync::Arc;
-
+use crate::common::role_signer;
 use chio_core::crypto::{AuthorityRole, KeyId, Keypair, PublicKey, RoleSigner};
 use chio_core::receipt::{body::ChioReceiptBody, decision::Decision, decision::ToolCallAction};
 use chio_kernel_core::receipts::{
     sign_receipt_relaying_trusted_body, ReceiptSigner, ReceiptSigningError,
 };
-
-fn role_signer(key: &Keypair, role: AuthorityRole) -> RoleSigner {
-    RoleSigner::new(role, Arc::new(key.clone()))
-}
 
 fn receipt_signer(signer: &RoleSigner) -> ReceiptSigner<'_> {
     match ReceiptSigner::new(signer) {

@@ -8,8 +8,7 @@ use std::sync::Arc;
 use chio_core_types::sha256;
 use chio_keyring::{
     DroppedCheckpoints, KeyLogOperation, KeyLogState, KeyStatus, KeyStatusVerification,
-    KeyringError, LogPosition,
-    SignedKeyLogCheckpoint, SignedKeyLogEvent, SqliteKeyLogStore,
+    KeyringError, LogPosition, SignedKeyLogCheckpoint, SignedKeyLogEvent, SqliteKeyLogStore,
     SqlitePinnedKeyLogVerifier, StatusSeal,
 };
 

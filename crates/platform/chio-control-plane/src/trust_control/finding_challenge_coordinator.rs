@@ -972,7 +972,10 @@ fn schema_signer<T: chio_core::receipt::lineage::SignedExportPayload>(
 ) -> Result<chio_core::crypto::RoleSigner, ChallengeCoordinatorError> {
     let role = chio_core::signed_artifact::registered_wrapper_schema_role(T::SCHEMA_ID)
         .ok_or(ChallengeCoordinatorError::Signing)?;
-    Ok(chio_core::crypto::RoleSigner::new(role, Arc::clone(authority)))
+    Ok(chio_core::crypto::RoleSigner::new(
+        role,
+        Arc::clone(authority),
+    ))
 }
 
 impl FindingChallengeCoordinator {
@@ -1063,9 +1066,10 @@ impl FindingChallengeCoordinator {
                 settlement_observer: config.settlement_observer.clone(),
                 anchor_publisher: config.anchor_publisher.clone(),
                 bond_operator: config.bond_operator_key_id,
-                anchor_operator: config.anchor_operator.pins().map_err(|error| {
-                    ChallengeCoordinatorError::Configuration(error.to_string())
-                })?,
+                anchor_operator: config
+                    .anchor_operator
+                    .pins()
+                    .map_err(|error| ChallengeCoordinatorError::Configuration(error.to_string()))?,
                 settlement_finality_requirement: config.settlement_finality_requirement,
             },
             evaluator_authority,

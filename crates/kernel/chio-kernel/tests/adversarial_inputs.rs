@@ -24,7 +24,7 @@ fn make_capability_token() -> CapabilityToken {
     CapabilityToken::sign(
         CapabilityTokenBody {
             id: "cap-adversarial-001".to_string(),
-            issuer: key_id.clone(),
+            issuer: key_id,
             subject: key_id,
             scope: ChioScope {
                 grants: vec![ToolGrant {

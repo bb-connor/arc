@@ -22,8 +22,10 @@ fn dispatch_deadline_cannot_outlive_a_shorter_signed_approval() -> TestResult {
         .body();
     body.expires_at = current_unix_timestamp() + 10;
     let expires = body.expires_at;
-    fixture.request.approval_token =
-        Some(GovernedApprovalToken::sign(body, &voter(&fixture.approver))?);
+    fixture.request.approval_token = Some(GovernedApprovalToken::sign(
+        body,
+        &voter(&fixture.approver),
+    )?);
     let prepared = fixture.kernel.prepare_dispatch_credentials(
         &fixture.snapshot,
         &fixture.request,

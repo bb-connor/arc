@@ -299,7 +299,10 @@ fn standalone_minimal_passport_rejects_noncanonical_checkpoint_body_encodings() 
             "checkpoint statement body uses noncanonical field encodings",
         ),
         // pk1 text has one spelling: any other case is unreadable.
-        ("kernel_key", "checkpoint statement kernel_key is unreadable"),
+        (
+            "kernel_key",
+            "checkpoint statement kernel_key is unreadable",
+        ),
     ] {
         let (artifacts, evidence_graph_bytes, verifier_policy_bytes) =
             transparency_anchored_fixture(|artifact| {

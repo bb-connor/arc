@@ -91,9 +91,8 @@ fn verified_snapshot_refuses_corrupted_local_provenance_without_replacing_it() -
         )?,
         chain,
     };
-    let import = || {
-        store.import_budget_snapshot_with_anchor_provenance(&snapshot, &provenance, &approval)
-    };
+    let import =
+        || store.import_budget_snapshot_with_anchor_provenance(&snapshot, &provenance, &approval);
     import()?;
     let connection = Connection::open(&path)?;
     // Model on-disk corruption beyond the table's CHECK constraint.

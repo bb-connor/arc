@@ -532,9 +532,10 @@ fn remote_signer_signs_a_wrapper_in_its_role() {
     assert!(heads[0].starts_with("GET /v1/signing-keys/finding-listing HTTP/1.1"));
     assert!(heads[1].starts_with("POST /v1/signing-keys/finding-listing/sign HTTP/1.1"));
     for head in &heads {
-        assert!(head
-            .to_ascii_lowercase()
-            .contains(&format!("authorization: bearer {}", TOKEN.to_ascii_lowercase())));
+        assert!(head.to_ascii_lowercase().contains(&format!(
+            "authorization: bearer {}",
+            TOKEN.to_ascii_lowercase()
+        )));
     }
     let request = &service.sign_requests()[0];
     let binding = &request["binding"];
@@ -948,8 +949,7 @@ fn ed25519_length_signature_text_is_refused() {
 fn remote_response_accepts_exactly_64_kib_and_refuses_one_more_valid_json_byte() {
     let limit = 64 * 1024;
     assert_eq!(MAX_RESPONSE_BYTES, 64 * 1024);
-    let read =
-        |body: &str| read_json::<Value>(Ok(mock_response(200, body)));
+    let read = |body: &str| read_json::<Value>(Ok(mock_response(200, body)));
 
     // Both bodies decode to the same object. A reader that silently truncates
     // at the limit would accept the second body as well.

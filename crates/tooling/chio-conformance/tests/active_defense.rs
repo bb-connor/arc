@@ -13,6 +13,7 @@ use chio_control_plane::security::{
 };
 use chio_core::capability::scope::{ChioScope, Operation, ToolGrant};
 use chio_core::capability::token::{CapabilityToken, CapabilityTokenBody};
+use chio_core::crypto::{AuthorityRole, RoleSigner};
 use chio_core::receipt::security::{
     ActiveDefenseEffectOutcome, ActiveDefensePolicyBinding, ActiveDefenseReceiptBody,
     ActiveDefenseReceiptHeader, DeclassificationConsumptionReceiptBody,
@@ -25,8 +26,7 @@ use chio_core::receipt::{
     },
 };
 use chio_core::{
-    canonical_json_bytes, sha256, Ed25519Backend, Keypair, SignedDeclassificationGrant,
-    SignedSecurityEvent,
+    canonical_json_bytes, sha256, Keypair, SignedDeclassificationGrant, SignedSecurityEvent,
 };
 use chio_decoy::{
     DecoyCreateRequest, DecoyDetector, PrivateDecoyRegistry, PrivilegedExportCredential,
@@ -40,10 +40,8 @@ use chio_flow::{
 };
 use chio_kernel::{prepare_response_dispatch, ResponseDispatchPreparationRequest};
 use chio_kernel::{
-    ChioKernel, Guard, GuardContext, KernelConfig, KernelError, MemoryBudgetConfig,
-    NestedFlowBridge, SecurityInvocationContext, SecurityInvocationContextV1, ToolCallRequest,
-    ToolServerConnection, Verdict, DEFAULT_CHECKPOINT_BATCH_SIZE, DEFAULT_MAX_STREAM_DURATION_SECS,
-    DEFAULT_MAX_STREAM_TOTAL_BYTES,
+    ChioKernel, Guard, GuardContext, KernelError, NestedFlowBridge, SecurityInvocationContext,
+    SecurityInvocationContextV1, ToolCallRequest, ToolServerConnection, Verdict,
 };
 use chio_quarantine::{
     build_response_plan, decode_response_record, CausalBlastRadiusResolver, CorrelationPolicy,
@@ -91,6 +89,8 @@ use chio_security_types::{
 };
 use chio_store_sqlite::{SqliteSealedDecoyRegistryStore, SqliteSecurityStateStore};
 use chio_test_support::prelude::*;
+
+mod support;
 
 fn tenant(value: &str) -> TenantId {
     TenantId::new(value).test_expect("tenant id")
@@ -213,15 +213,15 @@ fn request() -> ToolCallRequest {
     let capability = CapabilityToken::sign(
         CapabilityTokenBody {
             id: "capability-active-defense".to_string(),
-            issuer: keypair.public_key(),
-            subject: keypair.public_key(),
+            issuer: keypair.public_key().id(),
+            subject: keypair.public_key().id(),
             scope: scope(),
             issued_at: 1,
             expires_at: u64::MAX,
             delegation_chain: Vec::new(),
             aggregate_invocation_budget: None,
         },
-        &keypair,
+        &RoleSigner::new(AuthorityRole::Capability, Arc::new(keypair.clone())),
     )
     .test_expect("sign active-defense capability");
     ToolCallRequest {
@@ -552,25 +552,13 @@ impl ToolServerConnection for CountingServer {
     }
 }
 
-fn kernel_config() -> KernelConfig {
-    KernelConfig {
-        keypair: Keypair::from_seed(&[64; 32]),
-        ca_public_keys: Vec::new(),
-        max_delegation_depth: 5,
-        policy_hash: "active-defense-kernel-policy".to_string(),
-        allow_sampling: false,
-        allow_sampling_tool_use: false,
-        allow_elicitation: false,
-        max_stream_duration_secs: DEFAULT_MAX_STREAM_DURATION_SECS,
-        max_stream_total_bytes: DEFAULT_MAX_STREAM_TOTAL_BYTES,
-        require_web3_evidence: false,
-        allow_ephemeral_receipt_log: true,
-        allow_ephemeral_revocation_store: true,
-        checkpoint_batch_size: DEFAULT_CHECKPOINT_BATCH_SIZE,
-        retention_config: None,
-        memory_budget: MemoryBudgetConfig::defaults(),
-        deadlines: chio_kernel::HotPathDeadlineConfig::default(),
-    }
+fn active_defense_kernel() -> ChioKernel {
+    ChioKernel::new(support::kernel_config(
+        support::LocalKernelKeys::generate().authorities(),
+        "active-defense-kernel-policy",
+        5,
+    ))
+    .test_expect("active-defense kernel builds")
 }
 
 include!("active_defense/deception_dispatch.rs");
@@ -687,9 +675,7 @@ fn unverified_event_with_evidence(
 }
 
 fn signed_unverified_event(body: &SecurityEventBody, key: &Keypair) -> UnverifiedSecurityEvent {
-    let signed =
-        SignedSecurityEvent::sign_with_backend(body.clone(), &Ed25519Backend::new(key.clone()))
-            .test_expect("sign security event");
+    let signed = SignedSecurityEvent::sign(body.clone(), key).test_expect("sign security event");
     let evidence = canonical_json_bytes(&signed).test_expect("canonical signed security event");
     unverified_event_with_evidence(body, evidence)
 }
@@ -707,7 +693,7 @@ fn receipt_unverified_event(body: &SecurityEventBody, key: &Keypair) -> Unverifi
         "projection_version": SECURITY_EVENT_RECEIPT_PROJECTION_VERSION,
     }))
     .test_expect("security event receipt action");
-    let receipt = ChioReceipt::sign_with_backend(
+    let receipt = ChioReceipt::sign(
         ChioReceiptBody {
             id: String::new(),
             timestamp: body.ingest_time_unix_ms / 1_000,
@@ -731,7 +717,7 @@ fn receipt_unverified_event(body: &SecurityEventBody, key: &Keypair) -> Unverifi
             signer: key.public_key().id(),
             subject: None,
         },
-        &Ed25519Backend::new(key.clone()),
+        key,
     )
     .test_expect("sign security event receipt");
     let evidence = canonical_json_bytes(&receipt).test_expect("canonical security event receipt");

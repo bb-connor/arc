@@ -18,8 +18,8 @@ use std::sync::Arc;
 use chio_core::canonical_json_bytes;
 use chio_core::capability::scope::{Constraint, FindingSettlementSelector, Operation};
 use chio_core::crypto::{
-    sha256_hex, AuthorityRole, DisjointRoleKeys, Keypair, PublicKey, RoleKeyResolver,
-    RoleSigner, Signer,
+    sha256_hex, AuthorityRole, DisjointRoleKeys, Keypair, PublicKey, RoleKeyResolver, RoleSigner,
+    Signer,
 };
 use chio_core::receipt::body::ChioReceipt;
 use chio_core::receipt::decision::Decision;
@@ -51,8 +51,7 @@ use chio_kernel_core::evidence_verify::{
 };
 use chio_open_market::bidding::{
     ReservationReceipt, SellerCapabilityBinding, SignedAcceptedBid, SignedAskResponse,
-    SignedBidRequest, SignedReservationReceipt,
-    ASK_RESPONSE_SCHEMA, RESERVATION_RECEIPT_SCHEMA,
+    SignedBidRequest, SignedReservationReceipt, ASK_RESPONSE_SCHEMA, RESERVATION_RECEIPT_SCHEMA,
 };
 use chio_open_market::purchase_verification::{
     derive_payment_operation_id, derive_purchase_intent_id,
@@ -1274,7 +1273,8 @@ impl FindingPurchaseCoordinator {
         {
             return Ok(retained);
         }
-        let bytes = canonical_json_bytes(&signed).map_err(|_| PurchaseCoordinatorError::Canonical)?;
+        let bytes =
+            canonical_json_bytes(&signed).map_err(|_| PurchaseCoordinatorError::Canonical)?;
         self.admissions
             .put_signed_artifact::<T>(&body_ref, &bytes, now)
             .map_err(|error| PurchaseCoordinatorError::Store(error.to_string()))?;

@@ -38,21 +38,27 @@ finally:
   tasks, and explicit JSON-RPC envelopes.
 - `ReceiptQueryClient` wraps `GET /v1/receipts/query` with typed parameters and
   pagination helpers.
-- `chio.invariants` provides canonical JSON, hashing, signing, capability,
-  receipt, and manifest verification helpers.
+- `chio.invariants` provides canonical JSON, hashing, ML-DSA-87 signing, and
+  capability and receipt verification under operator-pinned keys
+  (`TrustedKeys`). Signing and verification run in the Rust
+  `chio-bindings-ffi` library, loaded with cffi from `CHIO_FFI_LIBRARY` or the
+  copy packaged under `chio/_lib`. Keys are `pk1.` text and signers are named
+  by their 64-hex `KeyId`. Signing is hedged, so signature bytes differ on
+  every call.
 - `chio.mcp` verifies the `_meta.chioEvidence` a Chio MCP edge attaches to
   every `tools/call` result (`pip install "chio-sdk[mcp]"` for the session
-  wrapper). `verify_mcp_result` checks the receipt against an operator-pinned
-  kernel key and returns only the output the receipt commits to.
+  wrapper). `verify_mcp_result` checks the receipt against the operator-pinned
+  kernel Receipt keys and returns only the output the receipt commits to.
   `VerifiedMcpSession` wraps an open `mcp.ClientSession`, sends a fresh
   `_meta.chioRequestId` per call and never retries.
 
 ```python
+from chio.invariants import TrustedKeys
 from chio.mcp import VerifiedMcpSession
 
 verified = VerifiedMcpSession(
     session,  # an initialized mcp.ClientSession connected to a Chio edge
-    trusted_signers=[KERNEL_PUBLIC_KEY_HEX],
+    trust=TrustedKeys.pinned("receipt", [KERNEL_RECEIPT_PUBLIC_KEY]),  # pk1. text
     server_id="wrapped-http-mock",
 )
 result = await verified.call_tool("echo_text", {"message": "hello"})
@@ -96,7 +102,7 @@ automatically, use:
 
 ```bash
 ./scripts/check-chio-py.sh
-./scripts/check-chio-py-release.sh
+./scripts/check-sdk-release.sh py
 ```
 
 Release process details live in [RELEASING.md](./RELEASING.md).

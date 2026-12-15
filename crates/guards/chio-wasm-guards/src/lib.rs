@@ -120,9 +120,8 @@ pub use incident::{EvalTrace, IncidentError, IncidentWriter, ReloadIncident};
 #[cfg(not(loom))]
 pub use manifest::{
     load_signature_sidecar, parse_manifest, sign_module, signature_sidecar_path,
-    verify_guard_signature,
-    verify_signed_module, write_signature_sidecar, GuardManifest, SignedWasmModule,
-    TrustedGuardModuleKeys, VerifiedModule, MANIFEST_FILENAME, SIGNATURE_SUFFIX,
+    verify_guard_signature, verify_signed_module, write_signature_sidecar, GuardManifest,
+    SignedWasmModule, TrustedGuardModuleKeys, VerifiedModule, MANIFEST_FILENAME, SIGNATURE_SUFFIX,
     SUPPORTED_ABI_VERSIONS, WASM_MODULE_SCHEMA,
 };
 #[cfg(not(loom))]

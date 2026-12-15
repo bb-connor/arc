@@ -55,8 +55,10 @@ fn governance_case_signed_by_the_capability_key_is_refused() -> TestResult {
     case.clone().verify(&config)?;
 
     let capability = 70;
-    assert!(SignedGenericGovernanceCase::sign(case.body.clone(), &capability_signer(capability))
-        .is_err());
+    assert!(
+        SignedGenericGovernanceCase::sign(case.body.clone(), &capability_signer(capability))
+            .is_err()
+    );
     let forged = SignedGenericGovernanceCase::sign(
         case.body.clone(),
         &role_signer(capability, AuthorityRole::GovernanceAuthority),

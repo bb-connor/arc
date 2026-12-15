@@ -154,8 +154,11 @@ pub fn sign_transaction_passport(
     passport: &TransactionPassport,
     signer: &dyn Signer,
 ) -> Result<Signature, TransactionPassportError> {
-    ensure_schema_role(TRANSACTION_PASSPORT_SCHEMA_ID, AuthorityRole::ProofBundleIssuer)
-        .map_err(|error| TransactionPassportError::InvalidPassportSignature(error.to_string()))?;
+    ensure_schema_role(
+        TRANSACTION_PASSPORT_SCHEMA_ID,
+        AuthorityRole::ProofBundleIssuer,
+    )
+    .map_err(|error| TransactionPassportError::InvalidPassportSignature(error.to_string()))?;
     let issuer = passport_issuer_key_id(&passport.issuer)?;
     let signer_key = signer
         .public_key()
@@ -184,8 +187,11 @@ pub fn verify_transaction_passport_signature(
     if trusted_root_signer_keys.is_empty() {
         return Err(TransactionPassportError::MissingTrustedTransactionRootKeys);
     }
-    ensure_schema_role(TRANSACTION_PASSPORT_SCHEMA_ID, AuthorityRole::ProofBundleIssuer)
-        .map_err(|error| TransactionPassportError::InvalidPassportSignature(error.to_string()))?;
+    ensure_schema_role(
+        TRANSACTION_PASSPORT_SCHEMA_ID,
+        AuthorityRole::ProofBundleIssuer,
+    )
+    .map_err(|error| TransactionPassportError::InvalidPassportSignature(error.to_string()))?;
     let issuer = passport_issuer_key_id(&passport.issuer)?;
     let signer_key = trusted_root_signer_keys
         .iter()

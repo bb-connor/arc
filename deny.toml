@@ -247,6 +247,17 @@ name = "iroh-relay"
 name = "lms-signature"
 wrappers = ["chio-lms"]
 
+[[bans.deny]]
+# `ring` is a classical crypto provider. Every TLS, certificate and JWT path
+# uses aws-lc-rs, and nothing signs with SigV4A, so no crate may pull ring in.
+name = "ring"
+
+[[bans.deny]]
+# ureq 2 carries webpki-roots and the rustls ring provider. HTTP clients use
+# ureq 3 with chio-tls.
+name = "ureq"
+version = "<3"
+
 [[bans.skip]]
 # `windows-sys` ships v0.52 (pulled by ring, socket2, tonic) and v0.59
 # (pulled by rustix/wasmtime). Cannot be flattened without forking the
@@ -351,9 +362,6 @@ name = "axum"
 name = "axum-core"
 
 [[bans.skip]]
-name = "base16ct"
-
-[[bans.skip]]
 name = "base64"
 
 [[bans.skip]]
@@ -370,9 +378,6 @@ name = "const-oid"
 
 [[bans.skip]]
 name = "cpufeatures"
-
-[[bans.skip]]
-name = "crypto-bigint"
 
 [[bans.skip]]
 name = "crypto-common"
@@ -402,6 +407,22 @@ name = "scrypt"
 name = "jsonwebtoken"
 
 [[bans.skip]]
+# last-checked = 2026-12-15. keccak 0.1 comes through sha3 0.10 from
+# alloy-primitives (the alloy family under chio-web3, chio-settle, chio-anchor,
+# chio-link and chio-web3-release). keccak 0.2 comes through shake from ml-dsa
+# 0.1, the RustCrypto ML-DSA-87 backend in chio-core-types. Unify after ship.
+name = "keccak"
+
+[[bans.skip]]
+# last-checked = 2026-12-15. pem 3 is used by chio-attest-verify and by
+# jsonwebtoken 10 (chio-custody-hw, and chio-conformance as a dev dependency).
+# pem 4 comes through rcgen 0.14, which chio-pki (under chio-cli) uses, and
+# which chio-tls, chio-control-plane, chio-a2a-adapter and
+# chio-finding-hosted-edge depend on directly.
+# Unify after ship.
+name = "pem"
+
+[[bans.skip]]
 name = "darling"
 
 [[bans.skip]]
@@ -417,22 +438,10 @@ name = "der"
 name = "digest"
 
 [[bans.skip]]
-name = "ecdsa"
-
-[[bans.skip]]
-name = "elliptic-curve"
-
-[[bans.skip]]
-name = "ff"
-
-[[bans.skip]]
 name = "fixedbitset"
 
 [[bans.skip]]
 name = "foldhash"
-
-[[bans.skip]]
-name = "group"
 
 [[bans.skip]]
 name = "hermit-abi"
@@ -463,9 +472,6 @@ name = "matchit"
 
 [[bans.skip]]
 name = "object"
-
-[[bans.skip]]
-name = "p256"
 
 [[bans.skip]]
 name = "petgraph"
@@ -499,12 +505,6 @@ name = "redox_syscall"
 
 [[bans.skip]]
 name = "reqwest"
-
-[[bans.skip]]
-name = "rfc6979"
-
-[[bans.skip]]
-name = "sec1"
 
 [[bans.skip]]
 name = "serde_spanned"

@@ -4,7 +4,9 @@ use super::support::*;
 #[test]
 fn receipts_canonical_bytes_range_returns_correct_count() {
     let (_path_dir, path) = temp_sqlite_path("chio-receipts-canon-range");
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap();
+    let store = SqliteReceiptStore::open(&path, store_trust())
+        .map(with_test_keys)
+        .test_unwrap();
 
     for i in 0..10usize {
         let receipt = sample_receipt_with_id(&format!("rcpt-canon-{i}"));
@@ -32,7 +34,9 @@ fn receipts_canonical_bytes_range_returns_correct_count() {
 #[test]
 fn receipt_log_includes_child_receipts_in_unified_surface() {
     let (_path_dir, path) = temp_sqlite_path("chio-receipts-claim-log");
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap();
+    let store = SqliteReceiptStore::open(&path, store_trust())
+        .map(with_test_keys)
+        .test_unwrap();
 
     let tool_before = sample_receipt_with_id_and_timestamp("claim-tool-1", 10);
     let tool_after = sample_receipt_with_id_and_timestamp("claim-tool-2", 12);
@@ -61,7 +65,9 @@ fn receipt_log_includes_child_receipts_in_unified_surface() {
         ]
     );
 
-    let reopened = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap();
+    let reopened = SqliteReceiptStore::open(&path, store_trust())
+        .map(with_test_keys)
+        .test_unwrap();
     assert_eq!(load_claim_log_rows(&reopened), rows);
 
     let _ = fs::remove_file(path);
@@ -70,7 +76,9 @@ fn receipt_log_includes_child_receipts_in_unified_surface() {
 #[test]
 fn append_receipt_sequences_follow_unified_claim_log() {
     let (_path_dir, path) = temp_sqlite_path("chio-receipts-claim-log-seq");
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap();
+    let store = SqliteReceiptStore::open(&path, store_trust())
+        .map(with_test_keys)
+        .test_unwrap();
 
     let first_tool = sample_receipt_with_id_and_timestamp("claim-seq-tool-1", 10);
     let second_tool = sample_receipt_with_id_and_timestamp("claim-seq-tool-2", 12);
@@ -109,7 +117,9 @@ fn append_receipt_sequences_follow_unified_claim_log() {
 #[test]
 fn receipt_log_includes_child_receipts_in_tree() {
     let (_path_dir, path) = temp_sqlite_path("chio-receipts-claim-tree");
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap();
+    let store = SqliteReceiptStore::open(&path, store_trust())
+        .map(with_test_keys)
+        .test_unwrap();
 
     let checkpoint_kp = receipt_test_keypair();
     let tool_before = sample_receipt_with_keypair("claim-tree-tool-1", 10, &checkpoint_kp);
@@ -157,8 +167,14 @@ fn receipt_log_includes_child_receipts_in_tree() {
         .map(|(_, bytes)| bytes)
         .collect::<Vec<_>>();
 
-    let checkpoint =
-        build_checkpoint(1, start_seq, end_seq, &canonical, checkpoint_signer(&checkpoint_role_signer())).test_unwrap();
+    let checkpoint = build_checkpoint(
+        1,
+        start_seq,
+        end_seq,
+        &canonical,
+        checkpoint_signer(&checkpoint_role_signer()),
+    )
+    .test_unwrap();
     assert_eq!(checkpoint.body.tree_size as u64, 3);
     store.store_checkpoint(&checkpoint).test_unwrap();
     let stored_checkpoint = store
@@ -177,7 +193,9 @@ fn receipt_log_includes_child_receipts_in_tree() {
     let tree_heads = load_checkpoint_tree_head_rows(&store);
     assert_eq!(tree_heads, vec![(1, start_seq, 3, None)]);
 
-    let reopened = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap();
+    let reopened = SqliteReceiptStore::open(&path, store_trust())
+        .map(with_test_keys)
+        .test_unwrap();
     assert_eq!(
         reopened
             .receipts_canonical_bytes_range(start_seq, end_seq)
@@ -193,7 +211,9 @@ fn receipt_log_includes_child_receipts_in_tree() {
 #[test]
 fn receipt_lineage_verification_backfills_from_governed_call_chain_metadata() {
     let (_path_dir, path) = temp_sqlite_path("chio-receipts-lineage-links");
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap();
+    let store = SqliteReceiptStore::open(&path, store_trust())
+        .map(with_test_keys)
+        .test_unwrap();
     let subject_kp = Keypair::generate();
     let issuer_kp = capability_issuer_keypair();
     let parent_receipt_kp = receipt_test_keypair();
@@ -438,8 +458,82 @@ fn receipt_lineage_verification_backfills_from_governed_call_chain_metadata() {
         .test_expect("signed receipt lineage statement");
     assert_eq!(loaded_statement, statement);
     assert!(loaded_statement
-        .verify_integrity_embedded_key()
+        .verify_signature(&receipt_test_keypair().public_key())
         .test_unwrap());
+
+    // A statement self-signed by an unpinned key is refused before the
+    // INSERT, even though it verifies under the key it carries.
+    let forger = Keypair::generate();
+    let forged = ReceiptLineageStatement::sign(
+        ReceiptLineageStatementBody::new(
+            "stmt-lineage-forged",
+            ReceiptLineageEndpoints::new(
+                parent_receipt.id.clone(),
+                child_receipt.id.clone(),
+                RequestId::new("req-parent-lineage"),
+                RequestId::new("req-child-lineage"),
+                SessionAnchorReference::new("anchor-parent-lineage", "anchor-parent-lineage-hash"),
+                SessionAnchorReference::new("anchor-child-lineage", "anchor-child-lineage-hash"),
+            ),
+            ReceiptLineageRelationKind::Continued,
+            2_102,
+            forger.public_key(),
+        ),
+        &forger,
+    )
+    .test_unwrap();
+    assert!(forged.verify_signature(&forger.public_key()).test_unwrap());
+    let refused = store.record_receipt_lineage_statement_record(
+        &child_receipt.id,
+        None,
+        Some("sess-lineage"),
+        None,
+        None,
+        None,
+        Some("chain-lineage"),
+        2_102,
+        &serde_json::to_value(&forged).test_unwrap(),
+    );
+    assert!(
+        matches!(
+            &refused,
+            Err(ReceiptStoreError::ReceiptTrust(
+                chio_kernel::receipt_store::ReceiptTrustError::UnenrolledKernelKey { receipt_id }
+            )) if *receipt_id == child_receipt.id
+        ),
+        "{refused:?}"
+    );
+    assert_eq!(
+        store
+            .receipt_lineage_statement(&child_receipt.id)
+            .test_unwrap(),
+        Some(statement.clone()),
+        "the refused write must leave the pinned statement in place"
+    );
+
+    // A forged row planted out of band is refused on read with the same error.
+    store.flush_receipt_writes().test_unwrap();
+    let connection = rusqlite::Connection::open(&path).test_unwrap();
+    connection
+        .execute(
+            "UPDATE receipt_lineage_statements SET raw_json = ?1 WHERE receipt_id = ?2",
+            rusqlite::params![
+                serde_json::to_string(&forged).test_unwrap(),
+                child_receipt.id
+            ],
+        )
+        .test_unwrap();
+    drop(connection);
+    let read = store.receipt_lineage_statement(&child_receipt.id);
+    assert!(
+        matches!(
+            &read,
+            Err(ReceiptStoreError::ReceiptTrust(
+                chio_kernel::receipt_store::ReceiptTrustError::UnenrolledKernelKey { receipt_id }
+            )) if *receipt_id == child_receipt.id
+        ),
+        "{read:?}"
+    );
 
     let verification = store
         .receipt_lineage_verification(&child_receipt.id)
@@ -515,7 +609,9 @@ fn receipt_lineage_verification_backfills_from_governed_call_chain_metadata() {
 #[test]
 fn receipt_lineage_statement_links_parent_and_child_receipts() {
     let (_path_dir, path) = temp_sqlite_path("chio-receipts-lineage-link");
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap();
+    let store = SqliteReceiptStore::open(&path, store_trust())
+        .map(with_test_keys)
+        .test_unwrap();
     let receipt_kp = receipt_test_keypair();
 
     let parent = ChioReceipt::sign(
@@ -629,7 +725,7 @@ const UNSIGNED_PROJECTION_LINEAGE_DDL: &str = "CREATE TABLE capability_lineage (
 #[test]
 fn lineage_rejects_the_unsigned_projection_provenance() -> Result<(), Box<dyn std::error::Error>> {
     let (_directory, path) = temp_db("chio-lineage-unsigned-projection-row")?;
-    drop(SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?);
+    drop(SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?);
     let connection = rusqlite::Connection::open(&path)?;
     let error = connection
         .execute(
@@ -651,7 +747,7 @@ fn lineage_rejects_the_unsigned_projection_provenance() -> Result<(), Box<dyn st
 fn store_admitting_unsigned_projection_lineage_is_refused_at_open(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let (_directory, path) = temp_db("chio-lineage-unsigned-projection-schema")?;
-    drop(SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?);
+    drop(SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?);
     {
         let connection = rusqlite::Connection::open(&path)?;
         connection.execute_batch(&format!(
@@ -659,8 +755,12 @@ fn store_admitting_unsigned_projection_lineage_is_refused_at_open(
         ))?;
     }
     for opened in [
-        SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).map(drop),
-        SqliteReceiptStore::open_existing(&path, receipt_trust()).map(with_test_keys).map(drop),
+        SqliteReceiptStore::open(&path, store_trust())
+            .map(with_test_keys)
+            .map(drop),
+        SqliteReceiptStore::open_existing(&path, store_trust())
+            .map(with_test_keys)
+            .map(drop),
     ] {
         assert!(
             matches!(

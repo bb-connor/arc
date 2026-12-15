@@ -160,12 +160,15 @@ impl RoleSeedFileConfig {
         let pinned = chio_core::crypto::KeyId::from_hex(&self.key_id).map_err(|error| {
             crate::ConfigError::Kernel(format!("invalid kernel.authorities.{slot}.key_id: {error}"))
         })?;
-        let signer = chio_keyring::load_role_seed_signer(&self.seed_path, role).map_err(|error| {
-            crate::ConfigError::Kernel(format!("kernel.authorities.{slot}.seed_path: {error}"))
-        })?;
+        let signer =
+            chio_keyring::load_role_seed_signer(&self.seed_path, role).map_err(|error| {
+                crate::ConfigError::Kernel(format!("kernel.authorities.{slot}.seed_path: {error}"))
+            })?;
         let derived = signer
             .public_key()
-            .map_err(|error| crate::ConfigError::Kernel(format!("kernel.authorities.{slot}: {error}")))?
+            .map_err(|error| {
+                crate::ConfigError::Kernel(format!("kernel.authorities.{slot}: {error}"))
+            })?
             .id();
         if derived != pinned {
             return Err(crate::ConfigError::Kernel(format!(

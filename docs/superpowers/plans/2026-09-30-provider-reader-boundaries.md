@@ -58,12 +58,12 @@ sources, original versus canonical bytes, and fixture/subprocess resource custod
 - Ruling: the authorized delivery remains a local conventional commit on the
   existing branch. Preserve the worktree and unrelated output; no integration
   menu, workspace-wide rebuild or external action is needed for this batch.
-- Evidence: `docs/reviews/artifacts/2026-09-30-provider-reader-boundaries/README.md`.
+- Evidence: `docs/history/reviews/artifacts/2026-09-30-provider-reader-boundaries/README.md`.
 - Next queue: 35 trust readers pinned in that artifact directory.
 
 ## Execution review (October 1, 2026)
 
-Reviewed at `a2630c20a1` in the [product, CLI and provider readers review](../../reviews/2026-10-01-execution-review-product-cli-provider-readers.md). The cross-cutting verdict is in the [pass 9 execution review](../../reviews/2026-10-01-execution-review.md).
+Reviewed at `a2630c20a1` in the [product, CLI and provider readers review](../../history/reviews/2026-10-01-execution-review-product-cli-provider-readers.md). The cross-cutting verdict is in the [pass 9 execution review](../../history/reviews/2026-10-01-execution-review.md).
 
 **Verdict:** The transport work is done and sound: bounded chunked reads, disabled redirects, the Gemini key kept out of errors, streamed tool calls assembled before evaluation. The task "preserve valid provider behavior" is not met.
 

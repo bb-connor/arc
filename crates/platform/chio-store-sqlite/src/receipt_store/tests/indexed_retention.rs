@@ -89,8 +89,9 @@ fn logical_identity_survives_retention_restart_and_exact_retry() -> TestResult {
                 incremental_verification,
                 ..crate::SqliteStoreOptions::default()
             },
-            receipt_trust(),
-        ).map(with_test_keys)?;
+            store_trust(),
+        )
+        .map(with_test_keys)?;
         let (id, receipt) = indexed_receipt()?;
         store.append_indexed_security_evidence(&id, &receipt)?;
         assert_exact(&store, &id, &receipt)?;
@@ -106,8 +107,9 @@ fn logical_identity_survives_retention_restart_and_exact_retry() -> TestResult {
                 incremental_verification,
                 ..crate::SqliteStoreOptions::default()
             },
-            receipt_trust(),
-        ).map(with_test_keys)?;
+            store_trust(),
+        )
+        .map(with_test_keys)?;
         reopened.ensure_indexed_security_evidence_ready()?;
         assert_exact(&reopened, &id, &receipt)?;
         assert_eq!(
@@ -161,14 +163,15 @@ fn indexed_retention_rejects_missing_corrupt_and_replaced_archive_payloads() -> 
     for fault in ["missing", "corrupt", "replacement"] {
         let directory = tempfile::tempdir()?;
         let archive = directory.path().join("archive.db");
-        let store = SqliteReceiptStore::open(directory.path().join("live.db"), receipt_trust()).map(with_test_keys)?;
+        let store = SqliteReceiptStore::open(directory.path().join("live.db"), store_trust())
+            .map(with_test_keys)?;
         let (id, receipt) = archive_indexed_receipt(&store, &archive)?;
         // Warm the trust path before mutation, catching stale cached validation.
         assert_exact(&store, &id, &receipt)?;
         if fault == "replacement" {
             let replacement = directory.path().join("replacement.db");
             // A valid unrelated Chio database is still the wrong archive.
-            drop(SqliteReceiptStore::open(&replacement, receipt_trust()).map(with_test_keys)?);
+            drop(SqliteReceiptStore::open(&replacement, store_trust()).map(with_test_keys)?);
             std::fs::rename(&replacement, &archive)?;
         } else {
             #[cfg(unix)]
@@ -201,7 +204,8 @@ fn indexed_retention_rejects_missing_corrupt_and_replaced_archive_payloads() -> 
         // Replacing the whole archive invalidates the checkpoint prefix proof.
         // A deleted or corrupt payload row no longer backs its archived claim,
         // so the prefix verification refuses that claim by the receipt id.
-        let expected_error = |error: &ReceiptStoreError, reading: bool| match (fault, error) {
+        let expected_error = |error: &ReceiptStoreError, reading: bool| {
+            match (fault, error) {
             (
                 "missing" | "corrupt",
                 ReceiptStoreError::ReceiptTrust(
@@ -217,6 +221,7 @@ fn indexed_retention_rejects_missing_corrupt_and_replaced_archive_payloads() -> 
                 message == "configured retention archive does not authenticate the recorded prefix"
             }
             _ => false,
+        }
         };
         assert!(
             matches!(&read, Err(error) if expected_error(error, true)),

@@ -20,17 +20,18 @@
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use base64::Engine;
 use chio_core::canonical::canonical_json_bytes;
-use chio_core::crypto::Keypair;
+use chio_core::crypto::{AuthorityRole, Keypair, RoleSigner};
 use chio_core::receipt::{
     body::ChioReceipt, body::ChioReceiptBody, decision::Decision, decision::ToolCallAction,
     kinds::TrustLevel,
 };
 use chio_federation::bilateral::{co_sign_with_origin, InProcessCoSigner};
 use chio_federation::bilateral_dsse::{
-    pae, receipt_subject_name, sign_dsse_envelope, verify_dsse_envelope, Keyid,
+    pae, receipt_subject_name, sign_dsse_envelope, verify_dsse_envelope, ToolHostSigningKeys,
     PAYLOAD_TYPE_IN_TOTO, PREDICATE_BODY_SCHEMA, PREDICATE_TYPE_BILATERAL,
 };
 use std::path::Path;
+use std::sync::Arc;
 
 // ---------------------------------------------------------------------------
 // Test fixtures
@@ -40,7 +41,11 @@ fn sample_action() -> ToolCallAction {
     ToolCallAction::from_parameters(serde_json::json!({"path": "/data/b4-fixture.txt"})).unwrap()
 }
 
-fn sample_receipt(tool_host_kp: &Keypair) -> ChioReceipt {
+fn signer(role: AuthorityRole, key: &Keypair) -> RoleSigner {
+    RoleSigner::new(role, Arc::new(key.clone()))
+}
+
+fn sample_receipt(receipt_kp: &Keypair) -> ChioReceipt {
     let body = ChioReceiptBody {
         id: "rcpt-bilateral-b4-fixture".to_string(),
         timestamp: 1_734_000_000,
@@ -61,10 +66,10 @@ fn sample_receipt(tool_host_kp: &Keypair) -> ChioReceipt {
         metadata: None,
         trust_level: TrustLevel::default(),
         tenant_id: None,
-        signer: tool_host_kp.public_key().id(),
+        signer: receipt_kp.public_key().id(),
         subject: None,
     };
-    ChioReceipt::sign(body, tool_host_kp).unwrap()
+    ChioReceipt::sign(body, &signer(AuthorityRole::Receipt, receipt_kp)).unwrap()
 }
 
 const ORG_A_KERNEL_ID: &str = "kernel.org-a";
@@ -80,12 +85,16 @@ const ORG_B_KERNEL_ID: &str = "kernel.org-b";
 fn signature_slice_verifier_accepts_freshly_signed_envelope() {
     let kp_a = Keypair::generate();
     let kp_b = Keypair::generate();
-    let receipt = sample_receipt(&kp_b);
+    let kp_r = Keypair::generate();
+    let receipt = sample_receipt(&kp_r);
 
     let envelope = sign_dsse_envelope(
         &receipt,
-        &kp_a,
-        &kp_b,
+        &signer(AuthorityRole::ExemptDsse, &kp_a),
+        ToolHostSigningKeys {
+            dsse: &signer(AuthorityRole::ExemptDsse, &kp_b),
+            receipt: &kp_r.public_key(),
+        },
         ORG_A_KERNEL_ID,
         ORG_B_KERNEL_ID,
         "file_read",
@@ -93,16 +102,21 @@ fn signature_slice_verifier_accepts_freshly_signed_envelope() {
     )
     .unwrap();
 
-    let statement = verify_dsse_envelope(&envelope, &kp_a.public_key(), &kp_b.public_key())
-        .expect("signature-slice verifier must accept envelope under matching pinned public keys");
+    let statement = verify_dsse_envelope(
+        &envelope,
+        &kp_a.public_key(),
+        &kp_b.public_key(),
+        &kp_r.public_key(),
+    )
+    .expect("signature-slice verifier must accept envelope under matching pinned public keys");
     assert_eq!(statement.predicate_type, PREDICATE_TYPE_BILATERAL);
     assert_eq!(statement.subject.len(), 1);
     assert_eq!(statement.subject[0].name, receipt_subject_name(&receipt.id));
 
     // Spec section 7 step 8 partial: the fingerprint declared in the predicate
     // matches the keyid the verifier derives from the public key.
-    let want_a = Keyid::from_public_key(&kp_a.public_key());
-    let want_b = Keyid::from_public_key(&kp_b.public_key());
+    let want_a = kp_a.public_key().id();
+    let want_b = kp_b.public_key().id();
     assert_eq!(
         statement.predicate.tool_server_a.passport_key_fingerprint, want_a,
         "predicate.tool_server_a.passport_key_fingerprint MUST equal \
@@ -119,20 +133,29 @@ fn signature_slice_verifier_accepts_freshly_signed_envelope() {
 fn emitted_predicate_is_explicit_signature_slice_not_chio_invocation_schema() {
     let kp_a = Keypair::generate();
     let kp_b = Keypair::generate();
-    let receipt = sample_receipt(&kp_b);
+    let kp_r = Keypair::generate();
+    let receipt = sample_receipt(&kp_r);
 
     let envelope = sign_dsse_envelope(
         &receipt,
-        &kp_a,
-        &kp_b,
+        &signer(AuthorityRole::ExemptDsse, &kp_a),
+        ToolHostSigningKeys {
+            dsse: &signer(AuthorityRole::ExemptDsse, &kp_b),
+            receipt: &kp_r.public_key(),
+        },
         ORG_A_KERNEL_ID,
         ORG_B_KERNEL_ID,
         "file_read",
         1_734_000_000_000,
     )
     .unwrap();
-    let statement = verify_dsse_envelope(&envelope, &kp_a.public_key(), &kp_b.public_key())
-        .expect("signature-slice verifier must accept envelope");
+    let statement = verify_dsse_envelope(
+        &envelope,
+        &kp_a.public_key(),
+        &kp_b.public_key(),
+        &kp_r.public_key(),
+    )
+    .expect("signature-slice verifier must accept envelope");
     let predicate_json = serde_json::to_value(&statement.predicate).unwrap();
 
     let envelope_json = serde_json::to_value(&envelope).unwrap();
@@ -233,11 +256,15 @@ fn signature_slice_profile_is_registered_as_signed_artifact_schema() {
 fn emitted_statement_validates_against_registered_signature_slice_schema() {
     let kp_a = Keypair::generate();
     let kp_b = Keypair::generate();
-    let receipt = sample_receipt(&kp_b);
+    let kp_r = Keypair::generate();
+    let receipt = sample_receipt(&kp_r);
     let envelope = sign_dsse_envelope(
         &receipt,
-        &kp_a,
-        &kp_b,
+        &signer(AuthorityRole::ExemptDsse, &kp_a),
+        ToolHostSigningKeys {
+            dsse: &signer(AuthorityRole::ExemptDsse, &kp_b),
+            receipt: &kp_r.public_key(),
+        },
         ORG_A_KERNEL_ID,
         ORG_B_KERNEL_ID,
         "file_read",
@@ -277,11 +304,15 @@ fn emitted_statement_validates_against_registered_signature_slice_schema() {
 fn tampered_pae_bytes_rejected_by_signature_slice_verifier() {
     let kp_a = Keypair::generate();
     let kp_b = Keypair::generate();
-    let receipt = sample_receipt(&kp_b);
+    let kp_r = Keypair::generate();
+    let receipt = sample_receipt(&kp_r);
     let mut envelope = sign_dsse_envelope(
         &receipt,
-        &kp_a,
-        &kp_b,
+        &signer(AuthorityRole::ExemptDsse, &kp_a),
+        ToolHostSigningKeys {
+            dsse: &signer(AuthorityRole::ExemptDsse, &kp_b),
+            receipt: &kp_r.public_key(),
+        },
         ORG_A_KERNEL_ID,
         ORG_B_KERNEL_ID,
         "file_read",
@@ -294,7 +325,12 @@ fn tampered_pae_bytes_rejected_by_signature_slice_verifier() {
     // baked into the PAE preimage.
     envelope.payload.push('A');
 
-    let result = verify_dsse_envelope(&envelope, &kp_a.public_key(), &kp_b.public_key());
+    let result = verify_dsse_envelope(
+        &envelope,
+        &kp_a.public_key(),
+        &kp_b.public_key(),
+        &kp_r.public_key(),
+    );
     assert!(
         result.is_err(),
         "tampered PAE bytes MUST fail signature-slice verification"
@@ -308,11 +344,15 @@ fn tampered_pae_bytes_rejected_by_signature_slice_verifier() {
 fn mismatched_payload_type_rejected_by_signature_slice_verifier() {
     let kp_a = Keypair::generate();
     let kp_b = Keypair::generate();
-    let receipt = sample_receipt(&kp_b);
+    let kp_r = Keypair::generate();
+    let receipt = sample_receipt(&kp_r);
     let mut envelope = sign_dsse_envelope(
         &receipt,
-        &kp_a,
-        &kp_b,
+        &signer(AuthorityRole::ExemptDsse, &kp_a),
+        ToolHostSigningKeys {
+            dsse: &signer(AuthorityRole::ExemptDsse, &kp_b),
+            receipt: &kp_r.public_key(),
+        },
         ORG_A_KERNEL_ID,
         ORG_B_KERNEL_ID,
         "file_read",
@@ -322,7 +362,12 @@ fn mismatched_payload_type_rejected_by_signature_slice_verifier() {
 
     envelope.payload_type = "application/json".to_string();
 
-    let result = verify_dsse_envelope(&envelope, &kp_a.public_key(), &kp_b.public_key());
+    let result = verify_dsse_envelope(
+        &envelope,
+        &kp_a.public_key(),
+        &kp_b.public_key(),
+        &kp_r.public_key(),
+    );
     assert!(
         result.is_err(),
         "mismatched payloadType MUST fail signature-slice verification because PAE \
@@ -334,15 +379,25 @@ fn mismatched_payload_type_rejected_by_signature_slice_verifier() {
 fn cosigner_routed_emitter_produces_verifying_envelope() {
     let kp_a = Keypair::generate();
     let kp_b = Keypair::generate();
-    let receipt = sample_receipt(&kp_b);
+    let kp_r = Keypair::generate();
+    let receipt = sample_receipt(&kp_r);
 
-    let cosigner = InProcessCoSigner::new(ORG_A_KERNEL_ID, kp_a.clone(), kp_b.public_key());
+    let cosigner = InProcessCoSigner::new(
+        ORG_A_KERNEL_ID,
+        signer(AuthorityRole::ExemptDsse, &kp_a),
+        kp_b.public_key(),
+        kp_r.public_key(),
+    )
+    .expect("independent origin, tool-host and receipt keys");
 
     let envelope = co_sign_with_origin(
         ORG_A_KERNEL_ID,
         &kp_a.public_key(),
         ORG_B_KERNEL_ID,
-        &kp_b,
+        ToolHostSigningKeys {
+            dsse: &signer(AuthorityRole::ExemptDsse, &kp_b),
+            receipt: &kp_r.public_key(),
+        },
         &receipt,
         &cosigner,
         "file_read",
@@ -350,8 +405,13 @@ fn cosigner_routed_emitter_produces_verifying_envelope() {
     )
     .expect("co-sign must succeed");
 
-    let statement = verify_dsse_envelope(&envelope, &kp_a.public_key(), &kp_b.public_key())
-        .expect("DSSE envelope verifies under signature-slice verifier");
+    let statement = verify_dsse_envelope(
+        &envelope,
+        &kp_a.public_key(),
+        &kp_b.public_key(),
+        &kp_r.public_key(),
+    )
+    .expect("DSSE envelope verifies under signature-slice verifier");
     assert_eq!(statement.subject[0].name, receipt_subject_name(&receipt.id));
     assert!(
         envelope.pae_bytes().unwrap().starts_with(b"DSSEv1 "),
@@ -398,12 +458,16 @@ fn pae_helper_matches_spec_format() {
 fn statement_subject_digest_matches_canonical_receipt_body_hash() {
     let kp_a = Keypair::generate();
     let kp_b = Keypair::generate();
-    let receipt = sample_receipt(&kp_b);
+    let kp_r = Keypair::generate();
+    let receipt = sample_receipt(&kp_r);
 
     let envelope = sign_dsse_envelope(
         &receipt,
-        &kp_a,
-        &kp_b,
+        &signer(AuthorityRole::ExemptDsse, &kp_a),
+        ToolHostSigningKeys {
+            dsse: &signer(AuthorityRole::ExemptDsse, &kp_b),
+            receipt: &kp_r.public_key(),
+        },
         ORG_A_KERNEL_ID,
         ORG_B_KERNEL_ID,
         "file_read",
@@ -436,12 +500,16 @@ fn statement_subject_digest_matches_canonical_receipt_body_hash() {
 fn statement_subject_name_is_canonical_receipt_name_and_raw_id_is_rejected() {
     let kp_a = Keypair::generate();
     let kp_b = Keypair::generate();
-    let receipt = sample_receipt(&kp_b);
+    let kp_r = Keypair::generate();
+    let receipt = sample_receipt(&kp_r);
 
     let mut envelope = sign_dsse_envelope(
         &receipt,
-        &kp_a,
-        &kp_b,
+        &signer(AuthorityRole::ExemptDsse, &kp_a),
+        ToolHostSigningKeys {
+            dsse: &signer(AuthorityRole::ExemptDsse, &kp_b),
+            receipt: &kp_r.public_key(),
+        },
         ORG_A_KERNEL_ID,
         ORG_B_KERNEL_ID,
         "file_read",
@@ -455,8 +523,13 @@ fn statement_subject_name_is_canonical_receipt_name_and_raw_id_is_rejected() {
     let new_statement_bytes = chio_core::canonical::canonical_json_bytes(&statement).unwrap();
     envelope.payload = BASE64_STANDARD.encode(&new_statement_bytes);
 
-    let err = verify_dsse_envelope(&envelope, &kp_a.public_key(), &kp_b.public_key())
-        .expect_err("raw receipt id subject must be rejected");
+    let err = verify_dsse_envelope(
+        &envelope,
+        &kp_a.public_key(),
+        &kp_b.public_key(),
+        &kp_r.public_key(),
+    )
+    .expect_err("raw receipt id subject must be rejected");
     let msg = err.to_string();
     assert!(
         msg.contains("subject name") && msg.contains("chio-receipt:"),
@@ -476,12 +549,16 @@ fn dsse_envelope_with_two_subjects_is_rejected() {
 
     let kp_a = Keypair::generate();
     let kp_b = Keypair::generate();
-    let receipt = sample_receipt(&kp_b);
+    let kp_r = Keypair::generate();
+    let receipt = sample_receipt(&kp_r);
 
     let mut envelope = sign_dsse_envelope(
         &receipt,
-        &kp_a,
-        &kp_b,
+        &signer(AuthorityRole::ExemptDsse, &kp_a),
+        ToolHostSigningKeys {
+            dsse: &signer(AuthorityRole::ExemptDsse, &kp_b),
+            receipt: &kp_r.public_key(),
+        },
         ORG_A_KERNEL_ID,
         ORG_B_KERNEL_ID,
         "file_read",
@@ -504,7 +581,12 @@ fn dsse_envelope_with_two_subjects_is_rejected() {
     // multi-subject check fires BEFORE PAE
     // verification so the diagnostic is structural rather than
     // signature-cryptographic.
-    let outcome = verify_dsse_envelope(&envelope, &kp_a.public_key(), &kp_b.public_key());
+    let outcome = verify_dsse_envelope(
+        &envelope,
+        &kp_a.public_key(),
+        &kp_b.public_key(),
+        &kp_r.public_key(),
+    );
     let err = outcome.expect_err("multi-subject envelope must be rejected");
     let msg = err.to_string();
     assert!(

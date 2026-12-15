@@ -16,7 +16,7 @@ application scheduler or wire protocol.
 language SDKs, authenticated native IPC, launchd/systemd and qualified native or
 external containment. QML, SwiftUI and browser surfaces apply only to selected
 presentation packages. Concrete owner paths are pinned in
-[PROGRAM-MAP](../../architecture/PROGRAM-MAP.md).
+[PROGRAM-MAP](../../internal/architecture/PROGRAM-MAP.md).
 
 `planning_status: ready_after_adr` under [ADR-0038](../../adr/ADR-0038-native-host-program.md).
 Native operations retain their actual boundary; projections are `advisory_only`.

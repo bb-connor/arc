@@ -25,7 +25,6 @@ aws-sdk-bedrockruntime = { workspace = true }
 aws-sdk-sts = { version = "1", default-features = false, features = [
     "default-https-client",
     "rt-tokio",
-    "sigv4a",
 ] }
 aws-smithy-runtime-api = { version = "1", default-features = false, features = [
     "client",
@@ -34,7 +33,7 @@ aws-smithy-types = { version = "1", default-features = false, features = ["http-
 bytes = "1"
 http-body = "1"
 aws-types = { version = "1", default-features = false }
-chio-core = { version = "=0.1.0", package = "chio-core-types", path = "../../core/chio-core-types" }
+chio-core = { version = "=0.2.0", package = "chio-core-types", path = "../../core/chio-core-types" }
 chio-manifest = { workspace = true }
 chio-provider-adapter-core = { workspace = true }
 chio-tool-call-fabric = { workspace = true }

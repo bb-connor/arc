@@ -4,7 +4,9 @@ use super::support::*;
 #[test]
 fn store_and_load_checkpoint_by_seq() {
     let (_path_dir, path) = temp_sqlite_path("chio-receipts-cp-store");
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap();
+    let store = SqliteReceiptStore::open(&path, store_trust())
+        .map(with_test_keys)
+        .test_unwrap();
 
     // Append 5 receipts.
     let mut seqs = Vec::new();
@@ -18,7 +20,14 @@ fn store_and_load_checkpoint_by_seq() {
 
     // Build checkpoint.
     let bytes = canonical_receipt_bytes(&store, seqs[0], seqs[4]);
-    let cp = build_checkpoint(1, seqs[0], seqs[4], &bytes, checkpoint_signer(&checkpoint_role_signer())).test_unwrap();
+    let cp = build_checkpoint(
+        1,
+        seqs[0],
+        seqs[4],
+        &bytes,
+        checkpoint_signer(&checkpoint_role_signer()),
+    )
+    .test_unwrap();
 
     // Store and retrieve.
     ReceiptStore::store_checkpoint(&store, &cp).test_unwrap();
@@ -41,7 +50,9 @@ fn store_and_load_checkpoint_by_seq() {
 #[test]
 fn store_checkpoint_reimport_compares_the_signed_body_not_the_signature() {
     let (_path_dir, path) = temp_sqlite_path("chio-receipts-cp-reimport");
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap();
+    let store = SqliteReceiptStore::open(&path, store_trust())
+        .map(with_test_keys)
+        .test_unwrap();
     for index in 0..2usize {
         store
             .append_chio_receipt_returning_seq(&sample_receipt_with_id(&format!(
@@ -50,8 +61,14 @@ fn store_checkpoint_reimport_compares_the_signed_body_not_the_signature() {
             .test_unwrap();
     }
     let bytes = canonical_receipt_bytes(&store, 1, 2);
-    let first = build_checkpoint(1, 1, 2, &bytes, checkpoint_signer(&checkpoint_role_signer()))
-        .test_unwrap();
+    let first = build_checkpoint(
+        1,
+        1,
+        2,
+        &bytes,
+        checkpoint_signer(&checkpoint_role_signer()),
+    )
+    .test_unwrap();
     ReceiptStore::store_checkpoint(&store, &first).test_unwrap();
 
     // ML-DSA signing is randomized: the same body signed again verifies but
@@ -65,7 +82,10 @@ fn store_checkpoint_reimport_compares_the_signed_body_not_the_signature() {
         .test_unwrap();
     assert_ne!(first.signature, resigned.signature);
     ReceiptStore::store_checkpoint(&store, &resigned).test_unwrap();
-    let loaded = store.load_checkpoint_by_seq(1).test_unwrap().test_expect("checkpoint 1");
+    let loaded = store
+        .load_checkpoint_by_seq(1)
+        .test_unwrap()
+        .test_expect("checkpoint 1");
     assert_eq!(loaded, first);
 
     // A different body at the same seq still conflicts.
@@ -89,7 +109,9 @@ fn store_checkpoint_reimport_compares_the_signed_body_not_the_signature() {
 #[test]
 fn store_checkpoint_rejects_first_checkpoint_that_skips_committed_prefix() {
     let (_path_dir, path) = temp_sqlite_path("chio-receipts-cp-skipped-prefix");
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap();
+    let store = SqliteReceiptStore::open(&path, store_trust())
+        .map(with_test_keys)
+        .test_unwrap();
 
     let first_receipt = sample_receipt_with_id("rcpt-prefix-1");
     let second_receipt = sample_receipt_with_id("rcpt-prefix-2");
@@ -123,7 +145,9 @@ fn store_checkpoint_rejects_first_checkpoint_that_skips_committed_prefix() {
 #[test]
 fn load_checkpoint_by_seq_returns_none_for_missing() {
     let (_path_dir, path) = temp_sqlite_path("chio-receipts-cp-missing");
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap();
+    let store = SqliteReceiptStore::open(&path, store_trust())
+        .map(with_test_keys)
+        .test_unwrap();
     let result = store.load_checkpoint_by_seq(999).test_unwrap();
     assert!(result.is_none());
     let _ = fs::remove_file(path);
@@ -132,7 +156,9 @@ fn load_checkpoint_by_seq_returns_none_for_missing() {
 #[test]
 fn store_checkpoint_rejects_contiguous_successor_without_predecessor_digest() {
     let (_path_dir, path) = temp_sqlite_path("chio-receipts-cp-missing-predecessor-digest");
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap();
+    let store = SqliteReceiptStore::open(&path, store_trust())
+        .map(with_test_keys)
+        .test_unwrap();
 
     let mut seqs = Vec::new();
     for i in 0..2usize {
@@ -178,7 +204,9 @@ fn store_checkpoint_rejects_contiguous_successor_without_predecessor_digest() {
 #[test]
 fn trait_store_checkpoint_enforces_predecessor_continuity() {
     let (_path_dir, path) = temp_sqlite_path("chio-receipts-cp-continuity");
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap();
+    let store = SqliteReceiptStore::open(&path, store_trust())
+        .map(with_test_keys)
+        .test_unwrap();
 
     let mut seqs = Vec::new();
     for i in 0..4usize {
@@ -220,7 +248,9 @@ fn trait_store_checkpoint_enforces_predecessor_continuity() {
 #[test]
 fn trait_store_checkpoint_installs_immutable_checkpoint_triggers() {
     let (_path_dir, path) = temp_sqlite_path("chio-receipts-cp-immutable");
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap();
+    let store = SqliteReceiptStore::open(&path, store_trust())
+        .map(with_test_keys)
+        .test_unwrap();
 
     let receipt = sample_receipt_with_id("rcpt-immutable-1");
     let seq = store
@@ -257,7 +287,9 @@ fn trait_store_checkpoint_installs_immutable_checkpoint_triggers() {
 #[test]
 fn frontier_rebuild_rejects_merkle_root_mirror_divergence() {
     let (_path_dir, path) = temp_sqlite_path("chio-receipts-frontier-mirror");
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap();
+    let store = SqliteReceiptStore::open(&path, store_trust())
+        .map(with_test_keys)
+        .test_unwrap();
     let receipt_seq = store
         .append_chio_receipt_returning_seq(&sample_receipt_with_id("frontier-mirror-receipt"))
         .test_unwrap();
@@ -275,7 +307,8 @@ fn frontier_rebuild_rejects_merkle_root_mirror_divergence() {
         chio_kernel_core::evidence_verify::checkpoint_chain_leaf_hash(&checkpoint.body)
             .test_unwrap();
     assert_eq!(
-        load_checkpoint_chain_leaf_hashes(&store.connection().test_unwrap(), &test_checkpoints()).test_unwrap(),
+        load_checkpoint_chain_leaf_hashes(&store.connection().test_unwrap(), &test_checkpoints())
+            .test_unwrap(),
         vec![signed_leaf],
         "an intact row must rebuild from its signed body"
     );
@@ -294,7 +327,8 @@ fn frontier_rebuild_rejects_merkle_root_mirror_divergence() {
         .test_unwrap();
     assert_eq!(changed, 1);
 
-    let error = load_checkpoint_chain_leaf_hashes(&connection, &test_checkpoints()).test_unwrap_err();
+    let error =
+        load_checkpoint_chain_leaf_hashes(&connection, &test_checkpoints()).test_unwrap_err();
     assert!(
         error.to_string().contains("merkle_root column")
             && error.to_string().contains("does not match signed body"),
@@ -307,7 +341,9 @@ fn frontier_rebuild_rejects_merkle_root_mirror_divergence() {
 #[test]
 fn create_next_receipt_checkpoint_respects_max_batch() {
     let (_path_dir, path) = temp_sqlite_path("chio-receipts-cp-create-next-max-batch");
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap();
+    let store = SqliteReceiptStore::open(&path, store_trust())
+        .map(with_test_keys)
+        .test_unwrap();
     for index in 0..5 {
         store
             .append_chio_receipt_returning_seq(&sample_receipt_with_id(&format!(
@@ -346,7 +382,9 @@ fn create_next_receipt_checkpoint_respects_max_batch() {
 #[test]
 fn concurrent_create_next_receipt_checkpoint_produces_one_checkpoint() {
     let (_path_dir, path) = temp_sqlite_path("chio-receipts-cp-create-next-concurrent");
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap();
+    let store = SqliteReceiptStore::open(&path, store_trust())
+        .map(with_test_keys)
+        .test_unwrap();
     for index in 0..3 {
         store
             .append_chio_receipt_returning_seq(&sample_receipt_with_id(&format!(
@@ -358,7 +396,11 @@ fn concurrent_create_next_receipt_checkpoint_produces_one_checkpoint() {
 
     const CONCURRENT_WRITERS: usize = 8;
     let stores = (0..CONCURRENT_WRITERS)
-        .map(|_| SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap())
+        .map(|_| {
+            SqliteReceiptStore::open(&path, store_trust())
+                .map(with_test_keys)
+                .test_unwrap()
+        })
         .collect::<Vec<_>>();
     let barrier = Arc::new(Barrier::new(CONCURRENT_WRITERS));
     let mut handles = Vec::new();
@@ -382,7 +424,9 @@ fn concurrent_create_next_receipt_checkpoint_produces_one_checkpoint() {
         .iter()
         .all(|report| report.latest_checkpointed_entry_seq == 3));
 
-    let reopened = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap();
+    let reopened = SqliteReceiptStore::open(&path, store_trust())
+        .map(with_test_keys)
+        .test_unwrap();
     let status = reopened.receipt_checkpoint_status(Some(10)).test_unwrap();
     assert!(status.healthy);
     assert_eq!(status.latest_checkpoint_seq, Some(1));
@@ -395,7 +439,9 @@ fn concurrent_create_next_receipt_checkpoint_produces_one_checkpoint() {
 #[test]
 fn store_checkpoint_accepts_contiguous_predecessor() {
     let (_path_dir, path) = temp_sqlite_path("chio-receipts-cp-predecessor");
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap();
+    let store = SqliteReceiptStore::open(&path, store_trust())
+        .map(with_test_keys)
+        .test_unwrap();
 
     let mut seqs = Vec::new();
     for i in 0..4usize {
@@ -424,7 +470,8 @@ fn store_checkpoint_accepts_contiguous_predecessor() {
         &canonical_receipt_bytes(&store, seqs[2], seqs[3]),
         checkpoint_signer(&checkpoint_role_signer()),
         Some(
-            &chio_kernel_core::evidence_verify::validate_checkpoint(&first, &**static_role_keys()).test_unwrap(),
+            &chio_kernel_core::evidence_verify::validate_checkpoint(&first, &**static_role_keys())
+                .test_unwrap(),
         ),
         &[
             chio_kernel_core::evidence_verify::checkpoint_chain_leaf_hash(&first.body)
@@ -449,7 +496,9 @@ fn store_checkpoint_accepts_contiguous_predecessor() {
 #[test]
 fn store_checkpoint_projects_tree_heads_and_predecessor_witnesses() {
     let (_path_dir, path) = temp_sqlite_path("chio-receipts-tree-heads");
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap();
+    let store = SqliteReceiptStore::open(&path, store_trust())
+        .map(with_test_keys)
+        .test_unwrap();
 
     let mut seqs = Vec::new();
     for i in 0..4usize {
@@ -479,7 +528,8 @@ fn store_checkpoint_projects_tree_heads_and_predecessor_witnesses() {
         &canonical_receipt_bytes(&store, seqs[2], seqs[3]),
         checkpoint_signer(&checkpoint_role_signer()),
         Some(
-            &chio_kernel_core::evidence_verify::validate_checkpoint(&first, &**static_role_keys()).test_unwrap(),
+            &chio_kernel_core::evidence_verify::validate_checkpoint(&first, &**static_role_keys())
+                .test_unwrap(),
         ),
         &[
             chio_kernel_core::evidence_verify::checkpoint_chain_leaf_hash(&first.body)
@@ -513,11 +563,9 @@ fn store_checkpoint_projects_tree_heads_and_predecessor_witnesses() {
         )]
     );
     let first_publication =
-        build_checkpoint_publication(&first, &**static_role_keys())
-            .test_unwrap();
+        build_checkpoint_publication(&first, &**static_role_keys()).test_unwrap();
     let second_publication =
-        build_checkpoint_publication(&second, &**static_role_keys())
-            .test_unwrap();
+        build_checkpoint_publication(&second, &**static_role_keys()).test_unwrap();
     let publications = load_checkpoint_publication_metadata_rows(&store);
     assert_eq!(
         publications,
@@ -547,7 +595,9 @@ fn store_checkpoint_projects_tree_heads_and_predecessor_witnesses() {
         ]
     );
 
-    let reopened = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap();
+    let reopened = SqliteReceiptStore::open(&path, store_trust())
+        .map(with_test_keys)
+        .test_unwrap();
     assert_eq!(load_checkpoint_tree_head_rows(&reopened), tree_heads);
     assert_eq!(
         load_checkpoint_predecessor_witness_rows(&reopened),
@@ -565,7 +615,9 @@ fn store_checkpoint_projects_tree_heads_and_predecessor_witnesses() {
 fn record_checkpoint_publication_trust_anchor_binding_is_idempotent_and_visible_in_export_summary()
 {
     let (_path_dir, path) = temp_sqlite_path("chio-receipts-publication-binding");
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap();
+    let store = SqliteReceiptStore::open(&path, store_trust())
+        .map(with_test_keys)
+        .test_unwrap();
     let first_receipt = sample_receipt_with_id("publication-binding-first");
     let second_receipt = sample_receipt_with_id("publication-binding-second");
     let first_seq = store
@@ -589,7 +641,8 @@ fn record_checkpoint_publication_trust_anchor_binding_is_idempotent_and_visible_
         &canonical_receipt_bytes(&store, second_seq, second_seq),
         checkpoint_signer(&checkpoint_role_signer()),
         Some(
-            &chio_kernel_core::evidence_verify::validate_checkpoint(&first, &**static_role_keys()).test_unwrap(),
+            &chio_kernel_core::evidence_verify::validate_checkpoint(&first, &**static_role_keys())
+                .test_unwrap(),
         ),
         &[
             chio_kernel_core::evidence_verify::checkpoint_chain_leaf_hash(&first.body)
@@ -602,8 +655,7 @@ fn record_checkpoint_publication_trust_anchor_binding_is_idempotent_and_visible_
     store.store_checkpoint(&second).test_unwrap();
 
     let second_publication =
-        build_checkpoint_publication(&second, &**static_role_keys())
-            .test_unwrap();
+        build_checkpoint_publication(&second, &**static_role_keys()).test_unwrap();
     let binding = chio_core::receipt::checkpoint::CheckpointPublicationTrustAnchorBinding {
         publication_identity: chio_core::receipt::checkpoint::CheckpointPublicationIdentity::new(
             chio_core::receipt::checkpoint::CheckpointPublicationIdentityKind::LocalLog,
@@ -639,7 +691,9 @@ fn record_checkpoint_publication_trust_anchor_binding_is_idempotent_and_visible_
         Some(&binding)
     );
 
-    let reopened = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap();
+    let reopened = SqliteReceiptStore::open(&path, store_trust())
+        .map(with_test_keys)
+        .test_unwrap();
     assert_eq!(
         load_checkpoint_publication_trust_anchor_binding_rows(&reopened),
         vec![(second.body.checkpoint_seq, binding.clone())]
@@ -659,9 +713,11 @@ fn record_checkpoint_publication_trust_anchor_binding_is_idempotent_and_visible_
 
 fn checkpoint_row_count(path: &std::path::Path) -> Result<i64, Box<dyn std::error::Error>> {
     let connection = rusqlite::Connection::open(path)?;
-    Ok(connection.query_row("SELECT COUNT(*) FROM kernel_checkpoints", [], |row| {
-        row.get(0)
-    })?)
+    Ok(
+        connection.query_row("SELECT COUNT(*) FROM kernel_checkpoints", [], |row| {
+            row.get(0)
+        })?,
+    )
 }
 
 #[test]
@@ -672,8 +728,7 @@ fn checkpoint_signed_by_a_receipt_key_is_refused() -> Result<(), Box<dyn std::er
         chio_core::crypto::AuthorityRole::Checkpoint,
         receipt_key.public_key(),
     )])?);
-    let resolver =
-        crate::receipt_store::support::CheckpointKeys::new(&*colliding, test_trusted());
+    let resolver = crate::receipt_store::support::CheckpointKeys::new(&*colliding, test_trusted());
     assert!(
         chio_core::crypto::RoleKeyResolver::resolve(
             &resolver,
@@ -685,8 +740,10 @@ fn checkpoint_signed_by_a_receipt_key_is_refused() -> Result<(), Box<dyn std::er
     );
 
     let (_path_dir, path) = temp_sqlite_path("chio-receipts-cp-receipt-key-signer");
-    let store = SqliteReceiptStore::open(&path, receipt_trust())?
-        .with_checkpoint_signer_keys(colliding);
+    let store = SqliteReceiptStore::open(
+        &path,
+        crate::ReceiptStoreTrust::new(receipt_trust()).with_checkpoint_signer_keys(colliding),
+    )?;
     store.append_chio_receipt_returning_seq(&sample_receipt_with_keypair(
         "rcpt-receipt-key-checkpoint",
         1,
@@ -714,7 +771,7 @@ fn checkpoint_signed_by_a_receipt_key_is_refused() -> Result<(), Box<dyn std::er
 
     // Control: the same receipt checkpoints under the distinct Checkpoint key.
     let (_control_dir, control_path) = temp_sqlite_path("chio-receipts-cp-distinct-signer");
-    let control = SqliteReceiptStore::open(&control_path, receipt_trust()).map(with_test_keys)?;
+    let control = SqliteReceiptStore::open(&control_path, store_trust()).map(with_test_keys)?;
     control.append_chio_receipt_returning_seq(&sample_receipt_with_keypair(
         "rcpt-receipt-key-checkpoint",
         1,
@@ -731,7 +788,7 @@ fn store_without_checkpoint_keys_refuses_checkpoint_reads() -> Result<(), Box<dy
 {
     let (_path_dir, path) = temp_sqlite_path("chio-receipts-cp-no-checkpoint-keys");
     {
-        let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+        let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
         store.append_chio_receipt_returning_seq(&sample_receipt_with_id("rcpt-no-cp-keys"))?;
         store.flush_receipt_writes()?;
         store.create_next_receipt_checkpoint(1, checkpoint_signer(&checkpoint_role_signer()))?;
@@ -761,5 +818,46 @@ fn store_without_checkpoint_keys_refuses_checkpoint_reads() -> Result<(), Box<dy
                 .is_err());
         }
     }
+    Ok(())
+}
+
+/// A store reopened over a history that already holds checkpoints seeds its
+/// writer under the Checkpoint keys given at open, so the restart serves.
+#[test]
+fn reopening_a_checkpointed_history_seeds_under_open_time_checkpoint_keys(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let (_path_dir, path) = temp_sqlite_path("chio-receipts-cp-reopen");
+    {
+        let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
+        let mut seqs = Vec::new();
+        for index in 0..3usize {
+            let receipt = sample_receipt_with_id(&format!("rcpt-reopen-{index}"));
+            seqs.push(store.append_chio_receipt_returning_seq(&receipt)?);
+        }
+        let bytes = canonical_receipt_bytes(&store, seqs[0], seqs[2]);
+        let checkpoint = build_checkpoint(
+            1,
+            seqs[0],
+            seqs[2],
+            &bytes,
+            checkpoint_signer(&checkpoint_role_signer()),
+        )?;
+        ReceiptStore::store_checkpoint(&store, &checkpoint)?;
+        store.flush_receipt_writes()?;
+    }
+
+    let reopened = SqliteReceiptStore::open(&path, store_trust())?;
+    assert!(reopened.wait_for_writer_seed(std::time::Duration::from_secs(30))?);
+    reopened.wait_for_writer_ready(std::time::Duration::from_secs(30))?;
+    reopened.append_chio_receipt_returning_seq(&sample_receipt_with_id("rcpt-reopen-after"))?;
+    reopened.flush_receipt_writes()?;
+    assert!(reopened.load_checkpoint_by_seq(1)?.is_some());
+
+    // Without Checkpoint keys the same history refuses its seed.
+    drop(reopened);
+    let unpinned = SqliteReceiptStore::open(&path, receipt_trust())?;
+    assert!(unpinned
+        .wait_for_writer_seed(std::time::Duration::from_secs(30))
+        .is_err());
     Ok(())
 }

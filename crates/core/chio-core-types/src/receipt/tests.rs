@@ -1246,7 +1246,7 @@ fn receipt_lineage_statement_sign_and_verify() {
     let encoded = serde_json::to_string(&statement).unwrap();
     let decoded: ReceiptLineageStatement = serde_json::from_str(&encoded).unwrap();
 
-    assert!(decoded.verify_integrity_embedded_key().unwrap());
+    assert!(decoded.verify_signature(&kp.public_key()).unwrap());
     assert!(decoded.is_verified());
     assert_eq!(decoded.parent_receipt_id, "receipt-parent-1");
     assert_eq!(decoded.child_receipt_id, "receipt-child-1");

@@ -11,9 +11,10 @@ import re
 import subprocess
 from urllib.parse import quote
 
+# x86_64-pc-windows-msvc is out of the release set: restore after a Windows PQ build is verified.
 TARGETS = (
     "x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu",
-    "x86_64-apple-darwin", "aarch64-apple-darwin", "x86_64-pc-windows-msvc",
+    "x86_64-apple-darwin", "aarch64-apple-darwin",
 )
 
 

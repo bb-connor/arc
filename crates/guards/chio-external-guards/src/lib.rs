@@ -305,7 +305,10 @@ mod tests {
                 delegation_chain: Vec::new(),
                 aggregate_invocation_budget: None,
             },
-            &chio_core_types::crypto::RoleSigner::new(chio_core_types::crypto::AuthorityRole::Capability, std::sync::Arc::new(keypair.clone())),
+            &chio_core_types::crypto::RoleSigner::new(
+                chio_core_types::crypto::AuthorityRole::Capability,
+                std::sync::Arc::new(keypair.clone()),
+            ),
         )
         .expect("test capability should sign");
         let request = chio_kernel::ToolCallRequest {
@@ -369,8 +372,14 @@ mod tests {
             delegation_chain: vec![],
             aggregate_invocation_budget: None,
         };
-        let capability =
-            CapabilityToken::sign(cap_body, &chio_core_types::crypto::RoleSigner::new(chio_core_types::crypto::AuthorityRole::Capability, std::sync::Arc::new(keypair.clone()))).expect("test capability should sign");
+        let capability = CapabilityToken::sign(
+            cap_body,
+            &chio_core_types::crypto::RoleSigner::new(
+                chio_core_types::crypto::AuthorityRole::Capability,
+                std::sync::Arc::new(keypair.clone()),
+            ),
+        )
+        .expect("test capability should sign");
         let request = chio_kernel::ToolCallRequest {
             request_id: "req-test".to_string(),
             capability,

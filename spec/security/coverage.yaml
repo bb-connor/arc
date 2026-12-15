@@ -22,36 +22,6 @@ threats:
   # JSON; missing entries surface as `pending` without `deferred_to`
   # which fails the gate closed by design.
 
-  # M10 P2 closes passkey_credential_theft via:
-  #   - crates/trust/chio-custody-hw/src/verifier.rs (PasskeyVerifier)
-  #   - crates/trust/chio-custody-hw/src/nonce_store.rs (replay-resistant store)
-  #   - crates/trust/chio-custody-hw/src/revocation.rs (M04 oracle cascade)
-  #   - crates/trust/chio-custody-hw/tests/replay_resistance.rs
-  #   - crates/trust/chio-custody-hw/tests/revocation_cascade.rs
-  #   - crates/trust/chio-custody-hw/tests/end_to_end.rs (M10.P2.T6)
-  - id: passkey_credential_theft
-    coverage_state: covered
-    owned_by: M10
-    closed_by: M10.P2.T6
-    backing_evidence:
-      - crates/trust/chio-custody-hw/src/verifier.rs
-      - crates/trust/chio-custody-hw/src/nonce_store.rs
-      - crates/trust/chio-custody-hw/src/revocation.rs
-      - crates/trust/chio-custody-hw/tests/replay_resistance.rs
-      - crates/trust/chio-custody-hw/tests/revocation_cascade.rs
-      - crates/trust/chio-custody-hw/tests/end_to_end.rs
-
-  # M10 P2.T4 audience-confusion property test exercises bit-flips on
-  # the audience field of every minted PasskeyCapability and asserts
-  # cross-audience presentation rejects fail-closed.
-  - id: audience_confusion
-    coverage_state: covered
-    owned_by: M10
-    closed_by: M10.P2.T4
-    backing_evidence:
-      - crates/trust/chio-custody-hw/src/capability.rs
-      - crates/trust/chio-custody-hw/tests/audience_confusion.rs
-
   # M05 P1 closes weights_hash_spoof by adding a loaded-weight digest
   # surface to the provider conformance contract. Local providers can
   # recompute the digest from loaded bytes; hosted APIs and protocol

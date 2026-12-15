@@ -61,7 +61,10 @@ fn a_registry_policy_is_stored_and_applied_only_under_a_pinned_subject_signer() 
     assert!(registry.get("owned-policy").is_none());
 
     registry.upsert(document.clone(), &pinned)?;
-    assert_eq!(registry.active_policy("owned-policy", 50, &pinned)?, &document);
+    assert_eq!(
+        registry.active_policy("owned-policy", 50, &pinned)?,
+        &document
+    );
     let Err(unapplied) = registry.active_policy("owned-policy", 50, &other) else {
         return Err("a stored policy applied under an unpinned signer".into());
     };
@@ -133,20 +136,25 @@ fn stored_challenge_cannot_substitute_another_valid_identifier_after_reopen() ->
 fn verifier_policy_signer_pins_load_once_as_subject_keys_and_refuse_bad_files() -> TestResult {
     let directory = chio_test_support::private_tempdir()?;
     let key = Keypair::from_seed(&[42; 32]).public_key();
-    let write = |name: &str,
-                 keys: serde_json::Value|
-     -> Result<std::path::PathBuf, std::io::Error> {
-        let path = directory.path().join(name);
-        std::fs::write(&path, serde_json::json!({ "signerPublicKeys": keys }).to_string())?;
-        Ok(path)
-    };
+    let write =
+        |name: &str, keys: serde_json::Value| -> Result<std::path::PathBuf, std::io::Error> {
+            let path = directory.path().join(name);
+            std::fs::write(
+                &path,
+                serde_json::json!({ "signerPublicKeys": keys }).to_string(),
+            )?;
+            Ok(path)
+        };
 
     assert!(load_trusted_passport_verifier_policy_keys(None)?.is_none());
 
     let pinned = write("pinned.json", serde_json::json!([key.to_text()]))?;
     let pins = load_trusted_passport_verifier_policy_keys(Some(&pinned))?
         .ok_or("a pinned file yields a pin set")?;
-    assert_eq!(pins.resolve(AuthorityRole::Subject, &key.id()), Some(key.clone()));
+    assert_eq!(
+        pins.resolve(AuthorityRole::Subject, &key.id()),
+        Some(key.clone())
+    );
     assert!(pins.resolve(AuthorityRole::Capability, &key.id()).is_none());
 
     // An empty list, hex text and a missing file each refuse to start.

@@ -54,7 +54,10 @@ fn settlement_rotation_requires_drain_overlap_before_publication(
         receipts,
     )));
     let mut kernel = ChioKernel::new_with_clock(config, clock)?;
-    assert_eq!(receipt_pin(kernel.authority_snapshot().authorities()), old_key);
+    assert_eq!(
+        receipt_pin(kernel.authority_snapshot().authorities()),
+        old_key
+    );
     let candidate = make_config();
     let new_key = receipt_pin(&candidate.authorities);
     assert_ne!(old_key.id(), new_key.id());

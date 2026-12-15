@@ -5,7 +5,7 @@ pub(super) fn project_credit_scorecard_subject(
 ) -> Result<CreditScorecardCredentialSubjectV1, FinancialCredentialProjectionError> {
     let subject = source_subject_did(report.body.filters.agent_subject.as_deref())?;
     if report.body.reputation.accepted_imported_signal_count
-            > report.body.reputation.imported_signal_count
+        > report.body.reputation.imported_signal_count
     {
         return Err(FinancialCredentialProjectionError::InvalidSource(
             "credit scorecard metrics are invalid".to_string(),

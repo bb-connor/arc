@@ -145,7 +145,11 @@ fn early_refusal_reuses_only_an_unoccupied_request_identity() {
             assert_eq!(store.operation(), original);
             assert_eq!(kernel.receipt_log().len(), receipts);
         } else {
-            assert_disposition(&kernel, &result.expect("unoccupied early refusal"), "reusable");
+            assert_disposition(
+                &kernel,
+                &result.expect("unoccupied early refusal"),
+                "reusable",
+            );
             assert!(!store.has_operation());
         }
         assert_eq!(invocations.load(Ordering::SeqCst), 0);

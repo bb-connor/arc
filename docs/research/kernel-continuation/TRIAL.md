@@ -2,7 +2,7 @@
 
 The six independent exercises remain unperformed because no outside operators
 are available. This package makes their evidence mechanically reviewable. It
-extends the [existing preregistration](../kernel-work/results/comparison-preregistration.md)
+extends the existing preregistration
 and [original trial](../../papers/verifiable-work/trial/README.md), preserving
 Q1-Q10, H1-H5, C0-C3, the pilot and held-out power design. It does not replace
 those requirements or contact participants.

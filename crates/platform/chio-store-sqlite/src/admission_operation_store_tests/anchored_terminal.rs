@@ -513,15 +513,8 @@ fn terminal_cache_rechecks_fresh_authority_at_each_write() -> AnchoredTestResult
         )
     };
     let pins = economic_pins()?;
-    let record = || {
-        cache.record_anchor_advanced(
-            &advance,
-            &committed,
-            &pins,
-            &fixture.fence,
-            at + 20_003,
-        )
-    };
+    let record =
+        || cache.record_anchor_advanced(&advance, &committed, &pins, &fixture.fence, at + 20_003);
     let commit = || {
         fixture.store.commit_anchored_terminal_projection(
             &advance.batch().batch_id,

@@ -221,10 +221,13 @@ pub(crate) fn open_test_receipt_store(
     let roles = test_store_role_keys(capability_issuers);
     let trusted = TrustedKernelKeys::new([test_kernel_keypair().public_key()], &roles)
         .test_expect("test kernel receipt trust");
-    SqliteReceiptStore::open(path, ReceiptTrustSource::fixed(trusted))
-        .test_expect("open test receipt store")
-        .with_checkpoint_signer_keys(roles.clone())
-        .with_export_signer_keys(roles)
+    SqliteReceiptStore::open(
+        path,
+        chio_store_sqlite::ReceiptStoreTrust::new(ReceiptTrustSource::fixed(trusted))
+            .with_checkpoint_signer_keys(roles.clone()),
+    )
+    .test_expect("open test receipt store")
+    .with_export_signer_keys(roles)
 }
 
 pub(crate) fn unix_now_secs() -> u64 {

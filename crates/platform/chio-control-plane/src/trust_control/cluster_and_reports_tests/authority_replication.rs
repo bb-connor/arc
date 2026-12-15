@@ -226,7 +226,10 @@ fn unsigned_authority_full_snapshot_cannot_insert_issuer() {
         chio_test_support::clock::unix_seconds(),
         None,
     );
-    let authority = enrolled.provision_observer(&path, &NodeClock::at(chio_test_support::clock::unix_seconds()));
+    let authority = enrolled.provision_observer(
+        &path,
+        &NodeClock::at(chio_test_support::clock::unix_seconds()),
+    );
     let before = authority.snapshot().test_unwrap();
     let mut forged = before.clone();
     forged
@@ -396,11 +399,15 @@ fn authority_replication_both_import_paths_reject_injected_issuer_and_kernel_den
     // current time.
     let early_clock = chio_test_support::clock::scope_unix_secs(early_time);
     let mut early = None;
-    let pair = AdmittedReplicationPair::new_with(root.path(), "network-test", |authority, source, kernel| {
-        authority.rotate(source, kernel, SUCCESSOR_SEED, None);
-        early = Some(signed_envelope(source));
-        drop(early_clock);
-    });
+    let pair = AdmittedReplicationPair::new_with(
+        root.path(),
+        "network-test",
+        |authority, source, kernel| {
+            authority.rotate(source, kernel, SUCCESSOR_SEED, None);
+            early = Some(signed_envelope(source));
+            drop(early_clock);
+        },
+    );
     let signed = early.test_unwrap();
     let follower = authority_store(&pair.follower.state);
     let imported = follower.signed_snapshot().test_unwrap();
@@ -530,8 +537,7 @@ pub(super) fn pinned_head_kernel(root: &std::path::Path) -> chio_kernel::ChioKer
         crate::test_keys::keypair(CUSTODY_SEED),
     )
     .test_unwrap();
-    crate::build_kernel_with_clock(policy, inputs, chio_test_support::clock::clock())
-        .test_unwrap()
+    crate::build_kernel_with_clock(policy, inputs, chio_test_support::clock::clock()).test_unwrap()
 }
 
 /// A `read` call on `test-server` under `capability`.

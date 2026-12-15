@@ -8,5 +8,8 @@ pub(crate) fn receipt_trust(
     key: PublicKey,
 ) -> Result<ReceiptTrustSource, Box<dyn std::error::Error>> {
     let pins = DisjointRoleKeys::from_pins([(AuthorityRole::Receipt, key.clone())])?;
-    Ok(ReceiptTrustSource::fixed(TrustedKernelKeys::new([key], &pins)?))
+    Ok(ReceiptTrustSource::fixed(TrustedKernelKeys::new(
+        [key],
+        &pins,
+    )?))
 }

@@ -19,8 +19,8 @@ use rusqlite::Connection;
 use super::super::pass::Target;
 use super::super::walk::{observe, WalkContext, WalkLimits};
 use crate::evidence_export::tests::{
-    evidence_capability_signer, evidence_checkpoint_keypair, evidence_issuer_keys,
-    evidence_issuer_keypair, evidence_receipt_keypair,
+    evidence_capability_signer, evidence_checkpoint_keypair, evidence_issuer_keypair,
+    evidence_issuer_keys, evidence_receipt_keypair,
 };
 use crate::receipt_store::{BackgroundCheckpointSigner, SqliteReceiptStore};
 
@@ -69,22 +69,26 @@ pub(super) fn receipt_trust() -> ReceiptTrustSource {
     ReceiptTrustSource::fixed(TrustedKernelKeys::new(keys, &pins).test_unwrap("receipt trust"))
 }
 
-/// Pin both checkpoint keys and the issuer on an opened store.
-pub(super) fn with_keys(store: SqliteReceiptStore) -> SqliteReceiptStore {
+/// Both receipt keys and both checkpoint keys, for opening a store.
+pub(super) fn store_trust() -> crate::ReceiptStoreTrust {
     let checkpoints = DisjointRoleKeys::from_pins(
         [checkpoint_keypair(), other_checkpoint_keypair()]
             .map(|key| (AuthorityRole::Checkpoint, key.public_key())),
     )
     .test_unwrap("checkpoint pins");
-    store
-        .with_export_signer_keys(evidence_issuer_keys())
+    crate::ReceiptStoreTrust::new(receipt_trust())
         .with_checkpoint_signer_keys(Arc::new(checkpoints))
+}
+
+/// Pin the issuer on a store opened under [`store_trust`].
+pub(super) fn with_keys(store: SqliteReceiptStore) -> SqliteReceiptStore {
+    store.with_export_signer_keys(evidence_issuer_keys())
 }
 
 /// A receipt store under both receipt keys, both checkpoint keys and the
 /// issuer.
 pub(super) fn open_store(path: impl AsRef<Path>) -> SqliteReceiptStore {
-    with_keys(SqliteReceiptStore::open(path, receipt_trust()).test_unwrap("open receipt store"))
+    with_keys(SqliteReceiptStore::open(path, store_trust()).test_unwrap("open receipt store"))
 }
 
 /// Shape of one synthetic tool receipt.
@@ -333,7 +337,9 @@ pub(super) fn context<'a>(
 ) -> WalkContext<'a> {
     WalkContext {
         store,
-        trusted: store.trusted_kernel_keys().test_unwrap("trusted kernel keys"),
+        trusted: store
+            .trusted_kernel_keys()
+            .test_unwrap("trusted kernel keys"),
         limits,
         cancel,
         fresh_reads: true,

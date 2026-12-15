@@ -84,7 +84,7 @@ pub(super) fn local(
         capability_id,
         &*budget.capability_keys,
     )
-        .map_err(crate::receipt_store::support::capability_lineage_store_error)
+    .map_err(crate::receipt_store::support::capability_lineage_store_error)
 }
 
 pub(super) fn chain(

@@ -5,8 +5,8 @@
 
 use super::test_fixtures::{passport_issued_at, Fallible};
 use super::*;
-use crate::signed_input::MAX_SIGNED_FILE_BYTES;
 use crate::passport_verifier::test_fixtures::fixture_issuer_keys;
+use crate::signed_input::MAX_SIGNED_FILE_BYTES;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 

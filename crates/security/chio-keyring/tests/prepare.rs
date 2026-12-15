@@ -7,9 +7,9 @@ use chio_core_types::crypto::OperatorEnrolmentAction;
 use chio_core_types::AuthorityRole;
 use chio_keyring::test_support::{enrol_bootstrap_key, seal_operator_enrolment, TestSealKey};
 use chio_keyring::{
-    genesis_derived_log_id, KeyAuthorizationSlot, KeyLogPolicy, KeyLogAuthorizations, KeyLogEventBody,
-    KeyLogOperation, KeyringError, LogPosition, NewKeyProofOfPossession, OldKeyAuthorization,
-    SignedKeyLogEvent, WitnessRosterId,
+    genesis_derived_log_id, KeyAuthorizationSlot, KeyLogAuthorizations, KeyLogEventBody,
+    KeyLogOperation, KeyLogPolicy, KeyringError, LogPosition, NewKeyProofOfPossession,
+    OldKeyAuthorization, SignedKeyLogEvent, WitnessRosterId,
 };
 
 #[path = "support/log.rs"]
@@ -68,7 +68,10 @@ fn prepared_rotation_is_the_next_event_and_appends_once_authorized() {
             .test_unwrap(),
         fixture.new.public_key()
     );
-    for slot in [KeyAuthorizationSlot::Bootstrap, KeyAuthorizationSlot::ActiveKey] {
+    for slot in [
+        KeyAuthorizationSlot::Bootstrap,
+        KeyAuthorizationSlot::ActiveKey,
+    ] {
         assert!(matches!(
             policy.slot_key(Some(&state), &body, slot),
             Err(KeyringError::InvalidAuthorizationSet)
@@ -127,9 +130,8 @@ fn revoke_naming_the_active_key_is_refused_at_prepare() {
 fn prepared_genesis_carries_its_derived_log_id() {
     let fixture = LogFixture::new();
     let policy = fixture.policy();
-    let body =
-        KeyLogEventBody::prepare_genesis(&policy, fixture.old.public_key(), None, 1_000)
-            .test_unwrap();
+    let body = KeyLogEventBody::prepare_genesis(&policy, fixture.old.public_key(), None, 1_000)
+        .test_unwrap();
     assert_eq!(body.sequence, 0);
     assert_eq!(body.previous_event_hash, None);
     assert_eq!(body.log_id, genesis_derived_log_id(&body).test_unwrap());
@@ -143,9 +145,8 @@ fn prepared_genesis_carries_its_derived_log_id() {
         body.log_id
     );
     // Another leaf key is another log.
-    let other =
-        KeyLogEventBody::prepare_genesis(&policy, fixture.new.public_key(), None, 1_000)
-            .test_unwrap();
+    let other = KeyLogEventBody::prepare_genesis(&policy, fixture.new.public_key(), None, 1_000)
+        .test_unwrap();
     assert_ne!(other.log_id, body.log_id);
 
     assert_eq!(
@@ -179,9 +180,8 @@ fn genesis_with_a_policy_key_as_its_leaf_is_refused() {
 fn genesis_requires_root_enrolled_bootstrap() {
     let fixture = LogFixture::new();
     let policy = fixture.policy();
-    let body =
-        KeyLogEventBody::prepare_genesis(&policy, fixture.old.public_key(), None, 1_000)
-            .test_unwrap();
+    let body = KeyLogEventBody::prepare_genesis(&policy, fixture.old.public_key(), None, 1_000)
+        .test_unwrap();
     // The fixture policy pins another log id.
     assert!(matches!(
         policy.verify_genesis_enrolment(&body),

@@ -17,11 +17,11 @@ use chio_credit::obligation::{
     ObligationAtomInputV1, ObligationAtomV1, ObligationCreditElectionV1,
 };
 use chio_kernel::admission_operation::{
-    AdmissionAuthorityUse, AdmissionCompensationStatus, AdmissionCompletedProjection, AdmissionDispatchState,
-    AdmissionIncident, AdmissionProjectionContext, AdmissionReceiptMetadataV1,
-    AdmissionReceiptSchema, AdmissionTerminalProjection, ObservationAttemptZero,
-    OriginalAdmissionAuthority, SignedAdmissionTerminalProjectionV1, VerifiedAdmissionReceipt,
-    ADMISSION_RECEIPT_METADATA_KEY,
+    AdmissionAuthorityUse, AdmissionCompensationStatus, AdmissionCompletedProjection,
+    AdmissionDispatchState, AdmissionIncident, AdmissionProjectionContext,
+    AdmissionReceiptMetadataV1, AdmissionReceiptSchema, AdmissionTerminalProjection,
+    ObservationAttemptZero, OriginalAdmissionAuthority, SignedAdmissionTerminalProjectionV1,
+    VerifiedAdmissionReceipt, ADMISSION_RECEIPT_METADATA_KEY,
 };
 use chio_kernel::tool_outcome::test_support::{
     prepared_evaluation, record_external_step, record_pure_step, resolve, returned_value,
@@ -100,8 +100,10 @@ impl chio_kernel::admission_operation::OriginalAdmissionAuthorities for FlowOrig
         &self,
         binding: &chio_kernel::admission_operation::AdmissionOperationBindingV1,
         usage: AdmissionAuthorityUse,
-    ) -> Result<OriginalAdmissionAuthority, chio_kernel::admission_operation::AdmissionOperationStoreError>
-    {
+    ) -> Result<
+        OriginalAdmissionAuthority,
+        chio_kernel::admission_operation::AdmissionOperationStoreError,
+    > {
         OriginalAdmissionAuthority::for_test(binding, self.0.clone(), usage)
     }
 }

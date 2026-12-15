@@ -8,14 +8,13 @@ use crate::seal::SealedHead;
 use crate::{
     AnchorId, ArtifactTimeEvidence, ArtifactTimeVerifier, AuthorityId, Clock, EventId,
     KeyLogOperation, KeyLogPin, KeyStatusVerification, KeyringError, LogId, LogPosition,
-    RecoveryAuthorizerId,
-    RecoveryPolicyId, Result, SignedKeyActivationCommit, SignedKeyLogCheckpoint, SignedKeyLogEvent,
-    VerifiedKey, WitnessId, WitnessRosterId, MAX_RECOVERY_AUTHORIZATIONS, MAX_WITNESS_SIGNATURES,
+    RecoveryAuthorizerId, RecoveryPolicyId, Result, SignedKeyActivationCommit,
+    SignedKeyLogCheckpoint, SignedKeyLogEvent, VerifiedKey, WitnessId, WitnessRosterId,
+    MAX_RECOVERY_AUTHORIZATIONS, MAX_WITNESS_SIGNATURES,
 };
 
 mod mixed;
 mod prepare;
-
 
 pub use mixed::KeyLogHistoryLeaf;
 use mixed::{HistoryEntry, KeyEventTip};

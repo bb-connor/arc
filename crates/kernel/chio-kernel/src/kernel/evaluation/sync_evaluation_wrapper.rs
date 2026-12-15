@@ -184,9 +184,12 @@ impl ChioKernel {
                     "tool request differs from its authenticated session anchor".into(),
                 ));
             }
-            let tenant = extract_tenant_id_from_auth_context(&anchor.auth_context).ok_or_else(
-                || KernelError::GuardDenied("session evaluation requires an authenticated tenant".into()),
-            )?;
+            let tenant =
+                extract_tenant_id_from_auth_context(&anchor.auth_context).ok_or_else(|| {
+                    KernelError::GuardDenied(
+                        "session evaluation requires an authenticated tenant".into(),
+                    )
+                })?;
             if let Some(context) = security_context {
                 let context = context.as_v1();
                 if context.session_id().as_str() != session_id.as_str()

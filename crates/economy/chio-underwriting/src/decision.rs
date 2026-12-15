@@ -1,11 +1,11 @@
 use std::collections::BTreeMap;
 
+use chio_core_types::Ppm;
 use chio_fiscal::{
     FiscalDenialReason, FiscalDomain, FiscalDomainParams, FiscalParams, FiscalResolution,
     FiscalResolver,
 };
 use serde::{Deserialize, Serialize};
-use chio_core_types::Ppm;
 
 use crate::canonical::canonical_json_bytes;
 use crate::capability::{runtime_attestation::RuntimeAssuranceTier, scope::MonetaryAmount};
@@ -160,7 +160,8 @@ impl UnderwritingDecisionPolicy {
                     .to_string(),
             );
         }
-        if self.reduce_ceiling_factor_ppm == Ppm::ZERO || self.reduce_ceiling_factor_ppm >= Ppm::ONE {
+        if self.reduce_ceiling_factor_ppm == Ppm::ZERO || self.reduce_ceiling_factor_ppm >= Ppm::ONE
+        {
             return Err(
                 "underwriting decision policy reduce_ceiling_factor_ppm must be greater than 0 and less than 1000000"
                     .to_string(),
@@ -714,8 +715,10 @@ fn build_underwriting_decision_artifact_with_schedule(
         UnderwritingDecisionOutcome::StepUp => UnderwritingReviewState::ManualReviewRequired,
         UnderwritingDecisionOutcome::Deny => UnderwritingReviewState::Denied,
     };
-    let budget =
-        budget_recommendation_for_outcome(evaluation.outcome, evaluation.suggested_ceiling_factor_ppm);
+    let budget = budget_recommendation_for_outcome(
+        evaluation.outcome,
+        evaluation.suggested_ceiling_factor_ppm,
+    );
     let premium = premium_quote_for_outcome(
         evaluation.outcome,
         evaluation.risk_class,
@@ -1217,7 +1220,10 @@ mod tests {
                 .unwrap();
         assert_eq!(report.outcome, UnderwritingDecisionOutcome::ReduceCeiling);
         assert_eq!(report.risk_class, UnderwritingRiskClass::Guarded);
-        assert_eq!(report.suggested_ceiling_factor_ppm, Some(Ppm::from_const(500_000)));
+        assert_eq!(
+            report.suggested_ceiling_factor_ppm,
+            Some(Ppm::from_const(500_000))
+        );
         assert_eq!(report.findings.len(), 1);
         assert_eq!(
             report.findings[0].signal_reason,

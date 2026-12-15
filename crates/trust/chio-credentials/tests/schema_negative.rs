@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, Keypair, RoleSigner};
+use chio_core::ppm::Ppm;
 use chio_credentials::{
     build_agent_passport, create_passport_presentation_challenge,
     create_signed_passport_verifier_policy, issue_reputation_credential,
@@ -15,7 +16,6 @@ use chio_credentials::{
     SignedPassportVerifierPolicy,
 };
 use chio_did::DidChio;
-use chio_core::ppm::Ppm;
 use chio_reputation::{
     BoundaryPressureMetrics, DelegationHygieneMetrics, HistoryDepthMetrics,
     IncidentCorrelationMetrics, LeastPrivilegeMetrics, LocalReputationScorecard, MetricValue,

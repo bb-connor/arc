@@ -130,7 +130,6 @@ impl AttestedFindingResponseCoordinator for ExecutingResponseCoordinator {
         Ok(AttestedFindingDispatchCommittedResume::NotDispatchCommitted)
     }
 
-
     fn terminate_never_committed(
         &self,
         _: &chio_security_types::ResponsePlan,

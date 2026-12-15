@@ -33,12 +33,16 @@ pub(super) fn issuer_signer() -> RoleSigner {
 pub(super) fn receipt_trust() -> Result<ReceiptTrustSource, TestError> {
     let key = kernel().public_key();
     let pins = DisjointRoleKeys::from_pins([(AuthorityRole::Receipt, key.clone())])?;
-    Ok(ReceiptTrustSource::fixed(TrustedKernelKeys::new([key], &pins)?))
+    Ok(ReceiptTrustSource::fixed(TrustedKernelKeys::new(
+        [key],
+        &pins,
+    )?))
 }
 
 /// Pin the test issuer for capability lineage reads and writes.
 pub(super) fn with_issuer(store: SqliteReceiptStore) -> Result<SqliteReceiptStore, TestError> {
-    let issuers = DisjointRoleKeys::from_pins([(AuthorityRole::Capability, issuer().public_key())])?;
+    let issuers =
+        DisjointRoleKeys::from_pins([(AuthorityRole::Capability, issuer().public_key())])?;
     Ok(store.with_export_signer_keys(Arc::new(issuers)))
 }
 

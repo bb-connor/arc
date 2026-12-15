@@ -16,7 +16,7 @@ The next release is a signed `0.2.0-alpha.N` preview built from `main`. No
 preview has been tagged yet. Previews carry no format compatibility with each
 other or with `v0.1.0`; see [Format Stability](docs/release/FORMAT_STABILITY.md).
 Until the first preview is published, build from source
-([install guide](docs/install/README.md)). The entries below summarize what is
+([install guide](docs/start-here/install/README.md)). The entries below summarize what is
 on `main` for that preview.
 
 ### Added
@@ -46,6 +46,22 @@ on `main` for that preview.
   edge; cross-organization escrow remains conditional and unbuilt.
 
 ### Changed
+
+- Post-quantum cutover. Chio signs with pure ML-DSA-87: capabilities,
+  receipts, identities and attestations. SLH-DSA-SHA2-256s seals release
+  manifests, the sealed checkpoint archive and the cold root. Links between
+  Chio's Rust components use TLS with pure ML-KEM-1024 key exchange; links to
+  third parties use a hybrid External profile. Ed25519 and the other classical
+  signers are removed, and there is no hybrid signature mode. Keys, receipts
+  and signed artifacts from earlier builds do not verify.
+- ARC is renamed Chio. Crates are `chio-*`, the binary is `chio`, environment
+  variables are `CHIO_*`, signed artifact families are `chio.*` and the DID
+  method is `did:chio`. No ARC aliases remain; see the
+  [rename migration guide](docs/release/CHIO_RENAME_MIGRATION.md).
+- The repository drops retired lines and research workspaces: `labs/`, the
+  HITRUST readiness draft, the web3 and incident-network flagship examples,
+  the AWS Bedrock marketplace control plane, and the comptroller, universal
+  control plane and web3 mainnet staging scripts.
 
 - Outbound HTTP clients no longer read the operating system trust store; name
   private roots in `CHIO_TLS_EXTRA_ROOTS`. Outbound HTTP clients now speak

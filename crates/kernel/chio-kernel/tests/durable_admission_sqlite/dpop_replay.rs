@@ -91,10 +91,8 @@ impl DpopRoute {
         let receipt = Keypair::generate();
         let receipt_key = receipt.public_key();
         let origins = RetainedTestOrigins::new();
-        let mut kernel = ChioKernel::new_with_clock(
-            kernel_config(receipt)?,
-            chio_test_support::clock::clock(),
-        )?;
+        let mut kernel =
+            ChioKernel::new_with_clock(kernel_config(receipt)?, chio_test_support::clock::clock())?;
         kernel.set_durable_admission_store(
             operations.clone(),
             Arc::new(authority.tool_outcome_store()),

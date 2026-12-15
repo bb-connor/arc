@@ -79,11 +79,17 @@ fn anchored_slot(fixture: &QuorumFixture, action: &QuorumActionPreimageV1) -> Qu
 fn live_and_historical_authorizations_verify_over_the_sealed_log() {
     on_big_stack(|| {
         let action = clearing();
-        let fixture = QuorumFixture::new(QuorumAuthorizationDomain::ClearingRoundFinalize)
-            .test_unwrap();
+        let fixture =
+            QuorumFixture::new(QuorumAuthorizationDomain::ClearingRoundFinalize).test_unwrap();
         let verified = fixture.verified_authorization(&action, SCOPE).test_unwrap();
-        assert_eq!(verified.domain(), QuorumAuthorizationDomain::ClearingRoundFinalize);
-        assert_eq!(verified.action_digest(), action.action_digest().test_unwrap());
+        assert_eq!(
+            verified.domain(),
+            QuorumAuthorizationDomain::ClearingRoundFinalize
+        );
+        assert_eq!(
+            verified.action_digest(),
+            action.action_digest().test_unwrap()
+        );
         assert!(verified.verify_action_preimage(&action).is_ok());
 
         let evidence = fixture.completed_evidence(&action, SCOPE).test_unwrap();
@@ -131,8 +137,10 @@ fn anchored_epoch_and_member_signatures_verify() {
         let mut other = proof.body.clone();
         other.expires_at += 1;
         other.authorization_id = other.recompute_authorization_id().test_unwrap();
-        assert!(verify_quorum_member_signature(&other, &roster, &proof.signatures.as_slice()[0])
-            .is_err());
+        assert!(
+            verify_quorum_member_signature(&other, &roster, &proof.signatures.as_slice()[0])
+                .is_err()
+        );
         // An epoch whose inclusion names the roster leaf does not verify.
         let mut misplaced = epoch.clone();
         assert_eq!(misplaced.inclusion.proof.leaf_index, 2);
@@ -145,7 +153,10 @@ fn anchored_epoch_and_member_signatures_verify() {
 fn under_quorum_certificate_is_refused() {
     on_big_stack(|| {
         let action = sanction();
-        let fixture = issued(QuorumAuthorizationDomain::GovernanceCaseEnforceSanction, &action);
+        let fixture = issued(
+            QuorumAuthorizationDomain::GovernanceCaseEnforceSanction,
+            &action,
+        );
         let mut proof = fixture
             .completed_evidence(&action, SCOPE)
             .test_unwrap()
@@ -165,7 +176,10 @@ fn under_quorum_certificate_is_refused() {
 fn duplicate_member_is_refused() {
     on_big_stack(|| {
         let action = sanction();
-        let fixture = issued(QuorumAuthorizationDomain::GovernanceCaseEnforceSanction, &action);
+        let fixture = issued(
+            QuorumAuthorizationDomain::GovernanceCaseEnforceSanction,
+            &action,
+        );
         let proof = fixture
             .completed_evidence(&action, SCOPE)
             .test_unwrap()
@@ -242,8 +256,8 @@ fn completed_slot_must_be_in_the_sealed_log() {
 #[test]
 fn fixture_refuses_history_before_issue_and_other_actions() {
     on_big_stack(|| {
-        let fixture = QuorumFixture::new(QuorumAuthorizationDomain::ClearingRoundFinalize)
-            .test_unwrap();
+        let fixture =
+            QuorumFixture::new(QuorumAuthorizationDomain::ClearingRoundFinalize).test_unwrap();
         assert!(fixture.history().is_err());
         assert!(fixture.sealed_log().is_err());
         assert!(matches!(
@@ -256,7 +270,8 @@ fn fixture_refuses_history_before_issue_and_other_actions() {
         };
         other.resource_version = 2;
         assert!(matches!(
-            fixture.completed_evidence(&QuorumActionPreimageV1::ClearingRoundFinalize(other), SCOPE),
+            fixture
+                .completed_evidence(&QuorumActionPreimageV1::ClearingRoundFinalize(other), SCOPE),
             Err(QuorumFixtureError::Request(_))
         ));
     });
@@ -274,20 +289,27 @@ fn fresh_slot_binds_collects_completes_and_executes() {
         // Nothing is bound yet.
         assert!(verify_bound_quorum_authorization_slot(&body, &ctx, QUORUM_FIXTURE_NOW).is_err());
 
-        let bind = verify_quorum_authorization_slot_bind(&body, &ctx, QUORUM_FIXTURE_NOW)
+        let bind =
+            verify_quorum_authorization_slot_bind(&body, &ctx, QUORUM_FIXTURE_NOW).test_unwrap();
+        let anchored = fixture
+            .slot_anchor()
+            .compare_and_swap_bind(bind)
             .test_unwrap();
-        let anchored = fixture.slot_anchor().compare_and_swap_bind(bind).test_unwrap();
-        let bound = verify_bound_quorum_authorization_slot(&body, &ctx, QUORUM_FIXTURE_NOW)
-            .test_unwrap();
+        let bound =
+            verify_bound_quorum_authorization_slot(&body, &ctx, QUORUM_FIXTURE_NOW).test_unwrap();
         assert_eq!(
             bound.checkpoint().checkpoint_id().test_unwrap(),
             anchored.checkpoint.checkpoint_id().test_unwrap()
         );
         // The same session binds again idempotently.
-        let again = verify_quorum_authorization_slot_bind(&body, &ctx, QUORUM_FIXTURE_NOW)
-            .test_unwrap();
+        let again =
+            verify_quorum_authorization_slot_bind(&body, &ctx, QUORUM_FIXTURE_NOW).test_unwrap();
         assert_eq!(
-            fixture.slot_anchor().compare_and_swap_bind(again).test_unwrap().checkpoint,
+            fixture
+                .slot_anchor()
+                .compare_and_swap_bind(again)
+                .test_unwrap()
+                .checkpoint,
             anchored.checkpoint
         );
 
@@ -349,17 +371,23 @@ fn fresh_slot_burn_is_terminal_and_a_rival_bind_is_refused() {
                 .test_unwrap();
         let body = fixture.authorization_body(&action).test_unwrap();
         let ctx = fixture.execution(QUORUM_FIXTURE_NOW);
-        let bind = verify_quorum_authorization_slot_bind(&body, &ctx, QUORUM_FIXTURE_NOW)
+        let bind =
+            verify_quorum_authorization_slot_bind(&body, &ctx, QUORUM_FIXTURE_NOW).test_unwrap();
+        let anchored = fixture
+            .slot_anchor()
+            .compare_and_swap_bind(bind)
             .test_unwrap();
-        let anchored = fixture.slot_anchor().compare_and_swap_bind(bind).test_unwrap();
 
         // Another authorization for the same resource slot loses the race.
         let mut rival = body.clone();
         rival.expires_at -= 1;
         rival.authorization_id = rival.recompute_authorization_id().test_unwrap();
-        let rival_bind = verify_quorum_authorization_slot_bind(&rival, &ctx, QUORUM_FIXTURE_NOW)
-            .test_unwrap();
-        assert!(fixture.slot_anchor().compare_and_swap_bind(rival_bind).is_err());
+        let rival_bind =
+            verify_quorum_authorization_slot_bind(&rival, &ctx, QUORUM_FIXTURE_NOW).test_unwrap();
+        assert!(fixture
+            .slot_anchor()
+            .compare_and_swap_bind(rival_bind)
+            .is_err());
 
         let burn = verify_quorum_authorization_slot_burn(
             &body,
@@ -368,7 +396,10 @@ fn fresh_slot_burn_is_terminal_and_a_rival_bind_is_refused() {
             QUORUM_FIXTURE_NOW,
         )
         .test_unwrap();
-        let burned = fixture.slot_anchor().compare_and_swap_burn(burn).test_unwrap();
+        let burned = fixture
+            .slot_anchor()
+            .compare_and_swap_burn(burn)
+            .test_unwrap();
         verify_burned_quorum_authorization_slot(
             &body,
             &anchored.checkpoint,

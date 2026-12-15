@@ -23,8 +23,10 @@ fn qualified_receipt_sink_rejects_locking_disabled_sqlite_uris(
         let error = match SqliteReceiptStore::open_for_finding_pool(
             std::path::PathBuf::from(uri),
             anchor_directory.path(),
-            receipt_trust(),
-        ).map(with_test_keys) {
+            store_trust(),
+        )
+        .map(with_test_keys)
+        {
             Ok(_) => return Err("locking-disabled URI was accepted".into()),
             Err(error) => error,
         };
@@ -48,7 +50,12 @@ fn qualified_reader_and_reopen_reject_live_rollback_after_writer_routed_receipt(
     }
     let database = directory.path().join("qualified-writer-routed.sqlite3");
     let snapshot = directory.path().join("before-child.sqlite3");
-    let store = SqliteReceiptStore::open_for_finding_pool(&database, anchor_directory.path(), receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open_for_finding_pool(
+        &database,
+        anchor_directory.path(),
+        store_trust(),
+    )
+    .map(with_test_keys)?;
     store.flush_receipt_writes()?;
     let checkpoint = rusqlite::Connection::open(&database)?;
     checkpoint.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")?;
@@ -74,7 +81,7 @@ fn qualified_reader_and_reopen_reject_live_rollback_after_writer_routed_receipt(
     );
     drop(store);
     assert!(matches!(
-        SqliteReceiptStore::open_existing_for_finding_pool(&database, anchor_directory.path(), receipt_trust()).map(with_test_keys),
+        SqliteReceiptStore::open_existing_for_finding_pool(&database, anchor_directory.path(), store_trust()).map(with_test_keys),
         Err(ReceiptStoreError::Conflict(message)) if message.contains("rollback protection")
     ));
     Ok(())
@@ -94,7 +101,7 @@ fn open_seeded_store(
 > {
     let (directory, path) = temp_sqlite_path(prefix);
     let keypair = receipt_test_keypair();
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
     for i in 0..receipts {
         let receipt =
             sample_receipt_with_keypair(&format!("rcpt-head-{i}"), (i + 1) as u64, &keypair);
@@ -128,12 +135,22 @@ fn verify_head_accepts_matching_head_and_catches_up_forward(
     let mut head = seed_verified_head(&connection, test_trusted(), &test_checkpoints())?;
 
     // Matching head: one row read + digest compare, Ok.
-    verify_head_against_latest_checkpoint(&connection, &mut head, test_trusted(), &test_checkpoints())?;
+    verify_head_against_latest_checkpoint(
+        &connection,
+        &mut head,
+        test_trusted(),
+        &test_checkpoints(),
+    )?;
 
     // A checkpoint created out of band (manual operator path) validly
     // extends the chain: the head catches up instead of false-Conflicting.
     store.create_next_receipt_checkpoint(4, checkpoint_signer(&checkpoint_role_signer()))?;
-    verify_head_against_latest_checkpoint(&connection, &mut head, test_trusted(), &test_checkpoints())?;
+    verify_head_against_latest_checkpoint(
+        &connection,
+        &mut head,
+        test_trusted(),
+        &test_checkpoints(),
+    )?;
     assert_eq!(head.checkpoint_seq(), 1);
     assert_eq!(head.checkpointed_entry_seq(), 4);
 
@@ -157,9 +174,14 @@ fn verify_head_rejects_tampered_latest_checkpoint_with_conflict(
         [],
     )?;
 
-    let error = verify_head_against_latest_checkpoint(&connection, &mut head, test_trusted(), &test_checkpoints())
-        .err()
-        .ok_or("tampered checkpoint must be rejected")?;
+    let error = verify_head_against_latest_checkpoint(
+        &connection,
+        &mut head,
+        test_trusted(),
+        &test_checkpoints(),
+    )
+    .err()
+    .ok_or("tampered checkpoint must be rejected")?;
     match &error {
         ReceiptStoreError::Conflict(message) => {
             assert!(
@@ -190,7 +212,7 @@ fn claim_log_delta_aggregate_is_scoped_to_the_floor() -> Result<(), Box<dyn std:
 fn incremental_append_updates_the_head_and_stays_correct() -> Result<(), Box<dyn std::error::Error>>
 {
     let (_path_dir, path) = temp_sqlite_path("chio-head-incremental");
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?; // default: incremental on
+    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?; // default: incremental on
     assert!(store.incremental_verification_enabled());
     let keypair = receipt_test_keypair();
     for i in 0..7 {
@@ -214,7 +236,7 @@ fn incremental_append_updates_the_head_and_stays_correct() -> Result<(), Box<dyn
 fn append_denies_when_head_diverges() -> Result<(), Box<dyn std::error::Error>> {
     let (_path_dir, path) = temp_sqlite_path("chio-head-deny");
     let keypair = receipt_test_keypair();
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
     for i in 0..3 {
         let receipt =
             sample_receipt_with_keypair(&format!("rcpt-deny-{i}"), (i + 1) as u64, &keypair);
@@ -269,7 +291,7 @@ fn writer_routed_inserts_do_not_false_conflict_the_next_append(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let (_path_dir, path) = temp_sqlite_path("chio-head-resync");
     let keypair = receipt_test_keypair();
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
     let receipt = sample_receipt_with_keypair("rcpt-resync-0", 1, &keypair);
     store.append_chio_receipt_returning_seq(&receipt)?;
     store.flush_receipt_writes()?;
@@ -309,7 +331,7 @@ fn full_verification_fallback_still_catches_projection_drift(
     // back from the signed receipt, not the seed passed to
     // `sample_receipt_with_keypair`.
     let receipt_id = {
-        let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+        let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
         let receipt = sample_receipt_with_keypair("rcpt-fallback-0", 1, &keypair);
         store.append_chio_receipt_returning_seq(&receipt)?;
         store.flush_receipt_writes()?;
@@ -321,8 +343,9 @@ fn full_verification_fallback_still_catches_projection_drift(
             pool: crate::SqlitePoolConfig::default(),
             incremental_verification: false,
         },
-        receipt_trust(),
-    ).map(with_test_keys)?;
+        store_trust(),
+    )
+    .map(with_test_keys)?;
     assert!(!store.incremental_verification_enabled());
 
     // Same tamper the legacy full path catches today.
@@ -344,7 +367,7 @@ fn reseed_clears_a_poisoned_head_after_repairing_the_database(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let (_path_dir, path) = temp_sqlite_path("chio-head-reseed");
     let keypair = receipt_test_keypair();
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
     for i in 0..3 {
         let receipt =
             sample_receipt_with_keypair(&format!("rcpt-reseed-{i}"), (i + 1) as u64, &keypair);
@@ -409,7 +432,7 @@ fn reseed_clears_a_poisoned_head_after_repairing_the_database(
 fn reseed_on_still_corrupt_store_stays_poisoned() -> Result<(), Box<dyn std::error::Error>> {
     let (_path_dir, path) = temp_sqlite_path("chio-head-reseed-fail");
     let keypair = receipt_test_keypair();
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
     for i in 0..3 {
         let receipt =
             sample_receipt_with_keypair(&format!("rcpt-reseed-fail-{i}"), (i + 1) as u64, &keypair);
@@ -529,7 +552,7 @@ fn reseed_on_still_corrupt_store_stays_poisoned() -> Result<(), Box<dyn std::err
 fn poisoned_head_reports_writer_serving_closed() -> Result<(), Box<dyn std::error::Error>> {
     let (temp_dir, path) = temp_db("chio-head-poison-serving")?;
     let keypair = receipt_test_keypair();
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
     for i in 0..3 {
         let receipt = sample_receipt_with_keypair(
             &format!("rcpt-poison-serving-{i}"),
@@ -608,7 +631,7 @@ fn poisoned_head_reports_writer_serving_closed() -> Result<(), Box<dyn std::erro
 fn poisoned_head_reads_store_unhealthy() -> Result<(), Box<dyn std::error::Error>> {
     let (temp_dir, path) = temp_db("chio-head-poison-health")?;
     let keypair = receipt_test_keypair();
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
     for i in 0..3 {
         let receipt = sample_receipt_with_keypair(
             &format!("rcpt-head-poison-health-{i}"),
@@ -668,7 +691,7 @@ fn poisoned_head_reads_store_unhealthy() -> Result<(), Box<dyn std::error::Error
 fn reseed_clears_stale_flush_error() -> Result<(), Box<dyn std::error::Error>> {
     let (_path_dir, path) = temp_sqlite_path("chio-reseed-clears-flush-error");
     let keypair = receipt_test_keypair();
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
     for i in 0..3 {
         let receipt = sample_receipt_with_keypair(
             &format!("rcpt-reseed-flush-{i}"),
@@ -737,7 +760,7 @@ fn reseed_clears_stale_flush_error() -> Result<(), Box<dyn std::error::Error>> {
 fn retention_repair_clears_stale_flush_error() -> Result<(), Box<dyn std::error::Error>> {
     let (_path_dir, path) = temp_sqlite_path("chio-repair-clears-flush-error");
     let keypair = receipt_test_keypair();
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
     for i in 0..3 {
         let receipt = sample_receipt_with_keypair(
             &format!("rcpt-repair-flush-{i}"),
@@ -814,7 +837,7 @@ fn catch_up_validates_checkpoint_projections() -> Result<(), Box<dyn std::error:
     // rejects).
     let (_path_dir, path) = temp_sqlite_path("chio-catchup-bad-projections");
     let keypair = receipt_test_keypair();
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
     for i in 0..6 {
         let receipt =
             sample_receipt_with_keypair(&format!("rcpt-catchup-{i}"), (i + 1) as u64, &keypair);
@@ -842,14 +865,22 @@ fn catch_up_validates_checkpoint_projections() -> Result<(), Box<dyn std::error:
         6,
         &range_bytes,
         checkpoint_signer(&checkpoint_role_signer()),
-        Some(&chio_kernel_core::evidence_verify::validate_checkpoint(&checkpoint_one, &**static_role_keys())?),
+        Some(&chio_kernel_core::evidence_verify::validate_checkpoint(
+            &checkpoint_one,
+            &**static_role_keys(),
+        )?),
         &[chio_kernel_core::evidence_verify::checkpoint_chain_leaf_hash(&checkpoint_one.body)?],
     )?;
     insert_checkpoint_row(&store, &checkpoint_two, checkpoint_two.body.batch_end_seq);
 
-    let error = verify_head_against_latest_checkpoint(&connection, &mut head, test_trusted(), &test_checkpoints())
-        .err()
-        .ok_or("catch-up must reject a checkpoint with missing projection rows")?;
+    let error = verify_head_against_latest_checkpoint(
+        &connection,
+        &mut head,
+        test_trusted(),
+        &test_checkpoints(),
+    )
+    .err()
+    .ok_or("catch-up must reject a checkpoint with missing projection rows")?;
     assert!(
         matches!(error, ReceiptStoreError::Conflict(_)),
         "expected a fail-closed Conflict, got {error:?}"
@@ -865,7 +896,7 @@ fn catch_up_validates_checkpoint_projections() -> Result<(), Box<dyn std::error:
     // ADOPT: a valid extension (projection rows written by the store's own
     // checkpoint builder) is still caught up.
     let (_good_path_dir, good_path) = temp_sqlite_path("chio-catchup-good-projections");
-    let good_store = SqliteReceiptStore::open(&good_path, receipt_trust()).map(with_test_keys)?;
+    let good_store = SqliteReceiptStore::open(&good_path, store_trust()).map(with_test_keys)?;
     for i in 0..6 {
         let receipt =
             sample_receipt_with_keypair(&format!("rcpt-catchup-ok-{i}"), (i + 1) as u64, &keypair);
@@ -877,7 +908,12 @@ fn catch_up_validates_checkpoint_projections() -> Result<(), Box<dyn std::error:
     let mut good_head = seed_verified_head(&good_connection, test_trusted(), &test_checkpoints())?;
     assert_eq!(good_head.checkpoint_seq(), 1);
     good_store.create_next_receipt_checkpoint(3, checkpoint_signer(&checkpoint_role_signer()))?; // cp2 (4..=6), valid projections
-    verify_head_against_latest_checkpoint(&good_connection, &mut good_head, test_trusted(), &test_checkpoints())?;
+    verify_head_against_latest_checkpoint(
+        &good_connection,
+        &mut good_head,
+        test_trusted(),
+        &test_checkpoints(),
+    )?;
     assert_eq!(
         good_head.checkpoint_seq(),
         2,
@@ -898,7 +934,7 @@ fn catch_up_rejects_divergent_chain_root_before_advancing_head(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let (_path_dir, path) = temp_sqlite_path("chio-catchup-divergent-chain-root");
     let keypair = receipt_test_keypair();
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
     for i in 0..6 {
         let receipt = sample_receipt_with_keypair(
             &format!("rcpt-catchup-root-{i}"),
@@ -929,7 +965,10 @@ fn catch_up_rejects_divergent_chain_root_before_advancing_head(
         6,
         &range_bytes,
         checkpoint_signer(&checkpoint_role_signer()),
-        Some(&chio_kernel_core::evidence_verify::validate_checkpoint(&checkpoint_one, &**static_role_keys())?),
+        Some(&chio_kernel_core::evidence_verify::validate_checkpoint(
+            &checkpoint_one,
+            &**static_role_keys(),
+        )?),
         &[chio_kernel_core::evidence_verify::checkpoint_chain_leaf_hash(&checkpoint_one.body)?],
     )?;
     assert_ne!(
@@ -943,9 +982,14 @@ fn catch_up_rejects_divergent_chain_root_before_advancing_head(
     )?;
     insert_checkpoint_row(&store, &forged, forged.body.batch_end_seq);
 
-    let error = verify_head_against_latest_checkpoint(&connection, &mut head, test_trusted(), &test_checkpoints())
-        .err()
-        .ok_or("a divergent peer chain_root must fail closed")?;
+    let error = verify_head_against_latest_checkpoint(
+        &connection,
+        &mut head,
+        test_trusted(),
+        &test_checkpoints(),
+    )
+    .err()
+    .ok_or("a divergent peer chain_root must fail closed")?;
     assert!(
         error
             .to_string()
@@ -968,7 +1012,13 @@ fn catch_up_rejects_divergent_chain_root_before_advancing_head(
     // advancing the cached head.
     head.chain_frontier = None;
     assert!(
-        verify_head_against_latest_checkpoint(&connection, &mut head, test_trusted(), &test_checkpoints()).is_err(),
+        verify_head_against_latest_checkpoint(
+            &connection,
+            &mut head,
+            test_trusted(),
+            &test_checkpoints()
+        )
+        .is_err(),
         "cache-miss catch-up must also reject the divergent signed root"
     );
     assert_eq!(head.latest_checkpoint.as_ref(), Some(&checkpoint_one));
@@ -996,7 +1046,7 @@ fn writer_routed_fallback_append_catches_uncheckpointed_drift(
     // Seed one tool receipt on the default (incremental) store; capture the
     // authoritative persisted receipt id.
     let receipt_id = {
-        let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+        let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
         let receipt = sample_receipt_with_keypair("rcpt-wfd-0", 1, &keypair);
         store.append_chio_receipt_returning_seq(&receipt)?;
         store.flush_receipt_writes()?;
@@ -1009,8 +1059,9 @@ fn writer_routed_fallback_append_catches_uncheckpointed_drift(
             pool: crate::SqlitePoolConfig::default(),
             incremental_verification: false,
         },
-        receipt_trust(),
-    ).map(with_test_keys)?;
+        store_trust(),
+    )
+    .map(with_test_keys)?;
     assert!(!store.incremental_verification_enabled());
 
     // Tamper an UNCHECKPOINTED claim-log row (no checkpoint has been built).
@@ -1044,7 +1095,7 @@ fn writer_routed_fallback_append_catches_uncheckpointed_drift(
 fn tampered_checkpoint_signature_column_denies_append() -> Result<(), Box<dyn std::error::Error>> {
     let (_path_dir, path) = temp_sqlite_path("chio-head-sig-column-tamper");
     let keypair = receipt_test_keypair();
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
     for i in 0..3 {
         let receipt =
             sample_receipt_with_keypair(&format!("rcpt-sigcol-{i}"), (i + 1) as u64, &keypair);
@@ -1124,7 +1175,7 @@ fn divergent_newly_projected_row_is_rejected_before_head_advance(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let (_path_dir, path) = temp_sqlite_path("chio-head-newproj-drift");
     let keypair = receipt_test_keypair();
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
     for i in 0..3 {
         let receipt =
             sample_receipt_with_keypair(&format!("rcpt-newproj-{i}"), (i + 1) as u64, &keypair);
@@ -1286,7 +1337,7 @@ fn reseed_runs_full_verification_in_non_incremental_mode() -> Result<(), Box<dyn
     let (_path_dir, path) = temp_sqlite_path("chio-reseed-nonincremental-fullverify");
     let keypair = receipt_test_keypair();
     let receipt_id = {
-        let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+        let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
         let mut first_id = String::new();
         for i in 0..3 {
             let receipt = sample_receipt_with_keypair(
@@ -1311,8 +1362,9 @@ fn reseed_runs_full_verification_in_non_incremental_mode() -> Result<(), Box<dyn
             pool: crate::SqlitePoolConfig::default(),
             incremental_verification: false,
         },
-        receipt_trust(),
-    ).map(with_test_keys)?;
+        store_trust(),
+    )
+    .map(with_test_keys)?;
     assert!(!store.incremental_verification_enabled());
 
     // Corrupt a claim-log projection row. The cheap snapshot never inspects
@@ -1345,7 +1397,7 @@ fn reseed_runs_full_verification_in_non_incremental_mode() -> Result<(), Box<dyn
 fn writer_routed_write_increments_accepted_total() -> Result<(), Box<dyn std::error::Error>> {
     let (_path_dir, path) = temp_sqlite_path("chio-writer-routed-accepted");
     let keypair = receipt_test_keypair();
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
 
     // A parent tool receipt first (Append path, also increments accepted_total);
     // capture the baseline AFTER it so the child's writer-routed write is the only
@@ -1382,7 +1434,7 @@ fn writer_routed_write_outcome_updates_committed_and_failed(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let (_path_dir, path) = temp_sqlite_path("chio-writer-routed-outcome");
     let keypair = receipt_test_keypair();
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
 
     // Parent tool receipt (Append path) so the child below has a lineage anchor;
     // capture the baseline AFTER it so only the writer-routed writes are measured.
@@ -1442,7 +1494,7 @@ fn writer_routed_write_outcome_updates_committed_and_failed(
 fn seq_unchanged_recheck_catches_projection_tamper() -> Result<(), Box<dyn std::error::Error>> {
     let (_path_dir, path) = temp_sqlite_path("chio-seq-unchanged-projection-tamper");
     let keypair = receipt_test_keypair();
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
     for i in 0..3 {
         let receipt =
             sample_receipt_with_keypair(&format!("rcpt-seq-tamper-{i}"), (i + 1) as u64, &keypair);
@@ -1456,7 +1508,12 @@ fn seq_unchanged_recheck_catches_projection_tamper() -> Result<(), Box<dyn std::
     assert_eq!(head.checkpoint_seq(), 1);
 
     // A clean recheck (seq unchanged, projections intact) still passes.
-    verify_head_against_latest_checkpoint(&connection, &mut head, test_trusted(), &test_checkpoints())?;
+    verify_head_against_latest_checkpoint(
+        &connection,
+        &mut head,
+        test_trusted(),
+        &test_checkpoints(),
+    )?;
     assert_eq!(head.checkpoint_seq(), 1);
 
     // Tamper the latest checkpoint's tree-head projection row WITHOUT changing
@@ -1469,9 +1526,14 @@ fn seq_unchanged_recheck_catches_projection_tamper() -> Result<(), Box<dyn std::
     )?;
 
     // The seq-unchanged hot path must now reject the tampered projection.
-    let error = verify_head_against_latest_checkpoint(&connection, &mut head, test_trusted(), &test_checkpoints())
-        .err()
-        .ok_or("the seq-unchanged recheck must reject a tampered projection row")?;
+    let error = verify_head_against_latest_checkpoint(
+        &connection,
+        &mut head,
+        test_trusted(),
+        &test_checkpoints(),
+    )
+    .err()
+    .ok_or("the seq-unchanged recheck must reject a tampered projection row")?;
     assert!(
         matches!(error, ReceiptStoreError::Conflict(_)),
         "expected a fail-closed Conflict, got {error:?}"
@@ -1492,7 +1554,7 @@ fn seq_unchanged_recheck_catches_projection_tamper() -> Result<(), Box<dyn std::
 fn store_wide_append_failure_poisons_the_head() -> Result<(), Box<dyn std::error::Error>> {
     let (temp_dir, path) = temp_db("chio-store-wide-poison")?;
     let keypair = receipt_test_keypair();
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
     // Three real receipts -> claim-log entries 1..=3.
     for i in 0..3 {
         let receipt =
@@ -1540,22 +1602,21 @@ fn store_wide_append_failure_poisons_the_head() -> Result<(), Box<dyn std::error
         response,
     }];
 
-    let flush_error =
-        commit_receipt_batch_with_completions(
-            &store.pool,
-            &mut head_state,
-            ReceiptWriterQualification {
-                trust: &store.receipt_trust,
-                incremental_verification: true,
-                rollback_anchor: None,
-                sink_qualification: None,
-                checkpoint_keys: &store.checkpoint_signer_keys,
-            },
-            requests,
-            &health,
-            Vec::new(),
-            Vec::new(),
-        );
+    let flush_error = commit_receipt_batch_with_completions(
+        &store.pool,
+        &mut head_state,
+        ReceiptWriterQualification {
+            trust: &store.receipt_trust,
+            incremental_verification: true,
+            rollback_anchor: None,
+            sink_qualification: None,
+            checkpoint_keys: &store.checkpoint_signer_keys,
+        },
+        requests,
+        &health,
+        Vec::new(),
+        Vec::new(),
+    );
 
     assert!(
         flush_error.is_some(),

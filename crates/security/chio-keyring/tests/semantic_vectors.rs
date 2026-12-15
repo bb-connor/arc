@@ -103,34 +103,38 @@ impl DeterministicKeys {
         let new_artifact = keypair(3);
         let witnesses = [20, 21, 22].map(|seed| role_signer(AuthorityRole::KeyLogWitness, seed));
         let artifact_time = role_signer(AuthorityRole::KeyLogTimeAnchor, 70);
-        let policy = chio_keyring::test_support::enrolled_genesis_policy(KeyLogPolicyConfig {
-            role: LOG_ROLE,
-            cold_root: cold_root(),
-            log_id: LogId::new("log.enterprise.receipt").test_unwrap(),
-            authority_id: AuthorityId::new("authority.enterprise.receipt").test_unwrap(),
-            bootstrap_key: bootstrap.public_key(),
-            operator_key: operator.public_key().test_unwrap(),
-            witness_roster_id: WitnessRosterId::new("roster.enterprise.receipt.v1").test_unwrap(),
-            witness_keys: BTreeMap::from([
-                (
-                    WitnessId::new("witness.a").test_unwrap(),
-                    witnesses[0].public_key().test_unwrap(),
-                ),
-                (
-                    WitnessId::new("witness.b").test_unwrap(),
-                    witnesses[1].public_key().test_unwrap(),
-                ),
-                (
-                    WitnessId::new("witness.c").test_unwrap(),
-                    witnesses[2].public_key().test_unwrap(),
-                ),
-            ]),
-            recovery_policy_id: RecoveryPolicyId::new("recovery.enterprise.receipt.v1")
-                .test_unwrap(),
-            recovery_keys: BTreeMap::new(),
-            recovery_threshold: 0,
-            max_checkpoint_future_skew: 100,
-        }, &mut genesis_body(&old_artifact))
+        let policy = chio_keyring::test_support::enrolled_genesis_policy(
+            KeyLogPolicyConfig {
+                role: LOG_ROLE,
+                cold_root: cold_root(),
+                log_id: LogId::new("log.enterprise.receipt").test_unwrap(),
+                authority_id: AuthorityId::new("authority.enterprise.receipt").test_unwrap(),
+                bootstrap_key: bootstrap.public_key(),
+                operator_key: operator.public_key().test_unwrap(),
+                witness_roster_id: WitnessRosterId::new("roster.enterprise.receipt.v1")
+                    .test_unwrap(),
+                witness_keys: BTreeMap::from([
+                    (
+                        WitnessId::new("witness.a").test_unwrap(),
+                        witnesses[0].public_key().test_unwrap(),
+                    ),
+                    (
+                        WitnessId::new("witness.b").test_unwrap(),
+                        witnesses[1].public_key().test_unwrap(),
+                    ),
+                    (
+                        WitnessId::new("witness.c").test_unwrap(),
+                        witnesses[2].public_key().test_unwrap(),
+                    ),
+                ]),
+                recovery_policy_id: RecoveryPolicyId::new("recovery.enterprise.receipt.v1")
+                    .test_unwrap(),
+                recovery_keys: BTreeMap::new(),
+                recovery_threshold: 0,
+                max_checkpoint_future_skew: 100,
+            },
+            &mut genesis_body(&old_artifact),
+        )
         .test_unwrap()
         .with_artifact_time_roots(BTreeMap::from([(
             AnchorId::new("timestamp.enterprise.receipt.v1").test_unwrap(),

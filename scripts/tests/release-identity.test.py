@@ -224,7 +224,7 @@ class ReleaseIdentityControls(unittest.TestCase):
                 shutil.copyfile(source, retained)
             elif retained.exists():
                 retained.unlink()
-        document = (ROOT / "docs/install/VERIFY.md").read_text()
+        document = (ROOT / "docs/start-here/install/VERIFY.md").read_text()
         match = re.search(
             r"<!-- release-verification-command -->\s*```bash\n(.*?)\n```",
             document,
@@ -245,8 +245,11 @@ class ReleaseIdentityControls(unittest.TestCase):
         )
 
     def test_documentation_uses_one_explicit_repository_and_exact_identity(self):
-        for name in ("VERIFY", "PUBLISHING"):
-            document = (ROOT / f"docs/install/{name}.md").read_text()
+        for path in (
+            "docs/start-here/install/VERIFY.md",
+            "docs/internal/release/PUBLISHING.md",
+        ):
+            document = (ROOT / path).read_text()
             self.assertNotRegex(
                 document,
                 r"backbay-industries|backbay-labs/chio|<owner>|certificate-identity-regexp",
@@ -256,7 +259,7 @@ class ReleaseIdentityControls(unittest.TestCase):
     def test_active_install_examples_use_canonical_repository_and_verify_before_extraction(
         self,
     ):
-        for path in (ROOT / "docs/install").glob("*.md"):
+        for path in (ROOT / "docs/start-here/install").glob("*.md"):
             for example in re.findall(
                 r"```[^\n]*\n(.*?)\n```", path.read_text(), re.DOTALL
             ):
@@ -265,7 +268,7 @@ class ReleaseIdentityControls(unittest.TestCase):
                     r"backbay-labs/chio|backbay-industries|<owner>/chio",
                     str(path),
                 )
-        distribution = (ROOT / "docs/install/BINARY_DISTRIBUTION.md").read_text()
+        distribution = (ROOT / "docs/start-here/install/BINARY_DISTRIBUTION.md").read_text()
         example = next(
             block
             for block in re.findall(r"```bash\n(.*?)\n```", distribution, re.DOTALL)
@@ -279,8 +282,12 @@ class ReleaseIdentityControls(unittest.TestCase):
     def test_every_active_verification_example_checks_the_certificate_source_commit(
         self,
     ):
-        for document_name in ("VERIFY", "PUBLISHING", "BINARY_DISTRIBUTION"):
-            document = (ROOT / f"docs/install/{document_name}.md").read_text()
+        for document_path in (
+            "docs/start-here/install/VERIFY.md",
+            "docs/internal/release/PUBLISHING.md",
+            "docs/start-here/install/BINARY_DISTRIBUTION.md",
+        ):
+            document = (ROOT / document_path).read_text()
             for index, block in enumerate(
                 re.findall(r"```bash\n(.*?)\n```", document, re.DOTALL)
             ):

@@ -39,7 +39,9 @@ use chio_core::receipt::body::{ChioReceipt, ChioReceiptBody};
 use chio_core::receipt::checkpoint::{KernelCheckpoint, ReceiptInclusionProof};
 use chio_core::receipt::decision::{Decision, ToolCallAction};
 use chio_core::receipt::kinds::TrustLevel;
-use chio_core::receipt::lineage::{ReceiptLineageRelationKind, SignedBodyRef, SignedExportEnvelope};
+use chio_core::receipt::lineage::{
+    ReceiptLineageRelationKind, SignedBodyRef, SignedExportEnvelope,
+};
 use chio_core::receipt::metadata::{
     DeliveryContract, DeliveryResult, FindingDelivery, FindingDeliverySettlementMode,
     FindingMediaTypeCheck, FindingRecovery, FindingTransformProfile,
@@ -51,22 +53,22 @@ use chio_core::AnchorInclusionProof;
 use chio_finding::{
     compute_admission_id, compute_allocation_id, compute_authorization_id, compute_finding_id,
     compute_profile_id, compute_terms_id, derive_finding_recovery_id, derive_purchase_key,
-    sign_finding, verify_finding, verify_signed_failed_delivery,
-    verify_signed_purchase_record, Finding, FindingAdmission, FindingAuthorityKeyPolicy,
-    FindingAuthorityStatus, FindingBackingRequirement, FindingBondBacking,
-    FindingBondClass, FindingChallengeBondLimit, FindingChallengeVerifierProfile,
-    FindingCheckpointLogPolicy, FindingClaimedVerdict, FindingCollateralVault, FindingDescriptor,
-    FindingEvidenceClass, FindingFacetKind, FindingFeeEvent, FindingFeeTerminalBinding,
-    FindingGuaranteeClass, FindingMarketTerms, FindingOutcomeClass, FindingPayee,
-    FindingPoolBinding, FindingPredicate, FindingPurchaseContext, FindingReceiptRole,
-    FindingReceiptSignerRole, FindingRecipeEnvironment, FindingRecipePhase, FindingRecipePhaseKind,
-    FindingRecoveryContext, FindingReplayRecipeInput, FindingResourceCaps,
-    FindingSellerAuthorization, SignedFindingAdmission, SignedFindingAuthorityStatus,
-    SignedFindingBondBacking, SignedFindingChallengeVerifierProfile, SignedFindingMarketTerms,
-    SignedFindingSellerAuthorization, SignedFindingVerifierReport, FINDING_ADMISSION_SCHEMA_V1,
-    FINDING_AUTHORITY_STATUS_SCHEMA_V1, FINDING_BOND_BACKING_SCHEMA_V1,
-    FINDING_CHALLENGE_VERIFIER_PROFILE_SCHEMA_V1, FINDING_MARKET_TERMS_SCHEMA_V1,
-    FINDING_RECOVERY_CONTEXT_SCHEMA_V1, FINDING_REPLAY_RECIPE_INPUT_SCHEMA_V1, FINDING_SCHEMA_V1,
+    sign_finding, verify_finding, verify_signed_failed_delivery, verify_signed_purchase_record,
+    Finding, FindingAdmission, FindingAuthorityKeyPolicy, FindingAuthorityStatus,
+    FindingBackingRequirement, FindingBondBacking, FindingBondClass, FindingChallengeBondLimit,
+    FindingChallengeVerifierProfile, FindingCheckpointLogPolicy, FindingClaimedVerdict,
+    FindingCollateralVault, FindingDescriptor, FindingEvidenceClass, FindingFacetKind,
+    FindingFeeEvent, FindingFeeTerminalBinding, FindingGuaranteeClass, FindingMarketTerms,
+    FindingOutcomeClass, FindingPayee, FindingPoolBinding, FindingPredicate,
+    FindingPurchaseContext, FindingReceiptRole, FindingReceiptSignerRole, FindingRecipeEnvironment,
+    FindingRecipePhase, FindingRecipePhaseKind, FindingRecoveryContext, FindingReplayRecipeInput,
+    FindingResourceCaps, FindingSellerAuthorization, SignedFindingAdmission,
+    SignedFindingAuthorityStatus, SignedFindingBondBacking, SignedFindingChallengeVerifierProfile,
+    SignedFindingMarketTerms, SignedFindingSellerAuthorization, SignedFindingVerifierReport,
+    FINDING_ADMISSION_SCHEMA_V1, FINDING_AUTHORITY_STATUS_SCHEMA_V1,
+    FINDING_BOND_BACKING_SCHEMA_V1, FINDING_CHALLENGE_VERIFIER_PROFILE_SCHEMA_V1,
+    FINDING_MARKET_TERMS_SCHEMA_V1, FINDING_RECOVERY_CONTEXT_SCHEMA_V1,
+    FINDING_REPLAY_RECIPE_INPUT_SCHEMA_V1, FINDING_SCHEMA_V1,
     FINDING_SELLER_AUTHORIZATION_KEY_EPOCH_V1, FINDING_SELLER_AUTHORIZATION_SCHEMA_V1,
     PURCHASE_CONTEXT_SCHEMA,
 };
@@ -75,21 +77,23 @@ use chio_http_serve::{apply_server_hygiene, ServeHygieneConfig};
 use chio_kernel::finding_purchase::{
     FindingPoolFunding, FINDING_PURCHASE_CONTEXT_KEY, FINDING_STATUS_PROOF_CONTEXT_KEY,
 };
-use chio_kernel::test_support::RetainedTestOrigins;
 use chio_kernel::finding_recovery::FINDING_RECOVERY_CONTEXT_ARGUMENT;
+use chio_kernel::test_support::RetainedTestOrigins;
 use chio_kernel::{
-    AuthorityProfile, ChioKernel, KernelAuthorities, KernelAuthoritiesSpec, KernelConfig, KernelError, NestedFlowBridge, PaymentAdapter, PaymentAuthorization,
-    PaymentAuthorizationState, PaymentAuthorizeRequest, PaymentError, PaymentRailMode,
-    PaymentResult, RailSettlementStatus, ToolCallOutput, ToolCallRequest, ToolCallResponse,
-    ToolServerConnection, Verdict, DEFAULT_CHECKPOINT_BATCH_SIZE, DEFAULT_MAX_STREAM_DURATION_SECS,
+    AuthorityProfile, ChioKernel, KernelAuthorities, KernelAuthoritiesSpec, KernelConfig,
+    KernelError, NestedFlowBridge, PaymentAdapter, PaymentAuthorization, PaymentAuthorizationState,
+    PaymentAuthorizeRequest, PaymentError, PaymentRailMode, PaymentResult, RailSettlementStatus,
+    ToolCallOutput, ToolCallRequest, ToolCallResponse, ToolServerConnection, Verdict,
+    DEFAULT_CHECKPOINT_BATCH_SIZE, DEFAULT_MAX_STREAM_DURATION_SECS,
     DEFAULT_MAX_STREAM_TOTAL_BYTES,
 };
-use chio_kernel_core::evidence_verify::{build_inclusion_proof, checkpoint_log_id, CheckpointSigner};
+use chio_kernel_core::evidence_verify::{
+    build_inclusion_proof, checkpoint_log_id, CheckpointSigner,
+};
 use chio_open_market::bidding::{
     BidMintContext, BidRequest, RequestedScope, ReservationReceipt, SellerCapabilityBinding,
-    SignedAcceptedBid,
-    SignedAskResponse, SignedBidRequest, SignedReservationReceipt, VerifiedReservationReceipt,
-    BID_REQUEST_SCHEMA, RESERVATION_RECEIPT_SCHEMA,
+    SignedAcceptedBid, SignedAskResponse, SignedBidRequest, SignedReservationReceipt,
+    VerifiedReservationReceipt, BID_REQUEST_SCHEMA, RESERVATION_RECEIPT_SCHEMA,
 };
 use chio_open_market::fee_schedule::{
     build_open_market_fee_schedule_artifact, OpenMarketBondClass, OpenMarketBondRequirement,
@@ -153,6 +157,7 @@ use public_route_support::{
 include!("finding_wedge_purchase_e2e_tests/listing_authority_regressions.rs");
 use tower::ServiceExt;
 
+use crate::test_keys::{key_id, keypair, pins, public_key, role_signer, shared_role_signer};
 use crate::trust_control::finding_challenge_coordinator::FindingAuthorityStatusResolver;
 use crate::trust_control::finding_purchase_coordinator::{
     derive_reservation_id, CoordinatorPurchaseAuthorityStatus, CoordinatorReservationReader,
@@ -174,7 +179,6 @@ use crate::trust_control::finding_reveal_server::{
     FindingRevealServer, SealedFindingPayload, READ_FINDING_TOOL,
 };
 use crate::trust_control::finding_status_verifier::MarketFindingStatusVerifier;
-use crate::test_keys::{key_id, keypair, pins, public_key, role_signer, shared_role_signer};
 
 type AnyError = Box<dyn std::error::Error>;
 type TestResult = Result<(), AnyError>;
@@ -1208,7 +1212,10 @@ fn listing_body(owner: KeyId, finding: &Finding) -> Result<GenericListingArtifac
 }
 
 /// A listing `operator` signs under `Subject`, claiming itself as owner.
-fn build_listing(operator: &RoleSigner, finding: &Finding) -> Result<SignedGenericListing, AnyError> {
+fn build_listing(
+    operator: &RoleSigner,
+    finding: &Finding,
+) -> Result<SignedGenericListing, AnyError> {
     Ok(SignedGenericListing::sign(
         listing_body(operator.public_key()?.id(), finding)?,
         operator,
@@ -1439,7 +1446,8 @@ impl MarketWeb {
             case.finding_media_type,
         )?;
         let raw_finding = canonical_string(&finding)?;
-        let artifact_ref = verify_finding(&finding, &issuer.public_key().id(), &*market_role_keys())?;
+        let artifact_ref =
+            verify_finding(&finding, &issuer.public_key().id(), &*market_role_keys())?;
 
         let schedule = build_schedule(&role_signer(39, AuthorityRole::OperatorConfig))?;
         let schedule_ref = schedule.body_ref()?;
@@ -3265,7 +3273,10 @@ async fn cognition_market_live_purchase_route_exit() -> TestResult {
         .body
         .clone();
     forged_body.recorded_at = forged_body.recorded_at.saturating_sub(1);
-    forged.purchase_record = Some(SignedExportEnvelope::sign(forged_body, &role_signer(PURCHASE_SEED, AuthorityRole::Subject))?);
+    forged.purchase_record = Some(SignedExportEnvelope::sign(
+        forged_body,
+        &role_signer(PURCHASE_SEED, AuthorityRole::Subject),
+    )?);
     state.finding_purchase_executor = Some(Arc::new(FixedTerminalExecutor {
         authority,
         result: forged,
@@ -3541,13 +3552,14 @@ const BUYER_KERNEL_SEED: u8 = 41;
 fn buyer_receipt_store(
     path: &std::path::Path,
 ) -> Result<chio_store_sqlite::SqliteReceiptStore, AnyError> {
-    Ok(
-        chio_store_sqlite::SqliteReceiptStore::open(path, kernel_receipt_trust()?)?
+    Ok(chio_store_sqlite::SqliteReceiptStore::open(
+        path,
+        chio_store_sqlite::ReceiptStoreTrust::new(kernel_receipt_trust()?)
             .with_checkpoint_signer_keys(Arc::new(pins(&[(
                 AuthorityRole::Checkpoint,
                 KERNEL_CHECKPOINT_SEED,
             )]))),
-    )
+    )?)
 }
 
 /// Receipt trust over the seller kernel's and the buyer kernel's enrolled
@@ -3559,7 +3571,10 @@ fn kernel_receipt_trust() -> Result<chio_kernel::receipt_store::ReceiptTrustSour
     ]);
     Ok(chio_kernel::receipt_store::ReceiptTrustSource::fixed(
         chio_kernel::receipt_store::TrustedKernelKeys::new(
-            [public_key(KERNEL_RECEIPT_SEED), public_key(BUYER_KERNEL_SEED)],
+            [
+                public_key(KERNEL_RECEIPT_SEED),
+                public_key(BUYER_KERNEL_SEED),
+            ],
             &receipt_pins,
         )?,
     ))
@@ -3687,7 +3702,8 @@ fn buyer_memory_write(
     let statement = store
         .load_receipt_lineage_statement(&write.receipt.id)?
         .ok_or_else(|| missing("kernel-persisted Finding memory lineage statement"))?;
-    assert!(statement.verify_integrity_embedded_key()?);
+    // The buyer kernel signs its lineage statements under its Receipt key.
+    assert!(statement.verify_signature(&public_key(BUYER_KERNEL_SEED))?);
     let links = store.list_receipt_lineage_statement_links(&write.receipt.id)?;
     let link = links
         .first()
@@ -3806,7 +3822,11 @@ async fn wedge_purchase_digest_mismatch_denies_and_releases() -> TestResult {
     let (checkpoint, inclusion_proof) = denial_checkpoint(&response.receipt)?;
     let checkpoint_now = now.max(checkpoint.body.issued_at);
     let future_time = checkpoint_now.saturating_add(1);
-    let future_checkpoint = checkpoint_at(checkpoint.clone(), future_time, &keypair(KERNEL_CHECKPOINT_SEED))?;
+    let future_checkpoint = checkpoint_at(
+        checkpoint.clone(),
+        future_time,
+        &keypair(KERNEL_CHECKPOINT_SEED),
+    )?;
     assert!(matches!(
         lane.coordinator.finalize_denial(
             &lane.purchase.handshake.reservation_id,
@@ -3843,7 +3863,11 @@ async fn wedge_purchase_digest_mismatch_denies_and_releases() -> TestResult {
         &inclusion_proof,
         checkpoint_now,
     )?;
-    verify_signed_failed_delivery(&failed, &key_id(FAILED_DELIVERY_SEED), market_role_keys().as_ref())?;
+    verify_signed_failed_delivery(
+        &failed,
+        &key_id(FAILED_DELIVERY_SEED),
+        market_role_keys().as_ref(),
+    )?;
     assert!(!failed.body.payout_eligible);
     assert_eq!(failed.body.realized_spend_units, 0);
     assert_eq!(
@@ -4279,18 +4303,16 @@ async fn wedge_purchase_recovery_grant_redelivers_without_charging() -> TestResu
     // An out-of-scope request denies before any budget or payment
     // mutation, so it yields a Deny receipt without disturbing the
     // one-shot purchase grant under test.
-    let denied =
-        lane
-            .evaluate(&reveal_request(&RevealRequestInputs {
-                authority: &lane.authority,
-                request_id: "wedge-recovery-denied-1",
-                capability: &lane.purchase.capability,
-                buyer: &lane.buyer,
-                finding_id: &"f".repeat(64),
-                context_b64: Some(&lane.purchase.context_b64),
-                status_proof_b64: None,
-                nonce: "nonce-recovery-denied-1",
-            })?)?;
+    let denied = lane.evaluate(&reveal_request(&RevealRequestInputs {
+        authority: &lane.authority,
+        request_id: "wedge-recovery-denied-1",
+        capability: &lane.purchase.capability,
+        buyer: &lane.buyer,
+        finding_id: &"f".repeat(64),
+        context_b64: Some(&lane.purchase.context_b64),
+        status_proof_b64: None,
+        nonce: "nonce-recovery-denied-1",
+    })?)?;
     assert_eq!(denied.verdict, Verdict::Deny, "{:?}", denied.reason);
 
     let response = lane.reveal_with_status(
@@ -4440,12 +4462,7 @@ async fn wedge_purchase_recovery_grant_redelivers_without_charging() -> TestResu
         "nonce-legacy-recovery-1",
     )?);
     legacy_request.arguments = legacy_arguments;
-    assert_eq!(
-        lane
-            .evaluate(&legacy_request)?
-            .verdict,
-        Verdict::Deny
-    );
+    assert_eq!(lane.evaluate(&legacy_request)?.verdict, Verdict::Deny);
 
     let self_minted = mint_verified_finding_recovery_grant(
         &verified,
@@ -4456,18 +4473,17 @@ async fn wedge_purchase_recovery_grant_redelivers_without_charging() -> TestResu
         now.saturating_add(3_600),
     )?;
     assert_eq!(
-        lane
-            .evaluate(&finding_recovery_request(
-                &lane.authority,
-                "wedge-self-minted-recovery-1",
-                &self_minted,
-                &lane.buyer,
-                &finding_id,
-                recovery_context_b64,
-                Some(&live_status_proof_b64),
-                "nonce-self-minted-recovery-1",
-            )?)?
-            .verdict,
+        lane.evaluate(&finding_recovery_request(
+            &lane.authority,
+            "wedge-self-minted-recovery-1",
+            &self_minted,
+            &lane.buyer,
+            &finding_id,
+            recovery_context_b64,
+            Some(&live_status_proof_b64),
+            "nonce-self-minted-recovery-1",
+        )?)?
+        .verdict,
         Verdict::Deny,
     );
 
@@ -4884,9 +4900,11 @@ async fn wedge_purchase_accept_refuses_while_purchase_evidence_is_held() -> Test
     assert!(
         matches!(
             refused,
-            Err(chio_open_market::finding_admission::FindingAdmissionError::Bidding(
-                chio_open_market::bidding::BiddingError::PurchaseEvidenceUnavailable
-            ))
+            Err(
+                chio_open_market::finding_admission::FindingAdmissionError::Bidding(
+                    chio_open_market::bidding::BiddingError::PurchaseEvidenceUnavailable
+                )
+            )
         ),
         "accept must refuse while S-3 purchase evidence is held: {refused:?}"
     );
@@ -5025,11 +5043,10 @@ async fn wedge_purchase_reserve_refuses_an_unverified_venue_admission() -> TestR
     let now = unix_timestamp_now().unwrap_or_else(|error| panic!("trusted fixture clock: {error}"));
 
     // The same body, signed by a key that is not the venue authority.
-    let forged: SignedFindingAdmission =
-        SignedExportEnvelope::sign(
-            fixture.deployment.web.admission.body.clone(),
-            &role_signer(9, AuthorityRole::Subject),
-        )?;
+    let forged: SignedFindingAdmission = SignedExportEnvelope::sign(
+        fixture.deployment.web.admission.body.clone(),
+        &role_signer(9, AuthorityRole::Subject),
+    )?;
     assert!(matches!(
         fixture.reserve_with(&forged, now),
         Err(PurchaseCoordinatorError::AdmissionEnvelope(_))
@@ -6041,8 +6058,11 @@ async fn wedge_purchase_superseded_admission_stops_transacting() -> TestResult {
         RESERVATION_TTL_SECS,
         now,
     )?;
-    let verified =
-        VerifiedReservationReceipt::from_signed(&reservation_receipt, &key_id(RESERVATION_SEED), market_role_keys().as_ref())?;
+    let verified = VerifiedReservationReceipt::from_signed(
+        &reservation_receipt,
+        &key_id(RESERVATION_SEED),
+        market_role_keys().as_ref(),
+    )?;
     let accepted = accept_finding_purchase(
         &exchange.ask,
         &verified,

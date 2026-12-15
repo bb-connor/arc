@@ -38,7 +38,8 @@ impl Fixture {
 
     fn assert_denied(&self, issued_at: u64, now: u64) {
         assert!(matches!(
-            self.source.check_issuer_lifecycle(&self.issuer, issued_at, now),
+            self.source
+                .check_issuer_lifecycle(&self.issuer, issued_at, now),
             Err(KernelError::UntrustedIssuer)
         ));
     }

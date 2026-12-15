@@ -14,9 +14,9 @@ use super::{
     check_passport_revocation, check_presented_passport_revocation,
     passport_revocation_oracle_path, revoke_passport_status,
 };
+use crate::passport_verifier::test_fixtures::fixture_issuer_keys;
 use crate::passport_verifier::test_fixtures::passport_from_issuers;
 use crate::passport_verifier::{PassportStatusRegistry, RegistryUpdateError};
-use crate::passport_verifier::test_fixtures::fixture_issuer_keys;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 type Fallible<T> = Result<T, Box<dyn std::error::Error>>;

@@ -7,17 +7,17 @@
 use chio_test_support::prelude::*;
 use chio_test_support::stack::on_big_stack;
 
+use chio_core_types::crypto::SignedSealDelegation;
 use chio_core_types::crypto::{SealKeyClass, RELEASE_SEAL_SCOPES};
 use chio_core_types::{AuthorityRole, CanonicalBytes};
 use chio_keyring::test_support::{
-    delegate_seal_key, revoke_seal_key, seal_key_log_head, seal_statement, TestKeyLog,
-    TestSealKey, TestSealedHistory,
+    delegate_seal_key, revoke_seal_key, seal_key_log_head, seal_statement, TestKeyLog, TestSealKey,
+    TestSealedHistory,
 };
 use chio_keyring::{
     KeyLogLeafKind, KeyringError, LogId, LogPosition, Result, SealedKeyLog, SealedKeyLogHead,
     SignedKeyLogCheckpoint,
 };
-use chio_core_types::crypto::SignedSealDelegation;
 
 /// A log of genesis and three quorum leaves: the head is at position 4.
 fn log() -> TestKeyLog {
@@ -60,7 +60,13 @@ fn verify_with(
     delegation: &SignedSealDelegation,
     revocations: &[SignedSealDelegation],
 ) -> Result<SealedKeyLog> {
-    verify(log, &sealed.checkpoints, &sealed.head, delegation, revocations)
+    verify(
+        log,
+        &sealed.checkpoints,
+        &sealed.head,
+        delegation,
+        revocations,
+    )
 }
 
 fn rejected(result: Result<SealedKeyLog>, reason: &str) {
@@ -80,11 +86,17 @@ fn delegated_seal_over_a_witnessed_head_verifies() {
         assert_eq!(sealed.seal_key_id(), log.seal_key().public_key().id());
         assert_eq!(sealed.leaf_count(), 4);
         assert_eq!(sealed.leaf_kind(0), Some(KeyLogLeafKind::KeyEvent));
-        assert_eq!(sealed.leaf_kind(3), Some(KeyLogLeafKind::QuorumCompletedSlot));
+        assert_eq!(
+            sealed.leaf_kind(3),
+            Some(KeyLogLeafKind::QuorumCompletedSlot)
+        );
         assert_eq!(sealed.leaf_kind(4), None);
         assert_eq!(sealed.quorum_body(0), None);
         assert_eq!(sealed.quorum_body(1), Some(&br#"{"leaf":"roster"}"#[..]));
-        assert_eq!(sealed.prefix_root(4).test_unwrap(), sealed.head().body.root_hash);
+        assert_eq!(
+            sealed.prefix_root(4).test_unwrap(),
+            sealed.head().body.root_hash
+        );
         assert!(sealed.prefix_root(5).is_err());
         assert!(sealed.prefix_root(0).is_err());
         let history = log.sealed_history().test_unwrap();
@@ -93,10 +105,7 @@ fn delegated_seal_over_a_witnessed_head_verifies() {
             history.delegation.body.digest().test_unwrap()
         );
         // The view is a pure function of what it verified.
-        assert_eq!(
-            log.seal().test_unwrap().snapshot_id(),
-            sealed.snapshot_id()
-        );
+        assert_eq!(log.seal().test_unwrap().snapshot_id(), sealed.snapshot_id());
     });
 }
 
@@ -153,8 +162,8 @@ fn seal_key_revoked_at_or_before_the_head_is_refused() {
         let log = log();
         let sealed = log.sealed_history().test_unwrap();
         let grant = &sealed.delegation;
-        let after = revoke_seal_key(log.cold_root(), grant, LogPosition::from_tree_size(5))
-            .test_unwrap();
+        let after =
+            revoke_seal_key(log.cold_root(), grant, LogPosition::from_tree_size(5)).test_unwrap();
         verify_with(&log, &sealed, grant, &[after]).test_unwrap();
         for revoked_at in [4, 2] {
             let revoke = revoke_seal_key(
@@ -190,8 +199,8 @@ fn revocation_must_name_the_grant_and_come_from_the_cold_root() {
             "revocation does not name this delegation",
         );
         let other_root = TestSealKey::from_seed(0x52).test_unwrap();
-        let forged = revoke_seal_key(&other_root, grant, LogPosition::from_tree_size(9))
-            .test_unwrap();
+        let forged =
+            revoke_seal_key(&other_root, grant, LogPosition::from_tree_size(9)).test_unwrap();
         rejected(
             verify_with(&log, &sealed, grant, &[forged]),
             "revocation is not sealed by the cold root",
@@ -209,7 +218,13 @@ fn seal_by_another_key_is_refused() {
         // The head names the other key, which the cold root never delegated.
         let undelegated = seal_key_log_head(&other, head).test_unwrap();
         rejected(
-            verify(&log, &sealed.checkpoints, &undelegated, &sealed.delegation, &[]),
+            verify(
+                &log,
+                &sealed.checkpoints,
+                &undelegated,
+                &sealed.delegation,
+                &[],
+            ),
             "seal key is not the delegated key",
         );
         // The head names the delegated key but the other key sealed it.
@@ -218,7 +233,13 @@ fn seal_by_another_key_is_refused() {
             ..undelegated
         };
         rejected(
-            verify(&log, &sealed.checkpoints, &mislabelled, &sealed.delegation, &[]),
+            verify(
+                &log,
+                &sealed.checkpoints,
+                &mislabelled,
+                &sealed.delegation,
+                &[],
+            ),
             "seal does not verify under the delegated key",
         );
     });
@@ -246,7 +267,13 @@ fn tampered_checkpoint_or_seal_is_refused() {
         let mut other_hash = sealed.head.clone();
         other_hash.checkpoint_hash = sealed.checkpoints[0].checkpoint_hash().test_unwrap();
         rejected(
-            verify(&log, &sealed.checkpoints, &other_hash, &sealed.delegation, &[]),
+            verify(
+                &log,
+                &sealed.checkpoints,
+                &other_hash,
+                &sealed.delegation,
+                &[],
+            ),
             "seal names another checkpoint",
         );
         let mut beyond = sealed.head.clone();
@@ -268,7 +295,13 @@ fn tampered_checkpoint_or_seal_is_refused() {
             ..sealed.head.clone()
         };
         rejected(
-            verify(&log, &sealed.checkpoints, &wrong_bytes, &sealed.delegation, &[]),
+            verify(
+                &log,
+                &sealed.checkpoints,
+                &wrong_bytes,
+                &sealed.delegation,
+                &[],
+            ),
             "seal does not verify under the delegated key",
         );
     });

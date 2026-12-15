@@ -4,6 +4,7 @@ mod common;
 
 use std::collections::BTreeMap;
 
+use chio_guard_registry::wire::OciDescriptor;
 use chio_guard_registry::{
     GuardArtifactConfig, GuardPublishArtifact, GuardPublishArtifactInput, GuardRegistryError,
     GUARD_ARTIFACT_MEDIA_TYPE, GUARD_CONFIG_MEDIA_TYPE, GUARD_CONFIG_SCHEMA_VERSION,
@@ -12,7 +13,6 @@ use chio_guard_registry::{
     GUARD_WIT_LAYER_MEDIA_TYPE, GUARD_WIT_LAYER_ROLE, GUARD_WIT_WORLD, GUARD_WIT_WORLD_ANNOTATION,
 };
 use common::{Publisher, NAME, PUBLISHER_SEED, VERSION};
-use chio_guard_registry::wire::OciDescriptor;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 

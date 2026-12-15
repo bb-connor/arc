@@ -42,7 +42,7 @@ jobs:
             Reviewer: Chio maintainers.
 
             This PR only refreshes the README scoped mutation baseline from
-            `docs/fuzzing/trust-boundary-mutants-baseline.toml`. Merge
+            `docs/operations/testing/trust-boundary-mutants-baseline.toml`. Merge
             remains a maintainer action.
           commit-message: "chore(mutants): update kill-score banner"
           team-reviewers: chio-maintainers

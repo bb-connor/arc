@@ -343,7 +343,11 @@ mod tests {
     fn retired_transit_flags_are_unknown() -> Result<(), ChioPackageError> {
         let argv0 = "generate-chio-three-vendor-fixtures".to_string();
         for args in [
-            vec!["--sign-transit-policy", "transit-policy-body.json", "out.json"],
+            vec![
+                "--sign-transit-policy",
+                "transit-policy-body.json",
+                "out.json",
+            ],
             vec!["--relay-directory-out-dir", "relay"],
         ] {
             let args = std::iter::once(argv0.clone())

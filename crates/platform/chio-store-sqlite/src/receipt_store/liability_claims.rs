@@ -903,7 +903,8 @@ impl SqliteReceiptStore {
 
         for row in rows {
             let raw_json = row?;
-            let claim: SignedLiabilityClaimPackage = decode_verified_signed_export(&raw_json, export_keys.as_ref())?;
+            let claim: SignedLiabilityClaimPackage =
+                decode_verified_signed_export(&raw_json, export_keys.as_ref())?;
             if !liability_claim_workflow_matches_query(&claim, &normalized) {
                 continue;
             }
@@ -1048,7 +1049,9 @@ impl SqliteReceiptStore {
                         |raw_json| -> Result<
                             SignedLiabilityClaimSettlementInstruction,
                             ReceiptStoreError,
-                        > { decode_verified_signed_export(&raw_json, export_keys.as_ref()) },
+                        > {
+                            decode_verified_signed_export(&raw_json, export_keys.as_ref())
+                        },
                     )
                     .transpose()?;
             if settlement_instruction.is_some() {

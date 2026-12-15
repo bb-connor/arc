@@ -653,17 +653,23 @@ pub(crate) mod tests {
         )
     }
 
-    /// Pin the fixture issuer and checkpoint keys on an opened store.
-    pub(crate) fn with_evidence_keys(store: SqliteReceiptStore) -> SqliteReceiptStore {
-        store
-            .with_export_signer_keys(evidence_issuer_keys())
+    /// The fixture receipt trust with its checkpoint pins, for opening a store.
+    pub(crate) fn evidence_store_trust() -> crate::ReceiptStoreTrust {
+        crate::ReceiptStoreTrust::new(evidence_receipt_trust())
             .with_checkpoint_signer_keys(evidence_checkpoint_keys())
+    }
+
+    /// Pin the fixture issuer keys on a store opened under
+    /// [`evidence_store_trust`].
+    pub(crate) fn with_evidence_keys(store: SqliteReceiptStore) -> SqliteReceiptStore {
+        store.with_export_signer_keys(evidence_issuer_keys())
     }
 
     /// A receipt store under the fixture receipt, checkpoint and issuer pins.
     pub(crate) fn open_evidence_store(path: impl AsRef<Path>) -> SqliteReceiptStore {
         with_evidence_keys(
-            SqliteReceiptStore::open(path, evidence_receipt_trust()).test_unwrap("open receipt store"),
+            SqliteReceiptStore::open(path, evidence_store_trust())
+                .test_unwrap("open receipt store"),
         )
     }
 
@@ -855,9 +861,11 @@ pub(crate) mod tests {
             .live_db_size_bytes
             .is_some_and(|size| size > 0));
 
-        let transparency =
-            validate_checkpoint_transparency(&bundle.checkpoints, evidence_checkpoint_keys().as_ref())
-                .unwrap();
+        let transparency = validate_checkpoint_transparency(
+            &bundle.checkpoints,
+            evidence_checkpoint_keys().as_ref(),
+        )
+        .unwrap();
         assert_eq!(transparency.publications.len(), 1);
         assert!(transparency.witnesses.is_empty());
         assert!(transparency.equivocations.is_empty());

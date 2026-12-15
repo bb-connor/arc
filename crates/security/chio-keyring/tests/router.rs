@@ -109,33 +109,36 @@ fn ready_log(path: &Path) -> ReadyLog {
         reason: Some(EventReason::new("initial key").test_unwrap()),
         issued_at: 1_000,
     };
-    let policy = chio_keyring::test_support::enrolled_genesis_policy(KeyLogPolicyConfig {
-        role: LOG_ROLE,
-        cold_root: cold_root(),
-        log_id: log_id.clone(),
-        authority_id: authority_id.clone(),
-        bootstrap_key: bootstrap.public_key(),
-        operator_key: operator.public_key().test_unwrap(),
-        witness_roster_id: roster_id.clone(),
-        witness_keys: BTreeMap::from([
-            (
-                WitnessId::new("witness.a").test_unwrap(),
-                witness_a.public_key().test_unwrap(),
-            ),
-            (
-                WitnessId::new("witness.b").test_unwrap(),
-                witness_b.public_key().test_unwrap(),
-            ),
-            (
-                WitnessId::new("witness.c").test_unwrap(),
-                witness_c.public_key().test_unwrap(),
-            ),
-        ]),
-        recovery_policy_id: RecoveryPolicyId::new("recovery.router.v1").test_unwrap(),
-        recovery_keys: BTreeMap::new(),
-        recovery_threshold: 0,
-        max_checkpoint_future_skew: 100,
-    }, &mut genesis_body)
+    let policy = chio_keyring::test_support::enrolled_genesis_policy(
+        KeyLogPolicyConfig {
+            role: LOG_ROLE,
+            cold_root: cold_root(),
+            log_id: log_id.clone(),
+            authority_id: authority_id.clone(),
+            bootstrap_key: bootstrap.public_key(),
+            operator_key: operator.public_key().test_unwrap(),
+            witness_roster_id: roster_id.clone(),
+            witness_keys: BTreeMap::from([
+                (
+                    WitnessId::new("witness.a").test_unwrap(),
+                    witness_a.public_key().test_unwrap(),
+                ),
+                (
+                    WitnessId::new("witness.b").test_unwrap(),
+                    witness_b.public_key().test_unwrap(),
+                ),
+                (
+                    WitnessId::new("witness.c").test_unwrap(),
+                    witness_c.public_key().test_unwrap(),
+                ),
+            ]),
+            recovery_policy_id: RecoveryPolicyId::new("recovery.router.v1").test_unwrap(),
+            recovery_keys: BTreeMap::new(),
+            recovery_threshold: 0,
+            max_checkpoint_future_skew: 100,
+        },
+        &mut genesis_body,
+    )
     .test_unwrap()
     .with_artifact_time_roots(BTreeMap::from([(
         artifact_time_anchor_id.clone(),

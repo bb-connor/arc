@@ -94,7 +94,7 @@ live model or claim that a new agent autonomously discovered the bug.
 
 ## Observed results
 
-[The final comparison](evidence/21-verified-source-repair/repair-comparison.json)
+The final comparison
 records equal observations for both outcome gates.
 
 | Input or transition | Observation for each gate |
@@ -124,7 +124,7 @@ publication and a rejected repeat. All twenty receipt signatures and allowed
 output hashes are checked during execution. Their raw records, checker
 observations, candidate output, contract, exact source artifacts, approved
 files, review patch and store snapshots are retained in the
-[evidence manifest](evidence/21-verified-source-repair/manifest.json).
+evidence manifest.
 
 ## Validation and limits
 

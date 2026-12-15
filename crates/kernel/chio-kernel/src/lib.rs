@@ -672,10 +672,10 @@ pub use kernel::{
     ActiveResponseSubmissionProofBody, ActiveResponseSubmissionProofError, AgentId,
     AuthoritativeCorrelatedFindingEvidence, AutomaticActiveResponseDispatchFenceOutcome,
     AutomaticActiveResponsePermit, CapabilityId, CapabilityIssuanceAdmissionAuthority,
-    CapabilityIssuancePolicy,
-    ChildReceiptLog, ChioKernel, ClientDenialCode, DispatchCommittedActiveResponseResume,
-    FederationTreatyAdmissionBinding, FederationTreatyVerification, FreshActiveResponseCommit,
-    FreshActiveResponseFailure, FreshActiveResponsePreparation, FreshAutomaticResponsePreparation,
+    CapabilityIssuancePolicy, ChildReceiptLog, ChioKernel, ClientDenialCode,
+    DispatchCommittedActiveResponseResume, FederationTreatyAdmissionBinding,
+    FederationTreatyVerification, FreshActiveResponseCommit, FreshActiveResponseFailure,
+    FreshActiveResponsePreparation, FreshAutomaticResponsePreparation,
     GovernedActiveResponseReservation, GovernedSecurityRuntimePublication,
     GovernedSecurityRuntimeStatus, Guard, GuardContext, GuardDecision, HotPathDeadlineConfig,
     HotPathStage, KernelBuildError, KernelConfig, KernelError, MemoryBudgetConfig,
@@ -721,9 +721,7 @@ pub use kernel::VerifiedNativeDispatchCredentials;
 #[cfg(all(not(loom), feature = "admission-test-support"))]
 pub use kernel::{CallerExecutionCheckpoint, CallerExecutionCheckpointHook};
 #[cfg(not(loom))]
-pub use kernel::{
-    CallerExecutionReport, CallerStartCredentials, CallerStartResponse,
-};
+pub use kernel::{CallerExecutionReport, CallerStartCredentials, CallerStartResponse};
 
 #[cfg(not(loom))]
 /// Settlement observer surface. Re-exported so integration tests and

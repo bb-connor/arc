@@ -34,8 +34,7 @@ pub const CHIO_RECEIPT_SCHEMA: &str = "chio.receipt.v1";
 
 /// Wrapper schema of a finding-pool mutation receipt (CR-6). The body is a
 /// receipt body; only the `FindingPool` role signs this id.
-pub const CHIO_FINDING_POOL_MUTATION_RECEIPT_SCHEMA: &str =
-    "chio.finding.pool-mutation-receipt.v1";
+pub const CHIO_FINDING_POOL_MUTATION_RECEIPT_SCHEMA: &str = "chio.finding.pool-mutation-receipt.v1";
 
 /// `tool_server` of a receipt the kernel itself issues.
 pub const CHIO_KERNEL_TOOL_SERVER: &str = "chio-kernel";

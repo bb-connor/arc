@@ -22,8 +22,8 @@ use chio_core_types::{Hash, KeyId, MerkleTree, SealPublicKey, SealSignature};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    KeyLogHistoryLeaf, KeyLogLeafKind, KeyLogPolicy, KeyLogState, KeyringError, LogId,
-    LogPosition, Result, SignedKeyActivationCommit, SignedKeyLogCheckpoint,
+    KeyLogHistoryLeaf, KeyLogLeafKind, KeyLogPolicy, KeyLogState, KeyringError, LogId, LogPosition,
+    Result, SignedKeyActivationCommit, SignedKeyLogCheckpoint,
 };
 
 const SEALED_VIEW_DOMAIN: &[u8] = b"chio.key-log.sealed-view.v1\0";
@@ -61,7 +61,6 @@ impl SealedKeyLogHead {
         }
         Ok(())
     }
-
 }
 
 /// The highest verified sealed checkpoint of a retained history.
@@ -139,9 +138,12 @@ impl SealEvidence {
         }
         let grant = verify_grant(policy, &self.delegation, &head.seal_key_id, position)?;
         check_revocations(policy, &grant, &self.revocations, position)?;
-        verify_seal(&grant.body().seal_key, &checkpoint.seal_wrapper()?, &head.seal).map_err(
-            |_| KeyringError::SealRejected("seal does not verify under the delegated key"),
-        )?;
+        verify_seal(
+            &grant.body().seal_key,
+            &checkpoint.seal_wrapper()?,
+            &head.seal,
+        )
+        .map_err(|_| KeyringError::SealRejected("seal does not verify under the delegated key"))?;
         Ok((position, grant))
     }
 
@@ -174,8 +176,7 @@ impl SealEvidence {
 
     /// Whether the head names a sequence past the retained `checkpoints`.
     pub(crate) fn is_past(&self, checkpoints: &[SignedKeyLogCheckpoint]) -> Result<bool> {
-        let retained =
-            u64::try_from(checkpoints.len()).map_err(|_| KeyringError::NumericRange)?;
+        let retained = u64::try_from(checkpoints.len()).map_err(|_| KeyringError::NumericRange)?;
         Ok(self.head.checkpoint_sequence >= retained)
     }
 
@@ -198,7 +199,9 @@ impl SealEvidence {
         let retained = usize::try_from(self.head.checkpoint_sequence)
             .ok()
             .and_then(|index| checkpoints.get(index))
-            .filter(|checkpoint| checkpoint.body.checkpoint_sequence == self.head.checkpoint_sequence)
+            .filter(|checkpoint| {
+                checkpoint.body.checkpoint_sequence == self.head.checkpoint_sequence
+            })
             .ok_or(KeyringError::SealRejected(
                 "seal names a checkpoint outside this history",
             ))?;
@@ -265,9 +268,9 @@ fn check_revocations(
 ) -> Result<()> {
     let granted = grant.body();
     for revocation in revocations {
-        let revoke = revocation.verify(&policy.cold_root).map_err(|_| {
-            KeyringError::SealRejected("revocation is not sealed by the cold root")
-        })?;
+        let revoke = revocation
+            .verify(&policy.cold_root)
+            .map_err(|_| KeyringError::SealRejected("revocation is not sealed by the cold root"))?;
         let body = revoke.body();
         if body.action != SealDelegationAction::Revoke
             || body.delegation_body_digest.as_deref() != Some(grant.digest())
@@ -557,8 +560,8 @@ impl SealTable {
             let bytes: Option<Vec<u8>> = row.get(3)?;
             let bytes = bytes.ok_or(KeyringError::StateInvariant("stored seal is oversized"))?;
             let seal: SealEvidence = crate::from_bounded_json(&bytes)?;
-            let sequence = u64::try_from(row.get::<_, i64>(0)?)
-                .map_err(|_| KeyringError::NumericRange)?;
+            let sequence =
+                u64::try_from(row.get::<_, i64>(0)?).map_err(|_| KeyringError::NumericRange)?;
             if sequence != seal.head.checkpoint_sequence
                 || row.get::<_, String>(1)? != seal.head.checkpoint_hash.to_string()
                 || row.get::<_, String>(2)? != seal.head.seal_key_id.to_string()
@@ -575,13 +578,17 @@ impl SealTable {
     /// Store verified `seal`. The same evidence again, with or without its
     /// carried checkpoint, is a no-op; other evidence for an already sealed
     /// sequence is refused.
-    pub(crate) fn store(self, connection: &rusqlite::Connection, seal: &SealEvidence) -> Result<()> {
+    pub(crate) fn store(
+        self,
+        connection: &rusqlite::Connection,
+        seal: &SealEvidence,
+    ) -> Result<()> {
         let bytes = chio_core_types::canonical_json_bytes(seal)?;
         if bytes.len() > crate::MAX_CANONICAL_RECORD_BYTES {
             return Err(KeyringError::SealRejected("seal evidence is oversized"));
         }
-        let sequence = i64::try_from(seal.head.checkpoint_sequence)
-            .map_err(|_| KeyringError::NumericRange)?;
+        let sequence =
+            i64::try_from(seal.head.checkpoint_sequence).map_err(|_| KeyringError::NumericRange)?;
         let existing: Option<Vec<u8>> = connection
             .query_row(
                 &format!(

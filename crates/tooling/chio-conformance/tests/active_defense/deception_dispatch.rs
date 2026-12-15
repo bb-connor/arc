@@ -1,6 +1,6 @@
 #[test]
 fn canary_pre_dispatch_denial() {
-    let mut kernel = ChioKernel::new(kernel_config());
+    let mut kernel = active_defense_kernel();
     let subject = Keypair::from_seed(&[65; 32]);
     let capability = kernel
         .issue_capability(&subject.public_key(), scope(), 300)
@@ -29,7 +29,7 @@ fn canary_pre_dispatch_denial() {
         TripwireEventPublisher::new(
             events.clone(),
             Arc::new(FixedClock(1_000)),
-            Arc::new(Ed25519Backend::new(tripwire_keypair())),
+            Arc::new(tripwire_keypair()),
             ProducerId::new("active-defense-conformance").test_expect("producer id"),
             record("active-defense-conformance-key-v1"),
             record("active-defense-conformance-policy-v1"),
@@ -69,7 +69,7 @@ fn canary_pre_dispatch_denial() {
 fn honey_tool_pre_dispatch_denial() {
     const FIXTURE_SECRET: &str = "active-defense-fixture-secret-must-not-enter-receipts";
 
-    let mut kernel = ChioKernel::new(kernel_config());
+    let mut kernel = active_defense_kernel();
     let subject = Keypair::from_seed(&[66; 32]);
     let capability = kernel
         .issue_capability(&subject.public_key(), scope(), 300)
@@ -127,7 +127,7 @@ fn honey_tool_pre_dispatch_denial() {
         TripwireEventPublisher::new(
             events.clone(),
             Arc::new(FixedClock(1_000)),
-            Arc::new(Ed25519Backend::new(tripwire_keypair())),
+            Arc::new(tripwire_keypair()),
             ProducerId::new("active-defense-conformance").test_expect("producer id"),
             record("active-defense-conformance-key-v1"),
             record("active-defense-conformance-policy-v1"),

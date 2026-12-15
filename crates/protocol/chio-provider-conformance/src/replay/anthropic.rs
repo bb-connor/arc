@@ -106,15 +106,19 @@ fn anthropic_adapter(
     use chio_anthropic_tools_adapter::{AnthropicAdapter, AnthropicAdapterConfig};
 
     let keypair = chio_core::Keypair::from_seed(&[31u8; 32]);
+    let signer = chio_core::crypto::RoleSigner::new(
+        chio_core::crypto::AuthorityRole::Manifest,
+        Arc::new(keypair.clone()),
+    );
     let config = AnthropicAdapterConfig::new(
         "anthropic-1",
         "Anthropic Messages",
         "0.1.0",
-        keypair.public_key().to_hex(),
+        keypair.public_key().id(),
         workspace_id,
     );
     let manifest = anthropic_server_tool_manifest();
-    let signed = chio_manifest::sign_manifest(&manifest, &keypair).map_err(|error| {
+    let signed = chio_manifest::sign_manifest(&manifest, &signer).map_err(|error| {
         invalid_fixture(
             path,
             format!("Anthropic conformance manifest signing failed: {error}"),
@@ -124,6 +128,7 @@ fn anthropic_adapter(
     registry
         .register_public_only(
             signed,
+            "anthropic-1",
             &keypair.public_key(),
             chio_manifest::RuntimeToolTopology::remote(),
         )
@@ -189,9 +194,7 @@ fn anthropic_server_tool_manifest() -> chio_manifest::ToolManifest {
             ServerTool::TextEditor,
         ],
         required_permissions: None,
-        public_key: chio_core::Keypair::from_seed(&[31u8; 32])
-            .public_key()
-            .to_hex(),
+        signer: chio_core::Keypair::from_seed(&[31u8; 32]).public_key().id(),
     }
 }
 

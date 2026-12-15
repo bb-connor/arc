@@ -7,8 +7,8 @@
 //! the artifact carries.
 
 use chio_core_types::crypto::{
-    ensure_schema_role, sign_wrapped_for_identity, verify_wrapped, AuthorityRole, KeyId,
-    PublicKey, Signature, Signer,
+    ensure_schema_role, sign_wrapped_for_identity, verify_wrapped, AuthorityRole, KeyId, PublicKey,
+    Signature, Signer,
 };
 use serde::{Deserialize, Serialize};
 
@@ -91,16 +91,18 @@ impl FirstRunTrustRoots {
             .windows(2)
             .all(|pair| pair[0].key_id < pair[1].key_id)
         {
-            return Err(invalid(
-                "trust roots must be strictly ascending by key_id",
-            ));
+            return Err(invalid("trust roots must be strictly ascending by key_id"));
         }
         if self.dsse_signer_ids.is_empty() || self.dsse_signer_ids.len() > MAX_DSSE_SIGNER_IDS {
             return Err(invalid(format!(
                 "trust roots must list 1 to {MAX_DSSE_SIGNER_IDS} DSSE signer ids"
             )));
         }
-        if !self.dsse_signer_ids.windows(2).all(|pair| pair[0] < pair[1]) {
+        if !self
+            .dsse_signer_ids
+            .windows(2)
+            .all(|pair| pair[0] < pair[1])
+        {
             return Err(invalid(
                 "trust roots DSSE signer ids must be strictly ascending",
             ));
@@ -128,13 +130,18 @@ pub fn sign_first_run_trust_roots(
     signer: &dyn Signer,
 ) -> Result<(), TransactionPassportError> {
     trust_roots.validate()?;
-    ensure_schema_role(FIRST_RUN_TRUST_ROOTS_SCHEMA_ID, AuthorityRole::ProofBundleIssuer)
-        .map_err(|error| signature_error(error.to_string()))?;
+    ensure_schema_role(
+        FIRST_RUN_TRUST_ROOTS_SCHEMA_ID,
+        AuthorityRole::ProofBundleIssuer,
+    )
+    .map_err(|error| signature_error(error.to_string()))?;
     let signer_key = signer
         .public_key()
         .map_err(|error| signature_error(error.to_string()))?;
     if signer_key.id() != trust_roots.signer {
-        return Err(signature_error("signer does not match the trust roots signer"));
+        return Err(signature_error(
+            "signer does not match the trust roots signer",
+        ));
     }
     let (outcome, _) = sign_wrapped_for_identity(
         signer,
@@ -158,8 +165,11 @@ pub fn verify_first_run_trust_roots(
     if trusted_root_signer_keys.is_empty() {
         return Err(signature_error("trusted transaction root keys missing"));
     }
-    ensure_schema_role(FIRST_RUN_TRUST_ROOTS_SCHEMA_ID, AuthorityRole::ProofBundleIssuer)
-        .map_err(|error| signature_error(error.to_string()))?;
+    ensure_schema_role(
+        FIRST_RUN_TRUST_ROOTS_SCHEMA_ID,
+        AuthorityRole::ProofBundleIssuer,
+    )
+    .map_err(|error| signature_error(error.to_string()))?;
     let pinned = trusted_root_signer_keys
         .iter()
         .find(|key| key.id() == trust_roots.signer)
@@ -177,7 +187,11 @@ pub fn verify_first_run_trust_roots(
 fn validate_trust_domain(trust_domain: &str) -> Result<(), TransactionPassportError> {
     let suffix = trust_domain
         .strip_prefix(TRUST_DOMAIN_PREFIX)
-        .ok_or_else(|| invalid(format!("trust domain must start with {TRUST_DOMAIN_PREFIX}")))?;
+        .ok_or_else(|| {
+            invalid(format!(
+                "trust domain must start with {TRUST_DOMAIN_PREFIX}"
+            ))
+        })?;
     if suffix.is_empty()
         || suffix.len() > MAX_TRUST_DOMAIN_SUFFIX_BYTES
         || !suffix

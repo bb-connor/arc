@@ -1,7 +1,8 @@
+use chio_core::crypto::RoleKeyResolver;
 use chio_core::receipt::lineage::{
     ReceiptLineageStatement, SignedExportEnvelope, SignedExportPayload,
 };
-use chio_core::crypto::RoleKeyResolver;
+use chio_kernel::receipt_store::{ReceiptTrustError, TrustedKernelKeys};
 use serde::de::DeserializeOwned;
 
 use super::*;
@@ -23,13 +24,9 @@ pub(crate) fn verify_signed_export<T>(
 where
     T: SignedExportPayload + Clone,
 {
-    envelope
-        .clone()
-        .verify(keys)
-        .map(|_| ())
-        .map_err(|error| {
-            ReceiptStoreError::Conflict(format!("signed export verification failed: {error}"))
-        })
+    envelope.clone().verify(keys).map(|_| ()).map_err(|error| {
+        ReceiptStoreError::Conflict(format!("signed export verification failed: {error}"))
+    })
 }
 
 /// Recheck persisted economy artifacts before reports or workflow comparisons
@@ -61,10 +58,7 @@ impl SqliteReceiptStore {
     /// no snapshot's signed token is accepted on the strength of the issuer
     /// key it names.
     #[must_use]
-    pub fn with_export_signer_keys(
-        mut self,
-        keys: Arc<dyn RoleKeyResolver + Send + Sync>,
-    ) -> Self {
+    pub fn with_export_signer_keys(mut self, keys: Arc<dyn RoleKeyResolver + Send + Sync>) -> Self {
         self.export_signer_keys = Some(keys);
         self
     }
@@ -89,33 +83,6 @@ impl SqliteReceiptStore {
         })
     }
 
-    /// Pin the service's trusted `Checkpoint` role keys for kernel
-    /// checkpoints. The writer actor shares them.
-    ///
-    /// Fail closed: a store opened without this builder refuses every
-    /// checkpoint write, every checkpoint read and every checkpoint
-    /// verification, so no checkpoint is accepted or returned on the strength
-    /// of a key it names. Each checkpoint is verified under the key these
-    /// resolve for the `Checkpoint` role. A signer id that also resolves as a
-    /// `Receipt` key in the trusted kernel keys is refused: a checkpoint
-    /// signature never establishes receipt authority.
-    ///
-    /// The writer re-verifies its head under the new keys before it serves
-    /// the next queued command. Until that reseed succeeds the head stays
-    /// poisoned and every append refuses.
-    #[must_use]
-    pub fn with_checkpoint_signer_keys(self, keys: Arc<dyn RoleKeyResolver + Send + Sync>) -> Self {
-        self.checkpoint_signer_keys.install(keys);
-        let (response, _result) = std::sync::mpsc::sync_channel(1);
-        // A refused enqueue leaves the head as the writer last seeded it,
-        // which refuses every checkpoint while it was seeded without keys.
-        let _ = self
-            .receipt_commit_actor
-            .sender
-            .try_send(ReceiptCommitCommand::ReseedHead(response));
-        self
-    }
-
     /// The pinned `Checkpoint` keys, scoped to `trusted` receipt keys.
     pub(crate) fn checkpoint_signer_keys(&self) -> Option<Arc<dyn RoleKeyResolver + Send + Sync>> {
         self.checkpoint_signer_keys.get()
@@ -125,6 +92,7 @@ impl SqliteReceiptStore {
 pub(crate) fn decode_verified_lineage_statement(
     raw: &str,
     receipt_id: &str,
+    trusted: &TrustedKernelKeys,
 ) -> Result<ReceiptLineageStatement, ReceiptStoreError> {
     let statement: ReceiptLineageStatement = decode_signed_json(raw)?;
     if statement.child_receipt_id != receipt_id {
@@ -132,13 +100,22 @@ pub(crate) fn decode_verified_lineage_statement(
             "persisted lineage statement does not match the requested child receipt".to_owned(),
         ));
     }
-    if !statement
-        .verify_integrity_embedded_key()
-        .map_err(|error| ReceiptStoreError::Canonical(error.to_string()))?
-    {
-        return Err(ReceiptStoreError::Conflict(
-            "persisted lineage statement signature verification failed".to_owned(),
-        ));
-    }
+    verify_pinned_lineage_statement(&statement, trusted)?;
     Ok(statement)
+}
+
+/// Verify a lineage statement under the pinned key its signer id resolves to
+/// in `trusted`. The key the statement carries never selects itself: an
+/// unpinned signer is refused before the signature check.
+pub(crate) fn verify_pinned_lineage_statement(
+    statement: &ReceiptLineageStatement,
+    trusted: &TrustedKernelKeys,
+) -> Result<(), ReceiptStoreError> {
+    let receipt_id = statement.child_receipt_id.clone();
+    statement.verify(trusted).map_err(|error| match error {
+        chio_core::Error::UnresolvedSigner { .. } => {
+            ReceiptStoreError::ReceiptTrust(ReceiptTrustError::UnenrolledKernelKey { receipt_id })
+        }
+        _ => ReceiptStoreError::ReceiptTrust(ReceiptTrustError::InvalidSignature { receipt_id }),
+    })
 }

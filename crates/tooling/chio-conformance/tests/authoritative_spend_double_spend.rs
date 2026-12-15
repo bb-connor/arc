@@ -2,7 +2,7 @@
 //! the advisory path is the visible-failure witness.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use chio_core::crypto::Keypair;
+use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, Keypair};
 use chio_core::receipt::authoritative_spend::is_authoritative_spend_receipt;
 use chio_kernel::budget_store::{BudgetStore, InMemoryBudgetStore};
 use chio_kernel::runtime::{ToolCallRequest, Verdict};
@@ -76,15 +76,22 @@ fn advisory_path_double_authorizes_and_is_a_visible_failure() {
     // Two advisory "authorizations" move no ledger; both fail the predicate, so
     // treating either as authorization is a machine-visible conformance failure.
     let signer = Keypair::generate();
+    let dispatch = Keypair::generate();
+    let keys = DisjointRoleKeys::from_pins([
+        (AuthorityRole::Receipt, signer.public_key()),
+        (AuthorityRole::Dispatch, dispatch.public_key()),
+    ])
+    .expect("disjoint pins");
+    let dispatch_id = dispatch.public_key().id();
     let advisory_a = support::standalone_advisory_receipt(&signer, "cap-x", "cost-srv", "compute");
     let advisory_b = support::standalone_advisory_receipt(&signer, "cap-x", "cost-srv", "compute");
     let nonce = support::fake_bound_nonce(
-        &signer,
+        &dispatch,
         "cap-x",
         "cost-srv",
         "compute",
         &advisory_a.action.parameter_hash,
     );
-    assert!(is_authoritative_spend_receipt(&advisory_a, &[signer.public_key()], &nonce).is_err());
-    assert!(is_authoritative_spend_receipt(&advisory_b, &[signer.public_key()], &nonce).is_err());
+    assert!(is_authoritative_spend_receipt(&advisory_a, &keys, &dispatch_id, &nonce).is_err());
+    assert!(is_authoritative_spend_receipt(&advisory_b, &keys, &dispatch_id, &nonce).is_err());
 }

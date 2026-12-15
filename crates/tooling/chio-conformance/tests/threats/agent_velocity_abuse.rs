@@ -4,26 +4,27 @@
 //! one-request per-agent ceiling and assert a repeated request for the same
 //! agent denies while a different agent has an independent bucket.
 
+use crate::common::role_signer;
 use chio_core::capability::{
     scope::ChioScope,
     token::{CapabilityToken, CapabilityTokenBody},
 };
-use chio_core::crypto::Keypair;
+use chio_core::crypto::{AuthorityRole, Keypair};
 use chio_guards::{AgentVelocityConfig, AgentVelocityGuard};
 use chio_kernel::{Guard, GuardContext, GuardDecision, ToolCallRequest, Verdict};
 
 fn signed_cap(kp: &Keypair, cap_id: &str, scope: ChioScope) -> CapabilityToken {
     let body = CapabilityTokenBody {
         id: cap_id.to_string(),
-        issuer: kp.public_key(),
-        subject: kp.public_key(),
+        issuer: kp.public_key().id(),
+        subject: kp.public_key().id(),
         scope,
         issued_at: 0,
         expires_at: u64::MAX,
         delegation_chain: vec![],
         aggregate_invocation_budget: None,
     };
-    match CapabilityToken::sign(body, kp) {
+    match CapabilityToken::sign(body, &role_signer(kp, AuthorityRole::Capability)) {
         Ok(token) => token,
         Err(error) => panic!("capability fixture must sign: {error}"),
     }

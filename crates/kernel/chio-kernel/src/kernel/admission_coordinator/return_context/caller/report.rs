@@ -37,7 +37,8 @@ impl ChioKernel {
             )
         })?
         .ok_or_else(|| invalid("caller report original request is absent"))?;
-        if operation.binding().operation_id() != &authorization.authorization.invocation.operation_id
+        if operation.binding().operation_id()
+            != &authorization.authorization.invocation.operation_id
         {
             return Err(invalid(
                 "caller report does not match original operation or tenant",
@@ -70,7 +71,8 @@ impl ChioKernel {
         let authority = runtime.original_authority(binding, AdmissionAuthorityUse::Fresh)?;
         let recovery = runtime.fresh_terminal_enrollment(binding, &authority)?;
         let request = original.request_for_revalidation().clone();
-        let (snapshot, verified) = recovery.require_original_fresh(binding, &request, &authority)?;
+        let (snapshot, verified) =
+            recovery.require_original_fresh(binding, &request, &authority)?;
         let persisted = binding.to_persisted();
         let tenant = ReceiptTenant::from_bound(persisted.authenticated_tenant_id.as_str());
         let namespace = self.receipt_namespace_for_tenant(snapshot, tenant)?;

@@ -21,8 +21,18 @@ use chio_core::capability::{
     scope::{ChioScope, Operation, ToolGrant},
     token::{CapabilityToken, CapabilityTokenAttenuationBody, CapabilityTokenBody},
 };
-use chio_core::crypto::Keypair;
+use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, Keypair, RoleSigner};
 use chio_kernel_core::{verify_capability_with_trust_root, CapabilityError, FixedClock};
+use std::sync::Arc;
+
+fn capability_signer(issuer: &Keypair) -> RoleSigner {
+    RoleSigner::new(AuthorityRole::Capability, Arc::new(issuer.clone()))
+}
+
+fn capability_keys(issuer: &Keypair) -> DisjointRoleKeys {
+    DisjointRoleKeys::from_pins([(AuthorityRole::Capability, issuer.public_key())])
+        .expect("capability pin")
+}
 
 /// Build a tool grant with the requested operation set.
 fn grant(operations: Vec<Operation>) -> ToolGrant {
@@ -82,8 +92,8 @@ fn attenuated_token_with_inflated_parent_scope_hash_is_rejected() {
     let subject = Keypair::generate();
     let body = CapabilityTokenBody {
         id: "cap-attenuated-inflated-parent".to_string(),
-        issuer: issuer.public_key(),
-        subject: subject.public_key(),
+        issuer: issuer.public_key().id(),
+        subject: subject.public_key().id(),
         scope: scope_child,
         issued_at: 100,
         expires_at: 200,
@@ -100,7 +110,7 @@ fn attenuated_token_with_inflated_parent_scope_hash_is_rejected() {
             attenuation_proof: proof,
             budget_share_bps: None,
         },
-        &issuer,
+        &capability_signer(&issuer),
     )
     .expect("inflated-parent token signs (verifier must catch this, not signer)");
 
@@ -109,7 +119,7 @@ fn attenuated_token_with_inflated_parent_scope_hash_is_rejected() {
     let clock = FixedClock::new(150);
 
     let err =
-        verify_capability_with_trust_root(&token, &[issuer.public_key()], &clock, &trust_root)
+        verify_capability_with_trust_root(&token, &capability_keys(&issuer), &clock, &trust_root)
             .expect_err("chain-binding must reject inflated parent_scope_hash");
 
     match err {
@@ -144,8 +154,8 @@ fn attenuated_token_with_honest_trust_root_parent_scope_hash_verifies() {
     let subject = Keypair::generate();
     let body = CapabilityTokenBody {
         id: "cap-attenuated-honest".to_string(),
-        issuer: issuer.public_key(),
-        subject: subject.public_key(),
+        issuer: issuer.public_key().id(),
+        subject: subject.public_key().id(),
         scope: scope_child,
         issued_at: 100,
         expires_at: 200,
@@ -160,7 +170,7 @@ fn attenuated_token_with_honest_trust_root_parent_scope_hash_verifies() {
             attenuation_proof: proof,
             budget_share_bps: None,
         },
-        &issuer,
+        &capability_signer(&issuer),
     )
     .expect("honest attenuated token signs");
 
@@ -168,7 +178,7 @@ fn attenuated_token_with_honest_trust_root_parent_scope_hash_verifies() {
     let clock = FixedClock::new(150);
 
     let verified =
-        verify_capability_with_trust_root(&token, &[issuer.public_key()], &clock, &trust_root)
+        verify_capability_with_trust_root(&token, &capability_keys(&issuer), &clock, &trust_root)
             .expect("honest attenuated token must verify under the trust-root binding");
 
     assert_eq!(verified.id(), "cap-attenuated-honest");

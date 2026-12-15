@@ -247,10 +247,7 @@ fn current_unsigned_lineage_must_match_the_subject_captured_by_selection() {
     let store = Arc::new(open_evidence_store(&path));
     let original_subject = Keypair::from_seed(&[14; 32]);
     store
-        .record_capability_snapshot(
-            &capability_with_id("cap", &original_subject, None),
-            None,
-        )
+        .record_capability_snapshot(&capability_with_id("cap", &original_subject, None), None)
         .unwrap();
     store
         .append_chio_receipt_returning_seq(&receipt_with_ts_and_tenant(
@@ -293,10 +290,7 @@ fn subject_only_signed_lineage_tamper_invalidates_before_row_validation() {
     let store = Arc::new(open_evidence_store(&path));
     let original_subject = Keypair::from_seed(&[14; 32]);
     store
-        .record_capability_snapshot(
-            &capability_with_id("cap", &original_subject, None),
-            None,
-        )
+        .record_capability_snapshot(&capability_with_id("cap", &original_subject, None), None)
         .unwrap();
     store
         .append_chio_receipt_returning_seq(&receipt_with_ts_and_tenant(

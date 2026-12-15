@@ -21,12 +21,29 @@
 // (`verify_execution_nonce`, `reserve_execution_nonce`, and
 // `InMemoryExecutionNonceStore::reserve_until`).
 
-use chio_core::crypto::Keypair;
+use chio_core::crypto::KeySet;
 use chio_kernel::execution_nonce::{
     mint_execution_nonce, verify_execution_nonce, ExecutionNonceConfig, ExecutionNonceError,
     InMemoryExecutionNonceStore, NonceBinding,
 };
+use chio_kernel::KernelAuthoritySnapshot;
+use std::collections::BTreeMap;
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
+
+use crate::common::local_kernel_authorities;
+
+/// The kernel authority snapshot whose Dispatch key mints and verifies.
+fn dispatch_snapshot() -> KernelAuthoritySnapshot {
+    match KernelAuthoritySnapshot::new(
+        Arc::new(local_kernel_authorities(0x61)),
+        &BTreeMap::new(),
+        &KeySet::default(),
+    ) {
+        Ok(snapshot) => snapshot,
+        Err(err) => panic!("kernel authority snapshot must build: {err}"),
+    }
+}
 
 fn current_unix_time() -> i64 {
     let elapsed = SystemTime::now()
@@ -52,29 +69,24 @@ fn threat_native_channel_replay_replayed_nonce_rejected() {
     //
     // Mint -> verify (consumes nonce) -> verify same nonce again. The
     // production replay store MUST cause the second verify to deny.
-    let kp = Keypair::generate();
+    let snapshot = dispatch_snapshot();
     let store = InMemoryExecutionNonceStore::default();
     let cfg = ExecutionNonceConfig::default();
     let binding = sample_binding();
     let now = current_unix_time();
 
-    let signed = match mint_execution_nonce(
-        &chio_core::crypto::Ed25519Backend::new(kp.clone()),
-        binding.clone(),
-        &cfg,
-        now,
-    ) {
+    let signed = match mint_execution_nonce(&snapshot, binding.clone(), &cfg, now) {
         Ok(signed) => signed,
         Err(err) => panic!("mint_execution_nonce failed: {err:?}"),
     };
 
     // First presentation succeeds and consumes the nonce.
-    if let Err(err) = verify_execution_nonce(&signed, &kp.public_key(), &binding, now + 1, &store) {
+    if let Err(err) = verify_execution_nonce(&signed, &snapshot, &binding, now + 1, &store) {
         panic!("first verify must succeed; got {err:?}");
     }
 
     // Replay: present the same SignedExecutionNonce a second time.
-    let err = match verify_execution_nonce(&signed, &kp.public_key(), &binding, now + 2, &store) {
+    let err = match verify_execution_nonce(&signed, &snapshot, &binding, now + 2, &store) {
         Ok(()) => panic!(
             "production verify_execution_nonce MUST reject a replayed nonce; \
                  got Ok on second presentation"
@@ -94,25 +106,20 @@ fn threat_native_channel_replay_binding_mismatch_rejected() {
     // A nonce minted for tool_name=read_file is presented for
     // tool_name=write_file. The production binding-mismatch check
     // MUST deny before signature or replay surfaces are reached.
-    let kp = Keypair::generate();
+    let snapshot = dispatch_snapshot();
     let store = InMemoryExecutionNonceStore::default();
     let cfg = ExecutionNonceConfig::default();
     let minted = sample_binding();
     let now: i64 = 1_700_000_100;
 
-    let signed = match mint_execution_nonce(
-        &chio_core::crypto::Ed25519Backend::new(kp.clone()),
-        minted.clone(),
-        &cfg,
-        now,
-    ) {
+    let signed = match mint_execution_nonce(&snapshot, minted.clone(), &cfg, now) {
         Ok(signed) => signed,
         Err(err) => panic!("mint_execution_nonce failed: {err:?}"),
     };
     let mut presented = minted;
     presented.tool_name = "write_file".to_string();
 
-    let err = match verify_execution_nonce(&signed, &kp.public_key(), &presented, now + 1, &store) {
+    let err = match verify_execution_nonce(&signed, &snapshot, &presented, now + 1, &store) {
         Ok(()) => panic!(
             "production verify_execution_nonce MUST reject a binding mismatch; \
                  got Ok"
@@ -135,18 +142,13 @@ fn threat_native_channel_replay_tampered_signature_rejected() {
     // A native-channel attacker mutates the signed body without
     // re-signing. The production canonical-JSON signature surface
     // MUST reject before the replay store is touched.
-    let kp = Keypair::generate();
+    let snapshot = dispatch_snapshot();
     let store = InMemoryExecutionNonceStore::default();
     let cfg = ExecutionNonceConfig::default();
     let binding = sample_binding();
     let now: i64 = 1_700_000_200;
 
-    let mut signed = match mint_execution_nonce(
-        &chio_core::crypto::Ed25519Backend::new(kp.clone()),
-        binding.clone(),
-        &cfg,
-        now,
-    ) {
+    let mut signed = match mint_execution_nonce(&snapshot, binding.clone(), &cfg, now) {
         Ok(signed) => signed,
         Err(err) => panic!("mint_execution_nonce failed: {err:?}"),
     };
@@ -154,7 +156,7 @@ fn threat_native_channel_replay_tampered_signature_rejected() {
     let mut expected = binding;
     expected.tool_name = "write_file".to_string();
 
-    let err = match verify_execution_nonce(&signed, &kp.public_key(), &expected, now + 1, &store) {
+    let err = match verify_execution_nonce(&signed, &snapshot, &expected, now + 1, &store) {
         Ok(()) => panic!(
             "production verify_execution_nonce MUST reject tampered signature; \
                  got Ok"

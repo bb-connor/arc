@@ -1,7 +1,7 @@
 name: Release PyPI
 
 # Publishes Chio Python SDKs to PyPI on git tag push using OIDC Trusted
-# Publishing. See `docs/install/PUBLISHING.md` for tag format, trusted
+# Publishing. See `docs/internal/release/PUBLISHING.md` for tag format, trusted
 # publisher setup, and rollback procedures.
 #
 # Tag formats:
@@ -415,7 +415,7 @@ jobs:
         # Produces a detached `.sig` and Fulcio leaf cert `.pem` for
         # every sdist + wheel. Signatures and certs are uploaded and
         # attached to the GitHub Release in the release-attest job.
-        # Verification recipe: docs/install/VERIFY.md.
+        # Verification recipe: docs/start-here/install/VERIFY.md.
         shell: bash
         env:
           COSIGN_YES: "true"
@@ -537,13 +537,13 @@ jobs:
           packages-dir: dist-out
           # No `password:` -- OIDC Trusted Publishing is used. A Trusted
           # Publisher must be pre-configured on PyPI per package. See
-          # docs/install/PUBLISHING.md.
+          # docs/internal/release/PUBLISHING.md.
           print-hash: true
 
   release-attest:
     name: Attach cosign signatures to GitHub Release
     # Attaches `.sig` + `.pem` for every sdist + wheel to the GitHub Release.
-    # Verification recipe: docs/install/VERIFY.md.
+    # Verification recipe: docs/start-here/install/VERIFY.md.
     # Gates on `publish` so signed artifacts only attach after the
     # PyPI-environment-protected publish job has actually succeeded.
     needs: [plan, build, publish]

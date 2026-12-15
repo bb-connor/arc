@@ -110,7 +110,10 @@ pub(super) fn insert_publication(
                 sqlite_i64(candidate.quorum_resource_fence, "quorum_resource_fence")?,
                 &candidate.quorum_roster_digest,
                 sqlite_i64(candidate.quorum_key_epoch, "quorum_key_epoch")?,
-                sqlite_i64(candidate.quorum_issued_at_unix_ms, "quorum_issued_at_unix_ms")?,
+                sqlite_i64(
+                    candidate.quorum_issued_at_unix_ms,
+                    "quorum_issued_at_unix_ms"
+                )?,
                 &candidate.authorization_digest,
                 &candidate.authorization_json,
                 binding_digest,

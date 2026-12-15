@@ -2,7 +2,7 @@
 
 Status: specified. This contract defines consumer outcomes and evidence, not new
 endpoints or wire operations. [HOST-CONTRACT](HOST-CONTRACT.md) owns the systems
-boundary and [PROGRAM-MAP](../../../architecture/PROGRAM-MAP.md) owns source and
+boundary and [PROGRAM-MAP](../../../internal/architecture/PROGRAM-MAP.md) owns source and
 owner reconciliation. Cases are defined in [CASES](CASES.md); this document
 explains the surrounding design.
 
@@ -42,7 +42,7 @@ gates pass; never fabricate an absent file or port locally.
 | --- | --- | --- |
 | Agent identity, workers and lifecycle | F:`crates/kernel/chio-process` (`registry.rs`, `WORKER_PROTOCOL.md`); F:`crates/products/chio-cli/PROCESS_HOST.md` | Process owner supplies bootstrap, invoke, observe, control and stop and keeps original operations. |
 | Authenticated native clients | F:`crates/security/chio-secure-ipc` | IPC owner ports and qualifies OS peer identity; a token-only loopback sample is not native control. |
-| Harness integration and model custody | FIRST-CLASS-INTEGRATIONS owners; F:`docs/strategy/chio-direction/19-priority-agent-integrations.md`; F:`crates/security/chio-secret-broker` | Harness owners route effects and model calls; secret and native owners keep credentials and confinement. |
+| Harness integration and model custody | FIRST-CLASS-INTEGRATIONS owners; F:`docs/internal/strategy/chio-direction/19-priority-agent-integrations.md`; F:`crates/security/chio-secret-broker` | Harness owners route effects and model calls; secret and native owners keep credentials and confinement. |
 | Resource mutation and capacity | `crates/kernel/chio-kernel/src/budget_store.rs`; `crates/platform/chio-store-sqlite/src/budget_store.rs` | Owners bind caller, assignment, request, reservation and result in one transaction; adapters add OS ports, never a second ledger. |
 | Work commitments and acceptance | W:`docs/superpowers/specs/2026-10-03-work-runtime-design.md` | Work owner lands W1; an application exit or queue completion cannot synthesize accepted work. |
 | Recovery and result release | R:`crates/security/chio-security-types/src/recovery/commands.rs`; R:`crates/kernel/chio-kernel/src/knowledge.rs` | Owners reconcile revision, recipient, retry disposition and disclosure through non-persisting observation. |

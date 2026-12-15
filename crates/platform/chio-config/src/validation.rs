@@ -138,10 +138,14 @@ fn validate_kernel(config: &ChioConfig, errors: &mut Vec<String>) {
     for (slot, entry) in slots {
         let Some(entry) = entry else { continue };
         if entry.seed_path.is_empty() {
-            errors.push(format!("kernel.authorities.{slot}.seed_path must not be empty"));
+            errors.push(format!(
+                "kernel.authorities.{slot}.seed_path must not be empty"
+            ));
         }
         if chio_core::crypto::KeyId::from_hex(&entry.key_id).is_err() {
-            errors.push(format!("kernel.authorities.{slot}.key_id must be a hex key ID"));
+            errors.push(format!(
+                "kernel.authorities.{slot}.key_id must be a hex key ID"
+            ));
         }
     }
     if config.receipts.checkpoint_interval > 0 && authorities.checkpoint.is_none() {

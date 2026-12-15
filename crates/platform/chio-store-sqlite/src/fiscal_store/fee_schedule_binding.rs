@@ -38,12 +38,9 @@ impl SqliteFiscalStore {
             .body
             .validate()
             .map_err(|error| invariant(format!("fee schedule envelope is invalid: {error}")))?;
-        envelope
-            .clone()
-            .verify(signer_keys)
-            .map_err(|error| {
-                invariant(format!("fee schedule envelope signature failed: {error}"))
-            })?;
+        envelope.clone().verify(signer_keys).map_err(|error| {
+            invariant(format!("fee schedule envelope signature failed: {error}"))
+        })?;
         let FiscalParams::OpenMarketFeeAndBondSchedule { fee_schedule } = &schedule.body().params
         else {
             return Err(FiscalStoreError::Conflict);

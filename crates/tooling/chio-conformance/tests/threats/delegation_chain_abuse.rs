@@ -5,7 +5,7 @@
 //
 // Coverage strategy: import the production
 // `chio_kernel_core::capability_verify::verify_capability_with_budgets`
-// and `verify_capability_with_trusted` functions directly.
+// and `verify_capability` functions directly.
 // Drive them with attacker inputs that EXERCISE THE DELEGATION CHAIN
 // (non-empty `delegation_chain` plus a real `InMemoryBudgetRegistry`
 // so the sibling-sum / unknown-parent deny branches fire) as well as
@@ -15,23 +15,25 @@
 //   `crates/kernel/chio-kernel-core/src/capability_verify.rs`
 //     (`verify_capability_with_budgets`).
 //   `crates/kernel/chio-kernel-core/src/capability_verify.rs`
-//     (`verify_capability_with_trusted`).
+//     (`verify_capability`).
 //   `crates/kernel/chio-kernel-core/src/budget_split.rs`
 //     (`InMemoryBudgetRegistry::verify_child_admission`).
 
 use chio_core::capability::{
-    attenuation::{DelegationLink, DelegationLinkBody},
+    attenuation::{scope_hash, DelegationLink, DelegationLinkBody},
     scope::ChioScope,
     token::{CapabilityToken, CapabilityTokenBody},
 };
-use chio_core::crypto::Keypair;
+use chio_core::crypto::{AuthorityRole, KeySet, Keypair};
 use chio_kernel_core::capability_verify::{
-    verify_capability_with_budgets, verify_capability_with_trusted, CapabilityError,
+    verify_capability, verify_capability_with_budgets, CapabilityError,
 };
 use chio_kernel_core::clock::FixedClock;
 use chio_kernel_core::{
     BudgetRegistry, BudgetSplitError, InMemoryBudgetRegistry, MAX_BUDGET_SHARE_BPS,
 };
+
+use crate::common::{capability_keys, role_signer};
 
 fn signed_root_cap(
     issuer: &Keypair,
@@ -42,15 +44,15 @@ fn signed_root_cap(
 ) -> CapabilityToken {
     let body = CapabilityTokenBody {
         id: cap_id.to_string(),
-        issuer: issuer.public_key(),
-        subject: subject.public_key(),
+        issuer: issuer.public_key().id(),
+        subject: subject.public_key().id(),
         scope: ChioScope::default(),
         issued_at,
         expires_at,
         delegation_chain: Vec::new(),
         aggregate_invocation_budget: None,
     };
-    match CapabilityToken::sign(body, issuer) {
+    match CapabilityToken::sign(body, &role_signer(issuer, AuthorityRole::Capability)) {
         Ok(token) => token,
         Err(err) => panic!("root capability fixture must sign: {err}"),
     }
@@ -64,33 +66,48 @@ fn signed_delegated_cap(
     issued_at: u64,
     expires_at: u64,
 ) -> CapabilityToken {
+    // The parent capability's holder delegates to `subject`; an issuer
+    // may not also sign as a delegator.
+    let holder = Keypair::generate();
+    let parent_scope_hash = match scope_hash(&ChioScope::default()) {
+        Ok(hash) => hash,
+        Err(err) => panic!("default scope must hash: {err}"),
+    };
     let parent_link = match DelegationLink::sign(
         DelegationLinkBody {
             capability_id: parent_id.to_string(),
-            delegator: issuer.public_key(),
-            delegatee: issuer.public_key(),
+            delegator: holder.public_key().id(),
+            delegatee: subject.public_key().id(),
             attenuations: Vec::new(),
             timestamp: issued_at,
-            scope_hash: None,
+            scope_hash: parent_scope_hash,
             aggregate_budget: None,
             cumulative_approval: None,
         },
-        issuer,
+        &role_signer(&holder, AuthorityRole::Subject),
     ) {
         Ok(link) => link,
         Err(err) => panic!("delegation link fixture must sign: {err}"),
     };
     let body = CapabilityTokenBody {
         id: cap_id.to_string(),
-        issuer: issuer.public_key(),
-        subject: subject.public_key(),
+        issuer: issuer.public_key().id(),
+        subject: subject.public_key().id(),
         scope: ChioScope::default(),
         issued_at,
         expires_at,
         delegation_chain: vec![parent_link],
         aggregate_invocation_budget: None,
     };
-    match CapabilityToken::sign(body, issuer) {
+    let delegators = match KeySet::from_untrusted_keys([holder.public_key()]) {
+        Ok(keys) => keys,
+        Err(err) => panic!("delegator key set must build: {err}"),
+    };
+    match CapabilityToken::sign_with_keys(
+        body,
+        delegators,
+        &role_signer(issuer, AuthorityRole::Capability),
+    ) {
         Ok(token) => token,
         Err(err) => panic!("delegated capability fixture must sign: {err}"),
     }
@@ -125,7 +142,7 @@ fn threat_delegation_chain_abuse_unknown_parent_in_registry_rejected() {
 
     let err = match verify_capability_with_budgets(
         &token,
-        &[authority.public_key()],
+        &capability_keys(&authority),
         &clock,
         &mut budgets,
     ) {
@@ -164,7 +181,7 @@ fn threat_delegation_chain_abuse_registered_parent_round_trips() {
     }
 
     if let Err(err) =
-        verify_capability_with_budgets(&token, &[authority.public_key()], &clock, &mut budgets)
+        verify_capability_with_budgets(&token, &capability_keys(&authority), &clock, &mut budgets)
     {
         panic!("delegated token with a registered parent must verify: {err:?}");
     }
@@ -181,7 +198,7 @@ fn threat_delegation_chain_abuse_untrusted_issuer_rejected() {
     //
     // Attacker scenario: a delegated capability is signed by an
     // attacker key that is not in the verifier's trust root set.
-    // Production verify_capability_with_trusted MUST deny
+    // Production verify_capability MUST deny
     // before even reaching the chain-binding / budget step.
     let authority = Keypair::generate();
     let attacker = Keypair::generate();
@@ -199,13 +216,9 @@ fn threat_delegation_chain_abuse_untrusted_issuer_rejected() {
     assert!(!token.delegation_chain.is_empty());
     let clock = FixedClock::new(150);
 
-    let err = match verify_capability_with_trusted(
-        &token,
-        std::iter::once(authority.public_key()),
-        &clock,
-    ) {
+    let err = match verify_capability(&token, &capability_keys(&authority), &clock) {
         Ok(_) => panic!(
-            "verify_capability_with_trusted MUST reject when the \
+            "verify_capability MUST reject when the \
              token's issuer is not in the trusted set; got Ok"
         ),
         Err(err) => err,
@@ -241,13 +254,9 @@ fn threat_delegation_chain_abuse_tampered_signature_rejected() {
     assert!(!token.delegation_chain.is_empty());
 
     let clock = FixedClock::new(150);
-    let err = match verify_capability_with_trusted(
-        &token,
-        std::iter::once(authority.public_key()),
-        &clock,
-    ) {
+    let err = match verify_capability(&token, &capability_keys(&authority), &clock) {
         Ok(_) => panic!(
-            "verify_capability_with_trusted MUST reject a \
+            "verify_capability MUST reject a \
              tampered signed body; got Ok"
         ),
         Err(err) => err,
@@ -278,13 +287,9 @@ fn threat_delegation_chain_abuse_expired_capability_rejected() {
     );
 
     let clock = FixedClock::new(300);
-    let err = match verify_capability_with_trusted(
-        &token,
-        std::iter::once(authority.public_key()),
-        &clock,
-    ) {
+    let err = match verify_capability(&token, &capability_keys(&authority), &clock) {
         Ok(_) => panic!(
-            "verify_capability_with_trusted MUST reject a \
+            "verify_capability MUST reject a \
              capability past its expires_at; got Ok"
         ),
         Err(err) => err,
@@ -311,9 +316,7 @@ fn threat_delegation_chain_abuse_legitimate_root_capability_round_trips() {
     let token = signed_root_cap(&authority, &subject, "cap-legit", 100, 200);
 
     let clock = FixedClock::new(150);
-    if let Err(err) =
-        verify_capability_with_trusted(&token, std::iter::once(authority.public_key()), &clock)
-    {
+    if let Err(err) = verify_capability(&token, &capability_keys(&authority), &clock) {
         panic!(
             "legitimate root capability MUST verify (otherwise the deny \
              guard is over-rejecting); got {err:?}"

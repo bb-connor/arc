@@ -939,8 +939,7 @@ fn finding_challenge_a_malformed_recipe_preimage_is_refused_at_submission() -> T
     // A preimage that is absent, and one whose bytes are not the canonical
     // encoding of the recipe they claim to be. Neither is the seller's
     // precommitment, so neither may open an adjudication at all.
-    let non_canonical =
-        serde_json::to_string_pretty(&replay_recipe(&challenged.profile_ref))?;
+    let non_canonical = serde_json::to_string_pretty(&replay_recipe(&challenged.profile_ref))?;
     for preimage in [String::new(), non_canonical] {
         let branch = FindingChallengeEvidence::ReplayContradiction {
             reproduction: reproduction.clone(),
@@ -1902,10 +1901,8 @@ fn finding_challenge_uphold_refuses_an_outcome_for_a_different_challenge() -> Te
     let mut second_body = first.body.clone();
     second_body.filed_at = NOW + 1;
     second_body.challenge_id = compute_challenge_id(&second_body)?;
-    let second = SignedExportEnvelope::sign(
-        second_body,
-        &schema_signer(35, FindingChallenge::SCHEMA_ID),
-    )?;
+    let second =
+        SignedExportEnvelope::sign(second_body, &schema_signer(35, FindingChallenge::SCHEMA_ID))?;
     let mut outcomes = Vec::new();
     for (challenge, at) in [(&first, NOW), (&second, NOW + 1)] {
         deployment

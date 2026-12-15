@@ -49,8 +49,8 @@ pub use premium::{
     PREMIUM_LOW_RISK_FLOOR, PREMIUM_MEDIUM_RISK_FLOOR,
 };
 
-use serde::{Deserialize, Serialize};
 use chio_core_types::Ppm;
+use serde::{Deserialize, Serialize};
 
 use crate::appraisal::AttestationVerifierFamily;
 use crate::capability::runtime_attestation::RuntimeAssuranceTier;

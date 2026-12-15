@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use chio_core::crypto::{sha256_hex, Keypair};
+use chio_core::crypto::{sha256_hex, AuthorityRole, DisjointRoleKeys, KeyId, Keypair, RoleSigner};
 use chio_core::economic_continuity::{
     qualify_generic_economic_state_batch_advance, verify_economic_effect_cancellation_advance,
     verify_economic_effect_cancellation_commit, verify_economic_effect_dispatch_advance,
@@ -36,14 +36,28 @@ fn anchor_keypair() -> Keypair {
     Keypair::from_seed(&[0x41; 32])
 }
 
+fn anchor_key_id() -> KeyId {
+    anchor_keypair().public_key().id()
+}
+
+fn anchor_signer() -> RoleSigner {
+    RoleSigner::new(AuthorityRole::EconomicAnchor, Arc::new(anchor_keypair()))
+}
+
 fn pins() -> EconomicStateAnchorPins {
-    EconomicStateAnchorPins {
-        anchor_id: "anchor-1".to_owned(),
-        namespace: "economy-prod".to_owned(),
-        signer_key_id: "anchor-key-1".to_owned(),
-        signer_key_epoch: 1,
-        signer_public_key: anchor_keypair().public_key(),
-    }
+    let keys = DisjointRoleKeys::from_pins([(
+        AuthorityRole::EconomicAnchor,
+        anchor_keypair().public_key(),
+    )])
+    .expect("economic anchor pin");
+    EconomicStateAnchorPins::new(
+        "anchor-1".to_owned(),
+        "economy-prod".to_owned(),
+        anchor_key_id(),
+        1,
+        &keys,
+    )
+    .expect("economic anchor pins")
 }
 
 fn resource_key(index: usize) -> EconomicResourceKeyV1 {
@@ -108,11 +122,11 @@ fn signed_view(
         request_replays,
         absent_request_keys,
         observed_at: 1_000 + checkpoint_sequence,
-        signer_key_id: "anchor-key-1".to_owned(),
+        signer_key_id: anchor_key_id(),
         signer_key_epoch: 1,
         anchor_signature: String::new(),
     };
-    view.seal(&anchor_keypair())?;
+    view.seal(&anchor_signer(), &pins())?;
     Ok(view)
 }
 
@@ -389,9 +403,8 @@ impl EconomicStateAnchor for FixtureAnchor {
             &committed,
             digest(&format!("fixture-cas-{}", state.cas_nonce + 1)),
             2_000 + state.cas_nonce,
-            "anchor-key-1",
-            1,
-            &anchor_keypair(),
+            &anchor_signer(),
+            &pins(),
         )?;
         let dispatch =
             verify_economic_effect_dispatch_commit(advance, &committed, commit, &pins())?;
@@ -470,11 +483,11 @@ fn successor_advance(
         request_replays: Vec::new(),
         operation_id: None,
         issued_at: 1_100 + u64::from(marker),
-        signer_key_id: "anchor-key-1".to_owned(),
+        signer_key_id: anchor_key_id(),
         signer_key_epoch: 1,
         anchor_signature: String::new(),
     };
-    batch.seal(&anchor_keypair())?;
+    batch.seal(&anchor_signer(), &pins())?;
     Ok(verify_economic_state_batch_advance(
         &current,
         batch,
@@ -540,7 +553,7 @@ proptest! {
         let mut misordered = advance.batch().clone();
         misordered.transitions.swap(0, 1);
         let mut misordered_reseal = misordered.clone();
-        prop_assert!(misordered_reseal.seal(&anchor_keypair()).is_err());
+        prop_assert!(misordered_reseal.seal(&anchor_signer(), &pins()).is_err());
         prop_assert!(verify_economic_state_batch_advance(
             &current,
             misordered,
@@ -551,7 +564,7 @@ proptest! {
         let mut stale = advance.batch().clone();
         stale.transitions[0].expected_head_digest = Some(digest("stale-head"));
         let mut stale_reseal = stale.clone();
-        prop_assert!(stale_reseal.seal(&anchor_keypair()).is_err());
+        prop_assert!(stale_reseal.seal(&anchor_signer(), &pins()).is_err());
         prop_assert!(verify_economic_state_batch_advance(
             &current,
             stale,
@@ -564,7 +577,7 @@ proptest! {
         regressing.transitions[0].next_head.resource_version = 1;
         regressing.transitions[0].next_head.lifecycle_fence = 1;
         let mut regressing_reseal = regressing.clone();
-        prop_assert!(regressing_reseal.seal(&anchor_keypair()).is_err());
+        prop_assert!(regressing_reseal.seal(&anchor_signer(), &pins()).is_err());
         prop_assert!(verify_economic_state_batch_advance(
             &current,
             regressing,
@@ -690,11 +703,11 @@ fn effect_dispatch_advance(
         request_replays: Vec::new(),
         operation_id: Some(dispatched.operation_id.clone()),
         issued_at: 1_200,
-        signer_key_id: "anchor-key-1".to_owned(),
+        signer_key_id: anchor_key_id(),
         signer_key_epoch: 1,
         anchor_signature: String::new(),
     };
-    batch.seal(&anchor_keypair())?;
+    batch.seal(&anchor_signer(), &pins())?;
     let advance = verify_economic_state_batch_advance(&current, batch, &pins(), &DirectVerifier)?;
     Ok(verify_economic_effect_dispatch_advance(
         advance,
@@ -749,11 +762,11 @@ fn effect_cancellation_advance(
         request_replays: Vec::new(),
         operation_id: Some(cancelled.operation_id.clone()),
         issued_at: 1_200,
-        signer_key_id: "anchor-key-1".to_owned(),
+        signer_key_id: anchor_key_id(),
         signer_key_epoch: 1,
         anchor_signature: String::new(),
     };
-    batch.seal(&anchor_keypair())?;
+    batch.seal(&anchor_signer(), &pins())?;
     let advance = verify_economic_state_batch_advance(&current, batch, &pins(), &DirectVerifier)?;
     Ok(verify_economic_effect_cancellation_advance(
         advance,

@@ -92,33 +92,36 @@ impl Fixture {
     }
 
     fn policy_without_auditors(&self) -> KeyLogPolicy {
-        chio_keyring::test_support::enrolled_genesis_policy(KeyLogPolicyConfig {
-            role: support::LOG_ROLE,
-            cold_root: support::cold_root(),
-            log_id: LogId::new("log.enterprise.test").test_unwrap(),
-            authority_id: AuthorityId::new("authority.enterprise.test").test_unwrap(),
-            bootstrap_key: self.bootstrap.public_key(),
-            operator_key: self.operator.public_key().test_unwrap(),
-            witness_roster_id: WitnessRosterId::new("roster.enterprise.v1").test_unwrap(),
-            witness_keys: BTreeMap::from([
-                (
-                    WitnessId::new("witness.a").test_unwrap(),
-                    self.witness_a.public_key().test_unwrap(),
-                ),
-                (
-                    WitnessId::new("witness.b").test_unwrap(),
-                    self.witness_b.public_key().test_unwrap(),
-                ),
-                (
-                    WitnessId::new("witness.c").test_unwrap(),
-                    self.witness_c.public_key().test_unwrap(),
-                ),
-            ]),
-            recovery_policy_id: RecoveryPolicyId::new("recovery.enterprise.v1").test_unwrap(),
-            recovery_keys: BTreeMap::new(),
-            recovery_threshold: 0,
-            max_checkpoint_future_skew: 100,
-        }, &mut self.genesis_body())
+        chio_keyring::test_support::enrolled_genesis_policy(
+            KeyLogPolicyConfig {
+                role: support::LOG_ROLE,
+                cold_root: support::cold_root(),
+                log_id: LogId::new("log.enterprise.test").test_unwrap(),
+                authority_id: AuthorityId::new("authority.enterprise.test").test_unwrap(),
+                bootstrap_key: self.bootstrap.public_key(),
+                operator_key: self.operator.public_key().test_unwrap(),
+                witness_roster_id: WitnessRosterId::new("roster.enterprise.v1").test_unwrap(),
+                witness_keys: BTreeMap::from([
+                    (
+                        WitnessId::new("witness.a").test_unwrap(),
+                        self.witness_a.public_key().test_unwrap(),
+                    ),
+                    (
+                        WitnessId::new("witness.b").test_unwrap(),
+                        self.witness_b.public_key().test_unwrap(),
+                    ),
+                    (
+                        WitnessId::new("witness.c").test_unwrap(),
+                        self.witness_c.public_key().test_unwrap(),
+                    ),
+                ]),
+                recovery_policy_id: RecoveryPolicyId::new("recovery.enterprise.v1").test_unwrap(),
+                recovery_keys: BTreeMap::new(),
+                recovery_threshold: 0,
+                max_checkpoint_future_skew: 100,
+            },
+            &mut self.genesis_body(),
+        )
         .test_unwrap()
     }
 
@@ -142,7 +145,9 @@ impl Fixture {
             authority_id: AuthorityId::new("authority.enterprise.test").test_unwrap(),
             key_id: self.old.public_key().id(),
             public_key: self.old.public_key(),
-            operation: KeyLogOperation::Genesis { role: support::LOG_ROLE },
+            operation: KeyLogOperation::Genesis {
+                role: support::LOG_ROLE,
+            },
             effective_at: 1_000,
             verify_until: None,
             reason: Some(EventReason::new("initial authority key").test_unwrap()),

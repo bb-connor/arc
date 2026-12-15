@@ -23,7 +23,10 @@ fn shorter_signed_request(
     let submitter = Keypair::from_seed(&[0x83_u8; 32]);
     assert_eq!(proof_body.submitter, submitter.public_key());
     let proof = ActiveResponseSubmissionProof::sign(proof_body, &submitter).test_unwrap();
-    assert!(proof.verify_integrity_embedded_key().test_unwrap());
+    assert_eq!(
+        proof.verify_for_plan_submitter(&submitter.public_key().id()),
+        Ok(())
+    );
     assert_ne!(
         chio_kernel::active_response_submission_proof_digest(&proof).test_unwrap(),
         chio_kernel::active_response_submission_proof_digest(
@@ -304,3 +307,45 @@ fn different_signed_shorter_artifact_cannot_cancel_original_governed_reservation
 
 #[path = "artifact_identity/canonical_pin.rs"]
 mod canonical_pin;
+
+/// The consumer binds the submission proof to the reserved plan's pinned
+/// submitter before the reservation binds the artifact digest. A proof that
+/// is internally consistent but names and is signed by another key never
+/// verifies under its own carried key.
+#[test]
+fn a_self_consistent_proof_from_another_submitter_is_refused_before_reservation() {
+    let (_initial_time, fixture) = stable_fixture(true);
+    let original = fixture.native_request();
+    let plan = original.response_plan();
+    let authorization = original.authorization();
+    let admitted_at = authorization.submission_proof().body.issued_at_unix_ms;
+    let artifacts = |proof: ActiveResponseSubmissionProof| {
+        AttestedFindingAdmissionArtifacts::new(
+            original.admission_artifact_ref().clone(),
+            authorization.operator_capability().clone(),
+            authorization.governed_intent().clone(),
+            proof,
+            original.threshold_proposal().cloned(),
+            original.approval_tokens().to_vec(),
+        )
+    };
+
+    let pinned = artifacts(authorization.submission_proof().clone());
+    assert!(pinned
+        .verify_admission_artifacts(original.admission_artifact_ref(), plan, admitted_at)
+        .is_ok());
+
+    let impostor = Keypair::from_seed(&[0x84_u8; 32]);
+    let mut body = authorization.submission_proof().body.clone();
+    body.submitter = impostor.public_key();
+    let forged = ActiveResponseSubmissionProof::sign(body, &impostor).test_unwrap();
+    assert_eq!(
+        forged.verify_for_plan_submitter(&impostor.public_key().id()),
+        Ok(()),
+        "the forged proof is internally consistent"
+    );
+    let refused = artifacts(forged)
+        .verify_admission_artifacts(original.admission_artifact_ref(), plan, admitted_at)
+        .test_unwrap_err();
+    assert_eq!(refused, PortError::integrity_failure());
+}

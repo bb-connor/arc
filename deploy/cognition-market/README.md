@@ -94,11 +94,12 @@ provision a fresh database instead of migrating an existing one.
 
 `CHIO_FINDING_NETWORK_CANARY_POOL` names the manifest, not an individual
 Finding. It is canonical JSON with schema
-`chio.finding.network-canary-pool.v1` and a `findingPaths` array. The manifest
-and every referenced Finding must be absolute, private, regular files owned by
-the canary process. Duplicate paths, duplicate Finding IDs, mixed issuers,
-inactive Findings, symlinks, and pools outside the 2 to 128 entry bound reject
-before any network mutation.
+`chio.finding.network-canary-pool.v1`, an `issuerPublicKey` (the pk1 key of the
+one issuer every Finding must verify under) and a `findingPaths` array. The
+manifest and every referenced Finding must be absolute, private, regular files
+owned by the canary process. Duplicate paths, duplicate Finding IDs, a Finding
+that does not verify under the pinned issuer, inactive Findings, symlinks, and
+pools outside the 2 to 128 entry bound reject before any network mutation.
 
 Every principal admitted to submit signed artifacts must carry its signer key
 in `capabilityPublicKey` as canonical ML-DSA-87 `pk1` text, including

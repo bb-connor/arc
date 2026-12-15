@@ -22,8 +22,8 @@ fn archive_schema_rejects_substituted_security_identity_guards(
     Ok(())
 }
 
-use chio_test_support::temp_sqlite_path;
 use super::support::*;
+use chio_test_support::temp_sqlite_path;
 
 #[test]
 fn archive_schema_is_stamped_with_the_current_version() -> Result<(), Box<dyn std::error::Error>> {
@@ -56,7 +56,7 @@ fn archive_schema_is_stamped_with_the_current_version() -> Result<(), Box<dyn st
     connection.execute_batch("DETACH DATABASE archive")?;
 
     assert!(matches!(
-        crate::SqliteReceiptStore::open_existing(&archive, receipt_trust()).map(with_test_keys),
+        crate::SqliteReceiptStore::open_existing(&archive, store_trust()).map(with_test_keys),
         Err(ReceiptStoreError::Schema(
             chio_security_types::schema::SchemaRefusal::CatalogMismatch
         ))

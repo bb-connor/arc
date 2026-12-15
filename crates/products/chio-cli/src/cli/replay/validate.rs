@@ -338,7 +338,11 @@ mod replay_validate_tests {
     fn load_tenant_pubkey_refuses_legacy_raw_and_hex_keys() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("pk.bad");
-        for invalid in [vec![9u8; 32], "ab".repeat(32).into_bytes(), b"garbage".to_vec()] {
+        for invalid in [
+            vec![9u8; 32],
+            "ab".repeat(32).into_bytes(),
+            b"garbage".to_vec(),
+        ] {
             std::fs::write(&path, invalid).unwrap();
             let err = load_tenant_pubkey(&path).unwrap_err();
             assert!(matches!(err, ValidateError::TenantSig(_)));

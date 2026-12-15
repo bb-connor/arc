@@ -110,7 +110,6 @@ fn output_fixture(
     }
 }
 
-
 fn assert_terminal_identity(
     response: &ToolCallResponse,
     operation: &AdmissionOperationV1,

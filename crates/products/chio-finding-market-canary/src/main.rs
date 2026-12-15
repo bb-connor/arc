@@ -9,6 +9,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use chio_control_plane::trust_control::finding_hosted_profile::{
     FindingHostedAuthMethod, FindingHostedProfile, FindingHostedSigningRole,
 };
+use chio_core_types::crypto::{registered_wrapper_schema_role, DisjointRoleKeys};
+use chio_core_types::receipt::lineage::{SignedExportEnvelope, SignedExportPayload};
 use chio_core_types::{canonical_json_bytes, canonical_json_bytes_from_str, sha256_hex, PublicKey};
 use chio_egress_contract::{ContractResponse, HttpEgressContract};
 use chio_finding_market_store_postgres::{
@@ -239,6 +241,8 @@ fn network_egress_contract(
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct NetworkFindingPool {
     schema: String,
+    /// pk1 key of the one issuer every pool finding must verify under.
+    issuer_public_key: String,
     finding_paths: Vec<String>,
 }
 
@@ -549,9 +553,12 @@ fn load_network_finding_pool(
     {
         return Err("network_canary_finding_pool_invalid");
     }
+    let issuer = PublicKey::from_text(&pool.issuer_public_key)
+        .map_err(|_| "network_canary_finding_pool_invalid")?;
+    let issuer_keys = pinned_role_keys(chio_finding::FINDING_SCHEMA_V1, &issuer)
+        .map_err(|_| "network_canary_finding_pool_invalid")?;
     let mut paths = BTreeSet::new();
     let mut finding_ids = BTreeSet::new();
-    let mut issuer = None;
     let mut candidates = Vec::with_capacity(pool.finding_paths.len());
     for finding_path in pool.finding_paths {
         if finding_path.is_empty()
@@ -564,17 +571,14 @@ fn load_network_finding_pool(
         }
         let (bytes, finding): (Vec<u8>, chio_finding::Finding) =
             read_canonical_private_bytes(Path::new(&finding_path))?;
-        chio_finding::verify_finding(&finding).map_err(|_| "network_canary_finding_invalid")?;
+        chio_finding::verify_finding(&finding, &issuer.id(), &issuer_keys)
+            .map_err(|_| "network_canary_finding_invalid")?;
         if finding.issued_at > now
             || finding.expires_at <= now
             || !finding_ids.insert(finding.finding_id.clone())
-            || issuer
-                .as_ref()
-                .is_some_and(|expected| expected != &finding.issuer)
         {
             return Err("network_canary_finding_pool_invalid");
         }
-        issuer.get_or_insert_with(|| finding.issuer.clone());
         candidates.push(NetworkFindingCandidate { bytes, finding });
     }
     candidates.sort_by_cached_key(|candidate| {
@@ -1001,18 +1005,12 @@ fn validate_job(profile: &FindingHostedProfile, job: &CanaryJob) -> Result<(), &
     {
         return Err("canary_job_binding_invalid");
     }
-    let authority = PublicKey::from_hex(&profile.kernel_public_key_hex)
-        .map_err(|_| "canary_profile_invalid")?;
-    if job.payload.capability.signer_key != authority
-        || !job
-            .payload
-            .capability
-            .verify_signature(&authority)
-            .map_err(|_| "canary_capability_invalid")?
-    {
-        return Err("canary_capability_invalid");
-    }
-    Ok(())
+    verify_profile_pinned_export(
+        &job.payload.capability,
+        &profile.worker_capability_public_key,
+        "worker_capability",
+        "canary_capability_invalid",
+    )
 }
 
 fn candidate_binding_is_exact(current: &str, job: &str, profile: &str) -> bool {
@@ -1119,15 +1117,16 @@ async fn verify(
         .ok_or("canary_terminal_mismatch")?;
     let envelope: SignedFindingWorkerResult =
         serde_json::from_slice(result_json).map_err(|_| "canary_result_invalid")?;
-    let signer = worker_signer(profile)?;
+    verify_profile_pinned_export(
+        &envelope,
+        worker_signer_key(profile)?,
+        "worker_result",
+        "canary_result_invalid",
+    )?;
     let body = &envelope.body;
     let limits = &job.payload.job.resource_limits;
     let enforcement = &body.result.guest_enforcement;
-    if envelope.signer_key != signer
-        || !envelope
-            .verify_signature(&signer)
-            .map_err(|_| "canary_result_invalid")?
-        || body.tenant_id != job.tenant_id
+    if body.tenant_id != job.tenant_id
         || body.job_id != job.job_id
         || body.request_sha256 != job.request_sha256
         || body.worker_binary_sha256 != profile.worker.worker_binary_sha256
@@ -1183,13 +1182,35 @@ fn report(
     })
 }
 
-fn worker_signer(profile: &FindingHostedProfile) -> Result<PublicKey, &'static str> {
-    let signer = profile
+/// The pk1 key the profile pins for the Worker signing role.
+fn worker_signer_key(profile: &FindingHostedProfile) -> Result<&str, &'static str> {
+    profile
         .signers
         .iter()
         .find(|signer| signer.role == FindingHostedSigningRole::Worker)
-        .ok_or("canary_profile_invalid")?;
-    PublicKey::from_hex(&signer.public_key_hex).map_err(|_| "canary_profile_invalid")
+        .map(|signer| signer.public_key.as_str())
+        .ok_or("canary_profile_invalid")
+}
+
+/// `key` enrolled under the role the schema table gives `schema`.
+fn pinned_role_keys(schema: &str, key: &PublicKey) -> Result<DisjointRoleKeys, &'static str> {
+    let role = registered_wrapper_schema_role(schema).ok_or("canary_profile_invalid")?;
+    DisjointRoleKeys::from_pins([(role, key.clone())]).map_err(|_| "canary_profile_invalid")
+}
+
+/// Verify `envelope` through the canonical pinned-KeyId export verification
+/// under the profile's pk1 pin for its signer. A malformed pin refuses as
+/// `canary_profile_invalid`; an envelope that does not verify refuses as
+/// `invalid`.
+fn verify_profile_pinned_export<T: SignedExportPayload + Clone>(
+    envelope: &SignedExportEnvelope<T>,
+    pinned_pk1: &str,
+    label: &'static str,
+    invalid: &'static str,
+) -> Result<(), &'static str> {
+    let key = PublicKey::from_text(pinned_pk1).map_err(|_| "canary_profile_invalid")?;
+    let keys = pinned_role_keys(T::SCHEMA_ID, &key)?;
+    chio_finding::verify_pinned_envelope(envelope, &key.id(), label, &keys).map_err(|_| invalid)
 }
 
 async fn connect_store(
@@ -1328,14 +1349,19 @@ mod tests {
             status_feed_ref: format!("status:{marker}"),
             license_ref: None,
             price_hint_ref: None,
-            issuer: issuer.public_key(),
+            issuer: issuer.public_key().id(),
             issued_at: now.saturating_sub(1),
             expires_at: now.saturating_add(3_600),
             signature: String::new(),
         };
         finding.finding_id = compute_finding_id(&finding)
             .unwrap_or_else(|error| panic!("test finding id failed: {error}"));
-        sign_finding(finding, &issuer)
+        let signer = chio_core_types::crypto::RoleSigner::new(
+            registered_wrapper_schema_role(FINDING_SCHEMA_V1)
+                .unwrap_or_else(|| panic!("the finding schema has no registered role")),
+            std::sync::Arc::new(issuer),
+        );
+        sign_finding(finding, &signer)
             .unwrap_or_else(|error| panic!("test finding signing failed: {error}"))
     }
 
@@ -1481,6 +1507,7 @@ mod tests {
             &pool_path,
             &serde_json::json!({
                 "schema": NETWORK_FINDING_POOL_SCHEMA,
+                "issuerPublicKey": Keypair::from_seed(&[61; 32]).public_key().to_text(),
                 "findingPaths": [
                     first_path.to_string_lossy(),
                     second_path.to_string_lossy()
@@ -1503,6 +1530,7 @@ mod tests {
             &duplicate_pool_path,
             &serde_json::json!({
                 "schema": NETWORK_FINDING_POOL_SCHEMA,
+                "issuerPublicKey": Keypair::from_seed(&[61; 32]).public_key().to_text(),
                 "findingPaths": [
                     first_path.to_string_lossy(),
                     duplicate_path.to_string_lossy()

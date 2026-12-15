@@ -207,16 +207,10 @@ fn dispatched_refusal_replays_one_signed_terminal_across_restart() -> TestResult
         crate::budget_store::BudgetHoldDispositionView::Reversed
     );
     assert_eq!(kernel.receipt_log().len(), 1);
-    assert_exact_response(
-        &initial,
-        &kernel.evaluate_tool_call_blocking(&request)?,
-    );
+    assert_exact_response(&initial, &kernel.evaluate_tool_call_blocking(&request)?);
     assert_eq!(kernel.receipt_log().len(), 1);
 
-    assert_exact_response(
-        &initial,
-        &recovered.evaluate_tool_call_blocking(&request)?,
-    );
+    assert_exact_response(&initial, &recovered.evaluate_tool_call_blocking(&request)?);
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     assert_eq!(store.operation(), operation);
     assert_eq!(store.budget.get_budget_hold(hold_id.as_str())?, Some(hold));
@@ -264,15 +258,9 @@ fn compensated_budget_denial_replays_original_signed_bytes() -> TestResult {
         AdmissionOperationState::CompensatedBeforeDispatch
     );
     assert!(terminal.dispatch_commit().is_none());
-    assert_exact_response(
-        &initial,
-        &kernel.evaluate_tool_call_blocking(&request)?,
-    );
+    assert_exact_response(&initial, &kernel.evaluate_tool_call_blocking(&request)?);
 
-    assert_exact_response(
-        &initial,
-        &recovered.evaluate_tool_call_blocking(&request)?,
-    );
+    assert_exact_response(&initial, &recovered.evaluate_tool_call_blocking(&request)?);
     assert_eq!(store.operation(), terminal);
     assert_eq!(calls.load(Ordering::SeqCst), 0);
     assert_eq!(kernel.receipt_log().len(), 1);
@@ -412,10 +400,7 @@ fn refused_delivery_mirror_failure_retains_the_committed_receipt() -> TestResult
     assert_eq!(mirror.successful_appends(), 1);
     assert_eq!(store.operation(), terminal);
     assert_eq!(calls.load(Ordering::SeqCst), 1);
-    assert_exact_response(
-        &replay,
-        &kernel.evaluate_tool_call_blocking(&request)?,
-    );
+    assert_exact_response(&replay, &kernel.evaluate_tool_call_blocking(&request)?);
     assert_eq!(mirror.successful_appends(), 1);
     Ok(())
 }

@@ -34,15 +34,15 @@ DEFAULT_MANIFEST = REPO_ROOT / "docs/research/evidence-archive.json"
 ROOTS = (
     "docs/papers",
     "docs/research",
-    "docs/market/open-agent-work",
+    "docs/research/open-agent-work",
 )
 RAW_SUFFIXES = (".stdout", ".stderr", ".log", ".gz", ".ndjson", ".jsonl")
 RAW_DIRECTORY = re.compile(r"(^|/)(evidence|[a-z0-9-]+-evidence|results|history)/")
 RAW_DOCUMENT = re.compile(r"-(results|evidence)\.json$")
 RAW_FILES = frozenset(
     {
-        "docs/market/open-agent-work/08-workspace-inventory.json",
-        "docs/market/open-agent-work/execution/00-source-inputs.json",
+        "docs/research/open-agent-work/08-workspace-inventory.json",
+        "docs/research/open-agent-work/execution/00-source-inputs.json",
     }
 )
 

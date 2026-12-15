@@ -2,11 +2,11 @@
 //! sealing uses the existing destination fixture, not a live runtime verifier.
 
 use super::*;
+use chio_core::crypto::{AuthorityRole, RoleSigner};
 use chio_kernel::admission_operation::runtime_participant::{
     RuntimeParticipantClaimHistoryV1, RuntimeParticipantClaimReferenceV1,
     RuntimeParticipantDisposition,
 };
-use chio_core::crypto::{AuthorityRole, RoleSigner};
 use chio_kernel::admission_operation::{AdmissionOperationStoreError, AdmissionRecoveryError};
 use chio_kernel::test_support::RetainedTestOrigins;
 use chio_kernel::{ChioKernel, KernelConfig};
@@ -16,10 +16,16 @@ use chio_kernel::{ChioKernel, KernelConfig};
 fn kernel(fixture: &Fixture, origins: &Arc<RetainedTestOrigins>) -> TestResult<ChioKernel> {
     let authorities = chio_kernel::KernelAuthorities::new(
         chio_kernel::KernelAuthoritiesSpec {
-            receipt: RoleSigner::new(AuthorityRole::Receipt, Arc::new(super::super::super::retained_request::original_signer()?)),
+            receipt: RoleSigner::new(
+                AuthorityRole::Receipt,
+                Arc::new(super::super::super::retained_request::original_signer()?),
+            ),
             dispatch: RoleSigner::new(AuthorityRole::Dispatch, Arc::new(Keypair::generate())),
             capability: RoleSigner::new(AuthorityRole::Capability, Arc::new(Keypair::generate())),
-            checkpoint: Some(RoleSigner::new(AuthorityRole::Checkpoint, Arc::new(Keypair::generate()))),
+            checkpoint: Some(RoleSigner::new(
+                AuthorityRole::Checkpoint,
+                Arc::new(Keypair::generate()),
+            )),
             finding_pool: None,
             exempt_dsse: None,
         },

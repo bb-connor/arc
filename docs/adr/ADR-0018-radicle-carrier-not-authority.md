@@ -63,7 +63,7 @@ the actual work.** Most required correctness work is internal to Chio and
 identical regardless of where checkpoints are published. The earlier 80 to 85
 percent estimate is withdrawn because registry schema names do not map
 one-to-one to independent commitment work. The transparency program document
-(`docs/architecture/transparency/README.md`) is the authoritative plan and
+(`docs/internal/architecture/transparency/README.md`) is the authoritative plan and
 takes priority over any carrier work.
 
 If a carrier is later built, it is bound by these invariants, which are

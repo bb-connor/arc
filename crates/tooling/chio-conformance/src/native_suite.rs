@@ -814,7 +814,7 @@ enum TraceRevocationTarget {
 }
 
 /// Capture one trace under a freshly generated Receipt key.
-pub fn capture_runtime_revocation_trace(context: &str) -> Result<Vec<u8>, NativeSuiteError> {
+pub fn capture_runtime_revocation_trace(context: &str) -> Result<CapturedTrace, NativeSuiteError> {
     capture_runtime_revocation_trace_with_store(
         Arc::new(Keypair::generate()),
         context,
@@ -823,15 +823,37 @@ pub fn capture_runtime_revocation_trace(context: &str) -> Result<Vec<u8>, Native
         TraceRevocationTarget::DelegationAncestor,
         RuntimeTraceMutation::None,
     )
-    .map(|captured| captured.bytes)
 }
 
 /// An unsigned runtime trace plus the Receipt pin the harness configured for
 /// the traced kernel. The pin comes from the harness, never from the trace.
-struct CapturedTrace {
+pub struct CapturedTrace {
     bytes: Vec<u8>,
-    #[cfg_attr(not(test), allow(dead_code))]
     receipt_pin: chio_core::crypto::PublicKey,
+}
+
+impl CapturedTrace {
+    /// The captured trace bytes.
+    #[must_use]
+    pub fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    /// The Receipt keys a projection of this trace trusts: the harness pin.
+    pub fn trusted_receipt_keys(&self) -> Result<TrustedKernelKeys, NativeSuiteError> {
+        trusted_receipt_pin(&self.receipt_pin)
+    }
+}
+
+/// The trusted kernel keys that admit exactly one Receipt pin.
+fn trusted_receipt_pin(
+    pin: &chio_core::crypto::PublicKey,
+) -> Result<TrustedKernelKeys, NativeSuiteError> {
+    TrustedKernelKeys::new(
+        [pin.clone()],
+        &DisjointRoleKeys::from_pins([(AuthorityRole::Receipt, pin.clone())])?,
+    )
+    .map_err(|error| NativeSuiteError::Http(error.to_string()))
 }
 
 fn capture_runtime_revocation_trace_with_store(
@@ -899,13 +921,7 @@ fn capture_runtime_revocation_trace_with_store(
             "trace kernel Receipt identity differs from its pin".to_string(),
         ));
     }
-    let receipt_trust = ReceiptTrustSource::fixed(
-        TrustedKernelKeys::new(
-            [receipt_pin.clone()],
-            &DisjointRoleKeys::from_pins([(AuthorityRole::Receipt, receipt_pin.clone())])?,
-        )
-        .map_err(|error| NativeSuiteError::Http(error.to_string()))?,
-    );
+    let receipt_trust = ReceiptTrustSource::fixed(trusted_receipt_pin(&receipt_pin)?);
     kernel.set_receipt_store(Box::new(SqliteReceiptStore::open(
         receipt_store_path,
         receipt_trust,

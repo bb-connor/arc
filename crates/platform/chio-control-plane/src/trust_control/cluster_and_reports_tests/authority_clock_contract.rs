@@ -323,7 +323,12 @@ async fn final_f11_public_verification_does_not_activate_future_successor() {
     let authority = pair.authority.as_ref().test_unwrap();
     let source = &pair.exporter.state;
     let retired = authority_store(source).status().test_unwrap().public_key;
-    authority.rotate(source, pair.kernel.as_ref().test_unwrap(), SUCCESSOR_SEED, None);
+    authority.rotate(
+        source,
+        pair.kernel.as_ref().test_unwrap(),
+        SUCCESSOR_SEED,
+        None,
+    );
     authority.retire(source, &retired.id());
     let successor = crate::test_keys::capability_signer(SUCCESSOR_SEED);
     pair.importer_clock.set(pair.provisioned_at + 59);
@@ -481,9 +486,7 @@ pub(super) fn revoking_extension(
     at: u64,
 ) -> chio_kernel::authority::replication::SignedAuthoritySnapshot {
     use chio_kernel::authority::lifecycle::AuthorityLifecycleChange;
-    use chio_kernel::authority::replication::{
-        SignedAuthoritySnapshot, SignedAuthorityTransition,
-    };
+    use chio_kernel::authority::replication::{SignedAuthoritySnapshot, SignedAuthorityTransition};
     let enrollment = authority.chain.enrollment();
     let anchor = enrollment.anchor();
     let keys = enrollment.keys();
@@ -504,9 +507,8 @@ pub(super) fn revoking_extension(
         )
         .test_unwrap(),
     );
-    let rotated =
-        SignedAuthoritySnapshot::sign(anchor, transitions.clone(), at, &successor, keys)
-            .test_unwrap();
+    let rotated = SignedAuthoritySnapshot::sign(anchor, transitions.clone(), at, &successor, keys)
+        .test_unwrap();
     let rotated_commitment = rotated
         .proof
         .as_ref()
@@ -575,13 +577,8 @@ pub(super) struct CustodyHold {
 /// as well). The follower is an observer of the same operator enrollment
 /// holding the custodian's envelope: only the custodian signs, and only an
 /// authenticated, leader-confirmed import may authorize the follower to serve.
-pub(super) fn custodian_and_relay() -> (
-    CustodyHold,
-    ServedPeer,
-    ServedPeer,
-    TrustServiceState,
-    u64,
-) {
+pub(super) fn custodian_and_relay() -> (CustodyHold, ServedPeer, ServedPeer, TrustServiceState, u64)
+{
     let directory = chio_test_support::private_tempdir().test_unwrap();
     let now = unix_timestamp_now().test_unwrap();
     let path = directory.path().join("follower.sqlite3");

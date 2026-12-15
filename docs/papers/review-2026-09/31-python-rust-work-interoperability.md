@@ -111,7 +111,7 @@ operation and novelty. Whitespace and no-em-dash checks pass. The prior phase's
 native Rust qualification is retained as historical evidence; it was not rerun
 or relabeled as a new kernel test run.
 
-The [evidence manifest](evidence/31-python-rust-work-interoperability/manifest.json)
+The evidence manifest
 binds this phase's public artifacts, implementation snapshot, dependency lock,
 logs and source inventory. It records the prior source comparison and binary
 hash without claiming a reproducible build. Export checks exclude both seeds

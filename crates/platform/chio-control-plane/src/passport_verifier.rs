@@ -7,15 +7,15 @@ use chio_core::crypto::{AuthorityRole, KeySet, RoleKeyResolver};
 use chio_core::{canonical_json_bytes, sha256_hex};
 use chio_credentials::{
     build_oid4vci_passport_offer, ensure_signed_passport_verifier_policy_active,
-    verify_agent_passport,
-    verify_passport_presentation_challenge, verify_signed_passport_verifier_policy, AgentPassport,
-    Oid4vciChioPassportStatusReference, Oid4vciCredentialIssuerMetadata, Oid4vciCredentialOffer,
-    Oid4vciCredentialRequest, Oid4vciCredentialResponse, Oid4vciTokenRequest, Oid4vciTokenResponse,
-    Oid4vpRequestObject, PassportLifecycleRecord, PassportLifecycleResolution,
-    PassportLifecycleState, PassportPresentationChallenge, PassportPresentationResponse,
-    PassportStatusDistribution, SignedPassportVerifierPolicy, WalletExchangeTransactionState,
-    WalletExchangeTransactionStatus, CHIO_PASSPORT_JWT_VC_JSON_FORMAT,
-    CHIO_PASSPORT_OID4VCI_CREDENTIAL_CONFIGURATION_ID, CHIO_PASSPORT_SD_JWT_VC_FORMAT,
+    verify_agent_passport, verify_passport_presentation_challenge,
+    verify_signed_passport_verifier_policy, AgentPassport, Oid4vciChioPassportStatusReference,
+    Oid4vciCredentialIssuerMetadata, Oid4vciCredentialOffer, Oid4vciCredentialRequest,
+    Oid4vciCredentialResponse, Oid4vciTokenRequest, Oid4vciTokenResponse, Oid4vpRequestObject,
+    PassportLifecycleRecord, PassportLifecycleResolution, PassportLifecycleState,
+    PassportPresentationChallenge, PassportPresentationResponse, PassportStatusDistribution,
+    SignedPassportVerifierPolicy, WalletExchangeTransactionState, WalletExchangeTransactionStatus,
+    CHIO_PASSPORT_JWT_VC_JSON_FORMAT, CHIO_PASSPORT_OID4VCI_CREDENTIAL_CONFIGURATION_ID,
+    CHIO_PASSPORT_SD_JWT_VC_FORMAT,
 };
 use chrono::DateTime;
 use rusqlite::{params, Connection, OptionalExtension};
@@ -1869,8 +1869,8 @@ fn verify_passport_issuance_offer_record(
     keys: &dyn RoleKeyResolver,
 ) -> Result<(), CliError> {
     check_passport_issuance_offer_record_shape(record)?;
-    let verification = verify_agent_passport(&record.passport, keys, record.issued_at)
-        .map_err(CliError::from)?;
+    let verification =
+        verify_agent_passport(&record.passport, keys, record.issued_at).map_err(CliError::from)?;
     if let Some(context) = record.offer.chio_offer_context.as_ref() {
         if context.passport_id != verification.passport_id {
             return Err(CliError::cli_other_error(format!(

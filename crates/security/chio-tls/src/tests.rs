@@ -383,7 +383,9 @@ fn chio_leaf_pin_still_verifies_certificate_verify() -> TestResult<()> {
         ChioTrust::from_roots(vec![pinned.root.clone()])?.with_leaf_pin(leaf_sha256(&pinned.leaf));
     let client = chio_client(&trust, None, &[])?;
     let error = match handshake(client, server, NAME) {
-        Ok(_) => return Err("a pinned client accepted a CertificateVerify from another key".into()),
+        Ok(_) => {
+            return Err("a pinned client accepted a CertificateVerify from another key".into())
+        }
         Err(error) => error,
     };
     assert!(

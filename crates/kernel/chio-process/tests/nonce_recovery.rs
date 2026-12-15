@@ -76,7 +76,9 @@ async fn strict_nonce_call_completes_once_and_replays_after_reopening() -> Resul
             response.output.is_some(),
             "strict preflight was returned as a completed call"
         );
-        assert!(response.receipt.verify_signature(&support::receipt_key().public_key())?);
+        assert!(response
+            .receipt
+            .verify_signature(&support::receipt_key().public_key())?);
         assert_eq!(
             std::fs::read_to_string(directory.path().join("external.log"))?,
             "external-effect\n"
@@ -151,7 +153,9 @@ async fn strict_nonce_subprocess() -> Result {
     assert!(!crash, "strict preflight failed to reach the real tool");
     assert_eq!(response.verdict, Verdict::Deny);
     assert!(response.output.is_none());
-    assert!(response.receipt.verify_signature(&support::receipt_key().public_key())?);
+    assert!(response
+        .receipt
+        .verify_signature(&support::receipt_key().public_key())?);
     let metadata = response
         .receipt
         .metadata
@@ -218,10 +222,10 @@ async fn strict_nonce_subprocess() -> Result {
     };
     let receipts = chio_store_sqlite::SqliteReceiptStore::open(
         directory.join("receipts.db"),
-        support::receipt_trust()?,
+        chio_store_sqlite::ReceiptStoreTrust::new(support::receipt_trust()?)
+            .with_checkpoint_signer_keys(std::sync::Arc::new(checkpoint_keys()?)),
     )?
-    .with_export_signer_keys(std::sync::Arc::new(support::capability_keys()?))
-    .with_checkpoint_signer_keys(std::sync::Arc::new(checkpoint_keys()?));
+    .with_export_signer_keys(std::sync::Arc::new(support::capability_keys()?));
     receipts.create_next_receipt_checkpoint(
         1024,
         chio_kernel_core::evidence_verify::CheckpointSigner::new(&checkpoint_signer)?,
@@ -244,10 +248,7 @@ async fn strict_nonce_subprocess() -> Result {
         .iter()
         .find(|checkpoint| checkpoint.body.checkpoint_seq == proof.checkpoint_seq)
         .ok_or("unknown refusal has no checkpoint")?;
-    chio_kernel_core::evidence_verify::validate_checkpoint(
-        checkpoint,
-        &checkpoint_keys()?,
-    )?;
+    chio_kernel_core::evidence_verify::validate_checkpoint(checkpoint, &checkpoint_keys()?)?;
     assert!(proof.verify(
         &chio_core_types::crypto::canonical_json_bytes(&response.receipt)?,
         &checkpoint.body.merkle_root

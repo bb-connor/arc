@@ -26,18 +26,21 @@ fn capture_case(id: &str, nested: bool) -> bool {
 impl TestAdmissionEnrollment {
     pub(in crate::kernel) fn enroll_native_local(
         &self,
-        kernel: &ChioKernel,
-        snapshot: Arc<KernelAuthoritySnapshot>,
-        policy: &ChioScope,
-        request: &ToolCallRequest,
+        input: EnrollmentInput<'_>,
         verified: &VerifiedCapability,
-        subject: &PublicKey,
         (context, expected, parent): (
             &SecurityInvocationContext,
             &NativeSecurityAuthorityBindingV1,
             Option<&OperationContext>,
         ),
     ) -> Result<(), KernelError> {
+        let EnrollmentInput {
+            kernel,
+            snapshot,
+            policy,
+            request,
+            subject,
+        } = input;
         let mismatch = DurableAdmissionRuntime::authority_mismatch;
         if self.expected_hook.is_some()
             || !capture_case(&request.request_id, parent.is_some())

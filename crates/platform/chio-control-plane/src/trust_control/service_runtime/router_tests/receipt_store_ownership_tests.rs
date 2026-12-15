@@ -6,9 +6,9 @@ use axum::body::Body;
 use axum::http::header::{AUTHORIZATION, CONTENT_TYPE};
 use axum::http::Request;
 use chio_core::crypto::{AuthorityRole, RoleSigner};
-use chio_core::Signer as _;
 use chio_core::receipt::body::{ChioReceipt, ChioReceiptBody};
 use chio_core::receipt::decision::{Decision, ToolCallAction};
+use chio_core::Signer as _;
 use tower::ServiceExt;
 
 /// The `Receipt` key `TrustServiceConfig::test_receipt_trust` enrolls.
@@ -27,11 +27,14 @@ pub(super) fn checkpointed_store(
     checkpoint_seed: u8,
     max_batch: u64,
 ) -> Result<SqliteReceiptStore, Box<dyn std::error::Error>> {
-    let store = SqliteReceiptStore::open(path, TrustServiceConfig::test_receipt_trust())?
-        .with_checkpoint_signer_keys(Arc::new(crate::test_keys::pins(&[(
-            AuthorityRole::Checkpoint,
-            checkpoint_seed,
-        )])));
+    let store = SqliteReceiptStore::open(
+        path,
+        chio_store_sqlite::ReceiptStoreTrust::new(TrustServiceConfig::test_receipt_trust())
+            .with_checkpoint_signer_keys(Arc::new(crate::test_keys::pins(&[(
+                AuthorityRole::Checkpoint,
+                checkpoint_seed,
+            )]))),
+    )?;
     store.enable_background_checkpoints(chio_store_sqlite::BackgroundCheckpointSigner {
         signer: crate::test_keys::shared_role_signer(checkpoint_seed, AuthorityRole::Checkpoint),
         max_batch,

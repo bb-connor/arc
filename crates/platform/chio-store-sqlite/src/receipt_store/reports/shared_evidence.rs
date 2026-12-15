@@ -92,8 +92,12 @@ impl SqliteReceiptStore {
 
             let mut matched_this_receipt = false;
             for (index, snapshot) in chain.iter().enumerate() {
-                let Some(share) =
-                    cached_share(&transaction, &*capability_keys, &mut share_cache, &snapshot.capability_id)?
+                let Some(share) = cached_share(
+                    &transaction,
+                    &*capability_keys,
+                    &mut share_cache,
+                    &snapshot.capability_id,
+                )?
                 else {
                     continue;
                 };
@@ -106,8 +110,13 @@ impl SqliteReceiptStore {
 
                 let mut local_anchor_capability_id = None;
                 for candidate in chain.iter().skip(index + 1) {
-                    if cached_share(&transaction, &*capability_keys, &mut share_cache, &candidate.capability_id)?
-                        .is_none()
+                    if cached_share(
+                        &transaction,
+                        &*capability_keys,
+                        &mut share_cache,
+                        &candidate.capability_id,
+                    )?
+                    .is_none()
                     {
                         local_anchor_capability_id = Some(candidate.capability_id.clone());
                         break;

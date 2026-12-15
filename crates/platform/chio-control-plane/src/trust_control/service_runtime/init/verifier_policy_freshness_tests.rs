@@ -185,10 +185,8 @@ struct Holder {
 impl Holder {
     fn new() -> Result<Self, Box<dyn std::error::Error>> {
         let now = unix_timestamp_now()?;
-        let signer = crate::test_keys::role_signer(
-            HOLDER_SEED,
-            chio_core::crypto::AuthorityRole::Subject,
-        );
+        let signer =
+            crate::test_keys::role_signer(HOLDER_SEED, chio_core::crypto::AuthorityRole::Subject);
         let scorecard = chio_reputation::compute_local_scorecard(
             &crate::test_keys::key_id(HOLDER_SEED).to_hex(),
             now,
@@ -452,13 +450,16 @@ async fn a_registry_corrupted_after_startup_refuses_challenges_and_verifications
         &service.policies,
         chio_core::canonical_json_bytes(&tampered)?,
     )?;
-    let expected = VerifierPolicyRegistry::load(&service.policies)
+    // Loading checks integrity only; the altered policy no longer verifies
+    // under the pinned Subject key, so it is never applied.
+    let expected = VerifierPolicyRegistry::load(&service.policies)?
+        .active_policy(POLICY_ID, unix_timestamp_now()?, policy_pins().as_ref())
         .err()
-        .ok_or("the tampered registry loaded")?
+        .ok_or("the tampered policy still verified")?
         .to_string();
 
     let response = service.create_challenge().await?;
-    assert_eq!(response.status(), reqwest::StatusCode::CONFLICT);
+    assert_eq!(response.status(), reqwest::StatusCode::BAD_REQUEST);
     assert_eq!(
         error_body(response).await?,
         serde_json::json!({"error": expected})

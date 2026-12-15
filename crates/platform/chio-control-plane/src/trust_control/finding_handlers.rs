@@ -13,6 +13,7 @@
 //! are recomputed and cross-bound here; the raw-first invariant applies to the
 //! standalone artifact surfaces (publish, recipes, profiles).
 
+use chio_core::receipt::lineage::SignedBodyRef;
 use chio_finding::{
     required_finding_facets, verify_signed_authority_status, verify_signed_profile,
     verify_signed_seller_authorization, verify_signed_verifier_report, Finding,
@@ -22,7 +23,6 @@ use chio_finding::{
     SignedFindingMarketTerms, SignedFindingSellerAuthorization, SignedFindingVerifierReport,
     FINDING_REPLAY_RECIPE_INPUT_SCHEMA_V1, FINDING_SELLER_AUTHORIZATION_KEY_EPOCH_V1,
 };
-use chio_core::receipt::lineage::SignedBodyRef;
 use chio_open_market::fee_schedule::SignedOpenMarketFeeSchedule;
 use chio_open_market::finding_admission::{
     verify_finding_admission_for_activation, FindingAdmissionContext, FindingAdmissionPenaltyGate,
@@ -1627,9 +1627,7 @@ pub(crate) async fn handle_activate_finding(
             "seller authorization names a different seller than the terms",
         );
     }
-    if authorization.finding_id != finding_id
-        || authorization.finding_artifact_ref != finding_ref
-    {
+    if authorization.finding_id != finding_id || authorization.finding_artifact_ref != finding_ref {
         return plain_http_error(
             StatusCode::BAD_REQUEST,
             "seller authorization binds a different finding",
@@ -1690,10 +1688,9 @@ pub(crate) async fn handle_activate_finding(
     // activation. Digest-addressed storage proves only byte identity, so
     // re-run its body validation, governance signature, and liveness
     // checks before any profile field influences admission.
-    let profile = match store
-        .get_signed_artifact::<chio_finding::FindingChallengeVerifierProfile>(
-            &admission.profile_ref,
-        ) {
+    let profile = match store.get_signed_artifact::<chio_finding::FindingChallengeVerifierProfile>(
+        &admission.profile_ref,
+    ) {
         Ok(Some(profile)) => profile,
         Ok(None) => {
             return plain_http_error(
@@ -1800,13 +1797,13 @@ pub(crate) async fn handle_activate_finding(
             "fee schedule signer is not a configured fee-schedule operator",
         );
     }
-    let (governance_key, penalty_key) =
-        match (config.governance_authority.key(), config.market_penalty.key()) {
-            (Ok(governance), Ok(penalty)) => (governance, penalty),
-            _ => {
-                return plain_http_error(StatusCode::INTERNAL_SERVER_ERROR, "pinned keys invalid")
-            }
-        };
+    let (governance_key, penalty_key) = match (
+        config.governance_authority.key(),
+        config.market_penalty.key(),
+    ) {
+        (Ok(governance), Ok(penalty)) => (governance, penalty),
+        _ => return plain_http_error(StatusCode::INTERNAL_SERVER_ERROR, "pinned keys invalid"),
+    };
     let open_market_authority = chio_open_market::OpenMarketAuthority {
         keys: &config,
         listing: listing_authority.id(),
@@ -1817,10 +1814,11 @@ pub(crate) async fn handle_activate_finding(
         penalty: penalty_key.id(),
         prior_penalty: None,
     };
-    let seller_capability = match seller_capability_binding(&config, request.seller_authorization.body.seller) {
-        Ok(binding) => binding,
-        Err(error) => return plain_http_error(StatusCode::CONFLICT, &error),
-    };
+    let seller_capability =
+        match seller_capability_binding(&config, request.seller_authorization.body.seller) {
+            Ok(binding) => binding,
+            Err(error) => return plain_http_error(StatusCode::CONFLICT, &error),
+        };
     let venue_key_id = venue_key.id();
     let collateral_key_id = collateral_key.id();
     let admission_context = FindingAdmissionContext {

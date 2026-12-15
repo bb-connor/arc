@@ -20,7 +20,6 @@ pub(super) struct Original {
     pub(super) restart_config: KernelConfig,
 }
 
-
 pub(super) struct RecoveryFixture {
     pub(super) kernel: ChioKernel,
     pub(super) request: ToolCallRequest,
@@ -232,8 +231,7 @@ fn top_level_durable_admission_commits_before_dispatch_and_blocks_replay() {
     // Independently prepare the same challenger twice. Only the first
     // capture happens before dispatch. The second must fail after the row
     // exists even with the right issuer, request and an unused registry.
-    let (other, _, registry) =
-        competing_owner(&original, &conflict, &store, &invocations);
+    let (other, _, registry) = competing_owner(&original, &conflict, &store, &invocations);
     let (late, _, late_registry) = competing_owner(&original, &conflict, &store, &invocations);
     let mut wrong = conflict.clone();
     wrong.agent_id = make_keypair().public_key().id().to_hex();

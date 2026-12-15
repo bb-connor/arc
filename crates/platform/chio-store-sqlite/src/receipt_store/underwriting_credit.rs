@@ -300,7 +300,8 @@ impl SqliteReceiptStore {
 
         for row in rows {
             let (raw_json, lifecycle_state_raw) = row?;
-            let decision: SignedUnderwritingDecision = decode_verified_signed_export(&raw_json, export_keys.as_ref())?;
+            let decision: SignedUnderwritingDecision =
+                decode_verified_signed_export(&raw_json, export_keys.as_ref())?;
             let lifecycle_state =
                 parse_underwriting_lifecycle_state(&lifecycle_state_raw).map_err(|error| {
                     ReceiptStoreError::Conflict(format!(
@@ -529,7 +530,8 @@ impl SqliteReceiptStore {
 
         for row in rows {
             let (raw_json, lifecycle_state_raw, superseded_by_facility_id) = row?;
-            let facility: SignedCreditFacility = decode_verified_signed_export(&raw_json, export_keys.as_ref())?;
+            let facility: SignedCreditFacility =
+                decode_verified_signed_export(&raw_json, export_keys.as_ref())?;
             let persisted_lifecycle = parse_credit_facility_lifecycle_state(&lifecycle_state_raw)
                 .map_err(|error| {
                 ReceiptStoreError::Conflict(format!(
@@ -712,7 +714,8 @@ impl SqliteReceiptStore {
 
         for row in rows {
             let (raw_json, lifecycle_state_raw, superseded_by_bond_id) = row?;
-            let bond: SignedCreditBond = decode_verified_signed_export(&raw_json, export_keys.as_ref())?;
+            let bond: SignedCreditBond =
+                decode_verified_signed_export(&raw_json, export_keys.as_ref())?;
             let persisted_lifecycle = parse_credit_bond_lifecycle_state(&lifecycle_state_raw)
                 .map_err(|error| {
                     ReceiptStoreError::Conflict(format!(
@@ -869,7 +872,8 @@ impl SqliteReceiptStore {
 
         for row in rows {
             let raw_json = row?;
-            let event: SignedCreditLossLifecycle = decode_verified_signed_export(&raw_json, export_keys.as_ref())?;
+            let event: SignedCreditLossLifecycle =
+                decode_verified_signed_export(&raw_json, export_keys.as_ref())?;
             let body = &event.body;
             let summary = &body.report.summary;
             if normalized

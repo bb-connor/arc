@@ -5,8 +5,8 @@ use chio_kernel::ReceiptStore;
 use crate::receipt_store::SqliteReceiptStore;
 
 use super::support::{
-    make_receipt, make_receipt_with_currency, open_store, receipt_trust, temp_sqlite_path, with_issuer,
-    ReceiptCost,
+    make_receipt, make_receipt_with_currency, open_store, receipt_trust, temp_sqlite_path,
+    with_issuer, ReceiptCost,
 };
 #[test]
 fn test_query_no_filters() {

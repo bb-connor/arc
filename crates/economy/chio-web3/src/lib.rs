@@ -15,6 +15,8 @@ pub mod anchors;
 pub mod chain;
 pub mod contracts;
 pub mod error;
+#[cfg(any(test, feature = "test-support"))]
+pub mod fixture_pins;
 pub mod identity;
 pub mod qualification;
 pub mod settlement;

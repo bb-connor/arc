@@ -1,7 +1,7 @@
 //! Local authority-status signer for the single-operator pilot.
 
-use chio_core::receipt::lineage::SignedExportEnvelope;
 use chio_core::crypto::{AuthorityRole, RoleSigner, Signer};
+use chio_core::receipt::lineage::SignedExportEnvelope;
 use chio_core::AnchorInclusionProof;
 use chio_finding::{
     FindingAuthorityStatus, SignedFindingAuthorityStatus, FINDING_AUTHORITY_STATUS_SCHEMA_V1,

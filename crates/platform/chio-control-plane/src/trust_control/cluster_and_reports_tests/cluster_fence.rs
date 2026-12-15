@@ -26,8 +26,7 @@ fn enrolled_config(path: &Path) -> TrustServiceConfig {
 
     // Select the complete peer policy and starting generation before either
     // signed transition is produced. The service receives only public pins.
-    let [root, current, successor] =
-        PEER_KEYS.map(crate::test_keys::public_key);
+    let [root, current, successor] = PEER_KEYS.map(crate::test_keys::public_key);
     let anchor = AuthorityReplicationAnchor::new(
         "cluster-fence".into(),
         AuthoritySnapshot {

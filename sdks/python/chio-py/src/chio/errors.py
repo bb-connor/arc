@@ -14,6 +14,18 @@ ChioInvariantErrorCode = Literal[
     "unsupported_algorithm",
     "signature_rejected",
     "disclosure",
+    "ffi_unavailable",
+    "invalid_seed",
+    "buffer_too_small",
+    "invalid_key_id",
+    "role_refused_schema",
+    "unresolved_signer",
+    "signer_key_mismatch",
+    "signature_verification_failed",
+    "untrusted_input",
+    "entropy_unavailable",
+    "signing_failed",
+    "internal",
 ]
 
 

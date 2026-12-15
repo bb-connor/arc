@@ -176,7 +176,10 @@ fn make_test_request() -> ToolCallRequest {
             delegation_chain: vec![],
             aggregate_invocation_budget: None,
         },
-        &chio_core::crypto::RoleSigner::new(chio_core::crypto::AuthorityRole::Capability, std::sync::Arc::new(issuer.clone())),
+        &chio_core::crypto::RoleSigner::new(
+            chio_core::crypto::AuthorityRole::Capability,
+            std::sync::Arc::new(issuer.clone()),
+        ),
     ) {
         Ok(token) => token,
         Err(err) => panic!("capability signing failed: {err}"),

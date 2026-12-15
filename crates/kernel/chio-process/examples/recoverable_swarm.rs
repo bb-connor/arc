@@ -75,7 +75,9 @@ async fn worker(path: &Path, phase: &str) -> Result {
             )?;
             let response = process.invoke(&id, "publish", &request).await?;
             if response.verdict != Verdict::Allow
-                || !response.receipt.verify_signature(&support::receipt_key().public_key())?
+                || !response
+                    .receipt
+                    .verify_signature(&support::receipt_key().public_key())?
             {
                 return Err(chio_process::ProcessError::Invalid(
                     "worker did not receive a signed allow receipt",

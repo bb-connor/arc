@@ -2,6 +2,7 @@
 
 //! Trust-tier synthesis tests plus passport extension coverage.
 
+use chio_core::ppm::Ppm;
 use chio_core::Keypair;
 use chio_credentials::{
     build_agent_passport, issue_reputation_credential, synthesize_trust_tier, AgentPassport,
@@ -9,7 +10,6 @@ use chio_credentials::{
     TRUST_TIER_PREMIER_MIN, TRUST_TIER_VERIFIED_MIN,
 };
 use chio_did::DidChio;
-use chio_core::ppm::Ppm;
 use chio_reputation::{
     BoundaryPressureMetrics, DelegationHygieneMetrics, HistoryDepthMetrics,
     IncidentCorrelationMetrics, LeastPrivilegeMetrics, LocalReputationScorecard, MetricValue,

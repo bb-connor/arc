@@ -8,6 +8,7 @@ use std::fs;
 use std::sync::Arc;
 
 use chio_core_types::crypto::{AuthorityRole, KeyId, Keypair, RoleSigner, Signer};
+use chio_guard_registry::wire::{Config, ImageLayer, OciImageManifest};
 use chio_guard_registry::{
     GuardArtifactConfig, GuardCache, GuardCacheArtifact, GuardCacheLayout, GuardModuleExpectation,
     Sha256Digest, GUARD_ARTIFACT_MEDIA_TYPE, GUARD_CONFIG_MEDIA_TYPE,
@@ -15,7 +16,6 @@ use chio_guard_registry::{
     GUARD_WIT_LAYER_MEDIA_TYPE, GUARD_WIT_WORLD,
 };
 use chio_wasm_guards::{sign_module, SignedWasmModule, TrustedGuardModuleKeys};
-use chio_guard_registry::wire::{Config, ImageLayer, OciImageManifest};
 use sha2::{Digest, Sha256};
 
 /// Module name every fixture signs.
@@ -147,7 +147,11 @@ impl SignedFixture {
             None,
         );
         let layers = vec![
-            ImageLayer::new(self.wit.clone(), GUARD_WIT_LAYER_MEDIA_TYPE.to_owned(), None),
+            ImageLayer::new(
+                self.wit.clone(),
+                GUARD_WIT_LAYER_MEDIA_TYPE.to_owned(),
+                None,
+            ),
             ImageLayer::new(
                 self.module.clone(),
                 GUARD_MODULE_LAYER_MEDIA_TYPE.to_owned(),
@@ -180,7 +184,10 @@ impl SignedFixture {
 
     /// Write the fixture through the cache admission path.
     pub fn write_cache(&self, cache: &GuardCache) -> GuardCacheLayout {
-        cache.write_artifact(&self.digest, self.artifact()).unwrap().layout
+        cache
+            .write_artifact(&self.digest, self.artifact())
+            .unwrap()
+            .layout
     }
 
     /// Write the fixture files directly, bypassing cache admission, to model

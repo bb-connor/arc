@@ -69,7 +69,9 @@ fn no_charge_mustprepay_dispatch(nested: bool, unsafe_financial_dispatch: bool) 
         kernel.evaluate_tool_call_blocking(&request)?
     };
     assert_eq!(response.verdict, Verdict::Deny, "{response:?}");
-    assert!(response.receipt.verify_signature(&kernel_receipt_key(&kernel))?);
+    assert!(response
+        .receipt
+        .verify_signature(&kernel_receipt_key(&kernel))?);
     assert_eq!(invocations.load(Ordering::SeqCst), 0);
     assert!(settlements
         .lock()
