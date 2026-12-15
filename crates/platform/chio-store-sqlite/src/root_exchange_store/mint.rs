@@ -9,7 +9,7 @@ use rusqlite::{params, OptionalExtension, Transaction};
 
 use super::bindings::{admit_bearer_token, admit_replay_key, BearerRecord, ReplayRecord};
 use super::projection::{insert_root_row, read_root_row, RootRow};
-use super::reads::{retain_identity, retain_policy, retain_snapshot};
+use super::reads::{retain_identity, retain_policy};
 use super::{
     canonical_blob, digest_column, sql_u64, sqlite_error, stored_u64, Change, MintOutcome,
     MintReplayNamespace, MintRequest, MintRequestRefusal, MintRevocationCheck,
@@ -96,9 +96,6 @@ fn mint_transaction(
     if let Some(identity) = request.provider_identity {
         retain_identity(tx, identity)?;
     }
-    if let Some(snapshot) = request.key_snapshot {
-        retain_snapshot(tx, snapshot)?;
-    }
     let stored = row.verify()?;
     let change = Change {
         mutation: Mutation::Mint,
@@ -145,7 +142,6 @@ impl CheckedRequest<'_> {
             holder: context.exchange.holder.as_str().to_owned(),
             root_policy_digest: self.policy_digest,
             provider_identity_digest: context.anchor.provider_identity_digest,
-            key_snapshot_digest: context.anchor.key_snapshot_digest,
             context_digest: self.context_digest,
             delegation_context: self.context_bytes.clone(),
             root_capability: self.capability_bytes.clone(),
@@ -217,14 +213,6 @@ fn check_request<'a>(request: &MintRequest<'a>, now: u64) -> Result<CheckedReque
         }
         (false, None) if anchor.provider_identity_digest.is_none() => {}
         _ => return Err(refuse(MintRequestRefusal::ProviderIdentityPresence)),
-    }
-    let snapshot_digest = request
-        .key_snapshot
-        .map(|snapshot| snapshot.digest())
-        .transpose()
-        .map_err(|_| refuse(MintRequestRefusal::KeySnapshotNotCanonical))?;
-    if snapshot_digest != anchor.key_snapshot_digest {
-        return Err(refuse(MintRequestRefusal::KeySnapshotMismatch));
     }
     match (anchor.kind.is_jws_verified(), anchor.artifact_digest) {
         (true, Some(digest)) if digest != request.artifact_digest => {

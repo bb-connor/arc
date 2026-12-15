@@ -115,7 +115,7 @@ name = "verdict_matrix_cross_language"
 path = "verdict_matrix/tests/verdict_matrix_cross_language.rs"
 
 [dev-dependencies]
-chio-kernel = { workspace = true, features = ["admission-test-support"] }
+chio-kernel = { workspace = true, features = ["admission-test-support", "test-support"] }
 # verdict-matrix test targets (deployment_shape_smoke, diff_oracle_self_test)
 # compile verdict_matrix/src/diff_oracle.rs, which parses the error registry as YAML.
 yaml_serde = { workspace = true }
@@ -195,7 +195,6 @@ chio-anchor = { workspace = true }
 # Settlement-lane conformance tests drive the chio-web3 public settlement
 # verifier and anchor inclusion readback directly.
 chio-web3 = { workspace = true }
-chio-agent-web-interop = { workspace = true }
 async-trait = "0.1"
 # Negative conformance test: anchor_batch_witness_impersonation_rejected.rs
 # forges a Rekor SET

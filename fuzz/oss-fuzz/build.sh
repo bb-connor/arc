@@ -38,7 +38,6 @@ TARGETS=(
     manifest_roundtrip
     federation_trust_establishment
     finding_worker_protocol
-    response_authority_protocol
     response_lifecycle
     underwriting_policy_input
     settlement_approval_witness
@@ -48,7 +47,6 @@ TARGETS=(
     fuzz_merkle_checkpoint
     revocation_oracle_merkle
     rollback_anchor_slots
-    commerce_receipt_verify
     peers_lock_decode
     decision_model_artifact
     fuzz_tool_action
@@ -57,7 +55,7 @@ TARGETS=(
 for target in "${TARGETS[@]}"; do
     features=""
     case "$target" in
-        response_authority_protocol|response_lifecycle) features="$target" ;;
+        response_lifecycle) features="$target" ;;
     esac
     cargo +nightly fuzz build "$target" --features "$features" --release --sanitizer "$SANITIZER"
     # Binaries land under the fuzz workspace's own `target/` tree:

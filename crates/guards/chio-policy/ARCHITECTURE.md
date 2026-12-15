@@ -75,10 +75,14 @@ Recognized actions without configured restrictions may allow.
 clock errors. `evaluate_audited` checks supplied clock readings and duration.
 These evaluation functions require callers to validate policies before use.
 
-`receipt::compute_policy_hash` hashes `serde_json::to_string` output with SHA-256;
-serialization failure falls back to the empty string. It does not invoke the
-RFC 8785 canonicalizer. Consumers must use the kernel's signed receipt contracts
-when cryptographic enforcement evidence is required.
+`receipt::compute_policy_hash` hashes the policy's RFC 8785 canonical JSON with
+SHA-256 and returns a `Result`. It refuses any serialized number that is not an
+integer and any canonicalization failure; there is no fallback digest, and
+`evaluate_audited`, compilation and analysis fail closed on that error. Policy
+scores, weights and thresholds are integer parts per million (`_ppm` fields) and
+ratios are thousandths (`_millis` fields), so no float enters the hashed bytes.
+Consumers must use the kernel's signed receipt contracts when cryptographic
+enforcement evidence is required.
 
 Static analysis bounds atoms, automata, comparisons, findings, and confirmations.
 Its report distinguishes unhandled policy surfaces and inconclusive refinement.

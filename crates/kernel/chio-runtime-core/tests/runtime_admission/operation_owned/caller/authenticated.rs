@@ -10,14 +10,15 @@ use chio_kernel::caller_delivery::{
 fn authenticated_caller_report_uses_original_runtime_claim_after_lease_expiry() -> TestResult {
     let _clock = chio_test_support::clock::scope_unix_secs(NOW / 1000);
     let fixture = Fixture::new(true)?;
-    let signer = Keypair::generate();
+    let authorities = test_kernel_authorities(Keypair::generate())?;
     let executor_key = Keypair::generate();
     let executor = CallerExecutorIdentityV1 {
         executor_id: AdmissionIdentifier::try_new("executor_id", "runtime-executor")?,
         public_key: executor_key.public_key(),
         key_epoch: 13,
     };
-    let mut kernel = fixture.kernel_with_key(fixture.hook()?, true, false, signer.clone())?;
+    let mut kernel =
+        fixture.kernel_with_authorities(fixture.hook()?, true, false, Arc::clone(&authorities))?;
     nonce_config(&mut kernel);
     kernel.set_caller_executor(executor.clone())?;
     let reserved = kernel.reserve_caller_execution_blocking(&fixture.request)?;
@@ -52,7 +53,7 @@ fn authenticated_caller_report_uses_original_runtime_claim_after_lease_expiry() 
         CallerDeliveryReportBodyV1 {
             schema: CALLER_DELIVERY_REPORT_SCHEMA.into(),
             authorization_digest: authorization.verify_historical(
-                &signer.public_key(),
+                &kernel.authority_snapshot(),
                 &executor,
                 &authorization.authorization.invocation,
             )?,
@@ -63,7 +64,10 @@ fn authenticated_caller_report_uses_original_runtime_claim_after_lease_expiry() 
             output: serde_json::json!({"historical": true}),
             realized_cost: None,
         },
-        &executor_key,
+        &chio_core_types::crypto::RoleSigner::new(
+            chio_core_types::crypto::AuthorityRole::Subject,
+            Arc::new(executor_key.clone()),
+        ),
     )?;
     drop(store);
     drop(kernel);
@@ -74,6 +78,7 @@ fn authenticated_caller_report_uses_original_runtime_claim_after_lease_expiry() 
         binding,
         request,
         invocations,
+        origins,
     } = fixture;
     drop(authority);
     drop(source);
@@ -90,8 +95,9 @@ fn authenticated_caller_report_uses_original_runtime_claim_after_lease_expiry() 
         binding,
         request,
         invocations,
+        origins,
     };
-    let mut kernel = fixture.kernel_with_key(fixture.hook()?, true, false, signer)?;
+    let mut kernel = fixture.kernel_with_authorities(fixture.hook()?, true, false, authorities)?;
     nonce_config(&mut kernel);
     kernel.set_caller_executor(executor)?;
     let observed = fixture.request.capability.expires_at + 1;

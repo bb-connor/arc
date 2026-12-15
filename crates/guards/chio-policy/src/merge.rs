@@ -292,9 +292,9 @@ fn merge_reputation_scoring(
                     probationary_receipt_count: child_scoring
                         .probationary_receipt_count
                         .or(base_scoring.probationary_receipt_count),
-                    probationary_score_ceiling: child_scoring
-                        .probationary_score_ceiling
-                        .or(base_scoring.probationary_score_ceiling),
+                    probationary_score_ceiling_ppm: child_scoring
+                        .probationary_score_ceiling_ppm
+                        .or(base_scoring.probationary_score_ceiling_ppm),
                     probationary_min_days: child_scoring
                         .probationary_min_days
                         .or(base_scoring.probationary_min_days),
@@ -316,24 +316,24 @@ fn merge_reputation_weights(
         (_, Some(child_weights)) => {
             if let Some(base_weights) = base {
                 Some(ReputationWeights {
-                    boundary_pressure: child_weights
-                        .boundary_pressure
-                        .or(base_weights.boundary_pressure),
-                    resource_stewardship: child_weights
-                        .resource_stewardship
-                        .or(base_weights.resource_stewardship),
-                    least_privilege: child_weights
-                        .least_privilege
-                        .or(base_weights.least_privilege),
-                    history_depth: child_weights.history_depth.or(base_weights.history_depth),
-                    tool_diversity: child_weights.tool_diversity.or(base_weights.tool_diversity),
-                    delegation_hygiene: child_weights
-                        .delegation_hygiene
-                        .or(base_weights.delegation_hygiene),
-                    reliability: child_weights.reliability.or(base_weights.reliability),
-                    incident_correlation: child_weights
-                        .incident_correlation
-                        .or(base_weights.incident_correlation),
+                    boundary_pressure_ppm: child_weights
+                        .boundary_pressure_ppm
+                        .or(base_weights.boundary_pressure_ppm),
+                    resource_stewardship_ppm: child_weights
+                        .resource_stewardship_ppm
+                        .or(base_weights.resource_stewardship_ppm),
+                    least_privilege_ppm: child_weights
+                        .least_privilege_ppm
+                        .or(base_weights.least_privilege_ppm),
+                    history_depth_ppm: child_weights.history_depth_ppm.or(base_weights.history_depth_ppm),
+                    tool_diversity_ppm: child_weights.tool_diversity_ppm.or(base_weights.tool_diversity_ppm),
+                    delegation_hygiene_ppm: child_weights
+                        .delegation_hygiene_ppm
+                        .or(base_weights.delegation_hygiene_ppm),
+                    reliability_ppm: child_weights.reliability_ppm.or(base_weights.reliability_ppm),
+                    incident_correlation_ppm: child_weights
+                        .incident_correlation_ppm
+                        .or(base_weights.incident_correlation_ppm),
                 })
             } else {
                 Some(child_weights.clone())
@@ -411,9 +411,9 @@ fn merge_threat_intel(
                         .pattern_db
                         .clone()
                         .or_else(|| base_threat_intel.pattern_db.clone()),
-                    similarity_threshold: child_threat_intel
-                        .similarity_threshold
-                        .or(base_threat_intel.similarity_threshold),
+                    similarity_threshold_ppm: child_threat_intel
+                        .similarity_threshold_ppm
+                        .or(base_threat_intel.similarity_threshold_ppm),
                     top_k: child_threat_intel.top_k.or(base_threat_intel.top_k),
                 })
             } else {
@@ -472,6 +472,7 @@ mod tests {
         RuntimeAssuranceVerifierRule, ToolAccessRule, TransitionTrigger,
     };
     use chio_core::capability::runtime_attestation::RuntimeAssuranceTier;
+    use chio_core::ppm::Ppm;
     use std::collections::BTreeMap;
 
     fn sample_posture_state(label: &str) -> PostureState {
@@ -510,7 +511,7 @@ mod tests {
 
     fn sample_tier(ttl_seconds: u64) -> ReputationTier {
         ReputationTier {
-            score_range: [0.0, 1.0],
+            score_range_ppm: [Ppm::ZERO, Ppm::ONE],
             max_scope: sample_scope(ttl_seconds),
             promotion: None,
             demotion: None,
@@ -726,25 +727,25 @@ mod tests {
                 threat_intel: Some(ThreatIntelDetection {
                     enabled: Some(true),
                     pattern_db: Some("base.db".to_string()),
-                    similarity_threshold: Some(0.7),
+                    similarity_threshold_ppm: Some(Ppm::from_const(700_000)),
                     top_k: None,
                 }),
             }),
             reputation: Some(ReputationExtension {
                 scoring: Some(ReputationScoringConfig {
                     weights: Some(ReputationWeights {
-                        boundary_pressure: Some(0.1),
-                        resource_stewardship: None,
-                        least_privilege: None,
-                        history_depth: None,
-                        tool_diversity: None,
-                        delegation_hygiene: None,
-                        reliability: Some(0.8),
-                        incident_correlation: None,
+                        boundary_pressure_ppm: Some(Ppm::from_const(100_000)),
+                        resource_stewardship_ppm: None,
+                        least_privilege_ppm: None,
+                        history_depth_ppm: None,
+                        tool_diversity_ppm: None,
+                        delegation_hygiene_ppm: None,
+                        reliability_ppm: Some(Ppm::from_const(800_000)),
+                        incident_correlation_ppm: None,
                     }),
                     temporal_decay_half_life_days: Some(30),
                     probationary_receipt_count: None,
-                    probationary_score_ceiling: None,
+                    probationary_score_ceiling_ppm: None,
                     probationary_min_days: None,
                 }),
                 tiers: BTreeMap::from([("bronze".to_string(), sample_tier(60))]),
@@ -789,25 +790,25 @@ mod tests {
                 threat_intel: Some(ThreatIntelDetection {
                     enabled: None,
                     pattern_db: None,
-                    similarity_threshold: Some(0.9),
+                    similarity_threshold_ppm: Some(Ppm::from_const(900_000)),
                     top_k: Some(5),
                 }),
             }),
             reputation: Some(ReputationExtension {
                 scoring: Some(ReputationScoringConfig {
                     weights: Some(ReputationWeights {
-                        boundary_pressure: None,
-                        resource_stewardship: None,
-                        least_privilege: Some(0.3),
-                        history_depth: None,
-                        tool_diversity: None,
-                        delegation_hygiene: None,
-                        reliability: None,
-                        incident_correlation: None,
+                        boundary_pressure_ppm: None,
+                        resource_stewardship_ppm: None,
+                        least_privilege_ppm: Some(Ppm::from_const(300_000)),
+                        history_depth_ppm: None,
+                        tool_diversity_ppm: None,
+                        delegation_hygiene_ppm: None,
+                        reliability_ppm: None,
+                        incident_correlation_ppm: None,
                     }),
                     temporal_decay_half_life_days: None,
                     probationary_receipt_count: Some(10),
-                    probationary_score_ceiling: None,
+                    probationary_score_ceiling_ppm: None,
                     probationary_min_days: Some(7),
                 }),
                 tiers: BTreeMap::from([
@@ -887,16 +888,16 @@ mod tests {
             detection
                 .threat_intel
                 .as_ref()
-                .and_then(|threat| threat.similarity_threshold),
-            Some(0.9)
+                .and_then(|threat| threat.similarity_threshold_ppm),
+            Some(Ppm::from_const(900_000))
         );
 
         let reputation = merged_extensions.reputation.expect("merged reputation");
         let scoring = reputation.scoring.expect("merged scoring");
         let weights = scoring.weights.expect("merged weights");
-        assert_eq!(weights.boundary_pressure, Some(0.1));
-        assert_eq!(weights.least_privilege, Some(0.3));
-        assert_eq!(weights.reliability, Some(0.8));
+        assert_eq!(weights.boundary_pressure_ppm, Some(Ppm::from_const(100_000)));
+        assert_eq!(weights.least_privilege_ppm, Some(Ppm::from_const(300_000)));
+        assert_eq!(weights.reliability_ppm, Some(Ppm::from_const(800_000)));
         assert_eq!(scoring.temporal_decay_half_life_days, Some(30));
         assert_eq!(scoring.probationary_receipt_count, Some(10));
         assert_eq!(scoring.probationary_min_days, Some(7));

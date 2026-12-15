@@ -2,11 +2,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use chio_core::capability::caveat::{
-    CapabilitySecurityBinding, CAPABILITY_SECURITY_BINDING_SCHEMA,
-};
+use chio_core::capability::attenuation::scope_hash;
 use chio_core::capability::scope::{ChioScope, Operation, ToolGrant};
 use chio_core::capability::token::{CapabilityToken, CapabilityTokenBody};
+use chio_core::crypto::{AuthorityRole, KeySet, RoleSigner};
 use chio_core::receipt::security::ActiveDefenseReceiptBody;
 use chio_core::{canonical_json_bytes, sha256, Keypair, PublicKey, Signer};
 use chio_core_types::{SignedDeclassificationGrant, SignedSecurityEvent};
@@ -16,8 +15,8 @@ use chio_flow::{
     PostInvocationFlow, ResolvedFlowRequest,
 };
 use chio_kernel::{
-    CapabilityAuthority, CapabilityAuthorityWorkloadBinding, ChioKernel, Guard, GuardContext,
-    GuardEvidenceDeclaration, KernelConfig, MemoryBudgetConfig, NestedFlowBridge,
+    AuthorityProfile, ChioKernel, Guard, GuardContext, GuardEvidenceDeclaration,
+    KernelAuthorities, KernelAuthoritiesSpec, KernelConfig, MemoryBudgetConfig, NestedFlowBridge,
     PostInvocationContext, PostInvocationHook, PostInvocationPipeline, PostInvocationVerdict,
     SecurityInvocationContext, SecurityInvocationContextV1, SecurityPreDispatchContext,
     SecurityPreDispatchHook, SecurityPreDispatchPolicy, SecurityRequestLifecyclePermit,
@@ -654,46 +653,6 @@ struct CountingServer {
     invocations: Arc<AtomicUsize>,
 }
 
-struct PinnedWorkloadAuthority {
-    issuer: Keypair,
-    workload: CapabilityAuthorityWorkloadBinding,
-}
-
-impl CapabilityAuthority for PinnedWorkloadAuthority {
-    fn authority_key_id(&self) -> Result<chio_core::KeyId, chio_kernel::KernelError> {
-        Ok(self.issuer.public_key().id())
-    }
-
-    fn workload_binding(&self) -> Option<CapabilityAuthorityWorkloadBinding> {
-        Some(self.workload.clone())
-    }
-
-    fn issue_capability(
-        &self,
-        subject: &PublicKey,
-        scope: ChioScope,
-        ttl_seconds: u64,
-    ) -> Result<CapabilityToken, chio_kernel::KernelError> {
-        CapabilityToken::sign(
-            CapabilityTokenBody {
-                id: "unused-pinned-workload-capability".to_string(),
-                issuer: self.issuer.public_key().id(),
-                subject: subject.id(),
-                scope,
-                issued_at: 1,
-                expires_at: 1_u64.saturating_add(ttl_seconds),
-                delegation_chain: Vec::new(),
-                aggregate_invocation_budget: None,
-            },
-            &chio_core::crypto::RoleSigner::new(
-                chio_core::crypto::AuthorityRole::Capability,
-                Arc::new(self.issuer.clone()),
-            ),
-        )
-        .map_err(|error| chio_kernel::KernelError::CapabilityIssuanceFailed(error.to_string()))
-    }
-}
-
 #[async_trait::async_trait]
 impl ToolServerConnection for CountingServer {
     fn server_id(&self) -> &str {
@@ -833,10 +792,30 @@ fn security_context(request: &ToolCallRequest) -> SecurityInvocationContext {
     ))
 }
 
+fn role_signer(role: AuthorityRole) -> RoleSigner {
+    RoleSigner::new(role, Arc::new(Keypair::generate()))
+}
+
 fn kernel_with_server() -> (ChioKernel, ToolCallRequest, Arc<AtomicUsize>) {
+    let issuer = role_signer(AuthorityRole::Capability);
+    let issuer_id = issuer.public_key().test_unwrap().id();
+    let authorities = KernelAuthorities::new(
+        KernelAuthoritiesSpec {
+            receipt: role_signer(AuthorityRole::Receipt),
+            dispatch: role_signer(AuthorityRole::Dispatch),
+            capability: issuer,
+            checkpoint: Some(role_signer(AuthorityRole::Checkpoint)),
+            finding_pool: None,
+            exempt_dsse: None,
+        },
+        AuthorityProfile::Checkpointing,
+    )
+    .test_unwrap();
     let mut kernel = ChioKernel::new(KernelConfig {
-        keypair: Keypair::generate(),
-        ca_public_keys: Vec::new(),
+        authorities: Arc::new(authorities),
+        verify_only_keys: BTreeMap::new(),
+        capability_issuers: KeySet::default(),
+        capability_trust_roots: BTreeMap::from([(issuer_id, scope_hash(&scope()).test_unwrap())]),
         max_delegation_depth: 5,
         policy_hash: "policy-a".to_string(),
         allow_sampling: false,
@@ -851,7 +830,8 @@ fn kernel_with_server() -> (ChioKernel, ToolCallRequest, Arc<AtomicUsize>) {
         retention_config: None,
         memory_budget: MemoryBudgetConfig::defaults(),
         deadlines: chio_kernel::HotPathDeadlineConfig::default(),
-    });
+    })
+    .test_unwrap();
     let invocations = Arc::new(AtomicUsize::new(0));
     kernel.register_tool_server(Box::new(CountingServer {
         invocations: Arc::clone(&invocations),
@@ -1051,81 +1031,6 @@ fn public_entrypoint_propagates_authoritative_context_pre_and_post() {
         .evaluate_tool_call_blocking_with_security_context(&request, &security_context(&request))
         .test_unwrap();
     assert_eq!(response.verdict, Verdict::Allow);
-    assert_eq!(invocations.load(Ordering::SeqCst), 1);
-}
-
-#[test]
-fn pinned_workload_capability_requires_exact_signed_live_context() {
-    let (mut kernel, mut request, invocations) = kernel_with_server();
-    let issuer = Keypair::generate();
-    let workload_signer = Keypair::generate();
-    let workload = CapabilityAuthorityWorkloadBinding {
-        tenant_id: "tenant-a".to_string(),
-        workload_id: "authority-workload-a".to_string(),
-        server_id: "authority-server-a".to_string(),
-        signer_public_key: workload_signer.public_key(),
-    };
-    let capability_id = "bound-capability-a";
-    let binding = CapabilitySecurityBinding {
-        schema: CAPABILITY_SECURITY_BINDING_SCHEMA.to_string(),
-        tenant_id: workload.tenant_id.clone(),
-        lineage_id: capability_id.to_string(),
-        session_id: "session-a".to_string(),
-        principal_id: request.agent_id.clone(),
-        isolation_epoch_id: "epoch-a".to_string(),
-        context_generation: 7,
-        workload_id: workload.workload_id.clone(),
-        server_id: workload.server_id.clone(),
-        workload_signer_public_key: workload.signer_public_key.to_text(),
-    };
-    request.capability = CapabilityToken::sign_with_security_binding(
-        CapabilityTokenBody {
-            id: capability_id.to_string(),
-            issuer: issuer.public_key().id(),
-            subject: request.capability.subject,
-            scope: scope(),
-            issued_at: 1,
-            expires_at: u64::MAX,
-            delegation_chain: Vec::new(),
-            aggregate_invocation_budget: None,
-        },
-        binding,
-        &chio_core::crypto::RoleSigner::new(
-            chio_core::crypto::AuthorityRole::Capability,
-            Arc::new(issuer.clone()),
-        ),
-    )
-    .test_unwrap();
-    kernel.set_capability_authority(Box::new(PinnedWorkloadAuthority { issuer, workload }));
-
-    let missing_context = kernel
-        .evaluate_tool_call_blocking(&request)
-        .test_unwrap_err();
-    assert!(matches!(
-        missing_context,
-        chio_kernel::KernelError::GuardDenied(_)
-    ));
-    assert_eq!(invocations.load(Ordering::SeqCst), 0);
-
-    let context = security_context(&request);
-    let response = kernel
-        .evaluate_tool_call_blocking_with_security_context(&request, &context)
-        .test_unwrap();
-    assert_eq!(response.verdict, Verdict::Allow);
-    assert_eq!(invocations.load(Ordering::SeqCst), 1);
-
-    let wrong_epoch = SecurityInvocationContext::v1(SecurityInvocationContextV1::new(
-        TenantId::new("tenant-a").test_unwrap(),
-        SessionId::new("session-a").test_unwrap(),
-        PrincipalId::new(request.agent_id.clone()).test_unwrap(),
-        IsolationEpochId::new("epoch-b").test_unwrap(),
-        LineageId::new(capability_id).test_unwrap(),
-        7,
-    ));
-    let error = kernel
-        .evaluate_tool_call_blocking_with_security_context(&request, &wrong_epoch)
-        .test_unwrap_err();
-    assert!(matches!(error, chio_kernel::KernelError::GuardDenied(_)));
     assert_eq!(invocations.load(Ordering::SeqCst), 1);
 }
 

@@ -2,7 +2,7 @@
 
 use chio_core::capability::scope::{ChioScope, MonetaryAmount, Operation, ToolGrant};
 use chio_core::capability::token::CapabilityToken;
-use chio_core::crypto::{Keypair, PublicKey};
+use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, Keypair, PublicKey, RoleSigner, Signer};
 use chio_core::receipt::authoritative_spend::PresentedNonceView;
 use chio_core::receipt::body::{ChioReceipt, ChioReceiptBody};
 use chio_core::receipt::decision::ToolCallAction;
@@ -12,11 +12,14 @@ use chio_core::receipt::kinds::{
 use chio_core::sha256_hex;
 use chio_kernel::budget_store::BudgetStore;
 use chio_kernel::execution_nonce::{ExecutionNonceConfig, InMemoryExecutionNonceStore};
+use chio_kernel::receipt_store::{ReceiptTrustSource, TrustedKernelKeys};
 use chio_kernel::{
-    ChioKernel, KernelConfig, KernelError, NestedFlowBridge, ToolInvocationCost,
-    ToolServerConnection, DEFAULT_CHECKPOINT_BATCH_SIZE, DEFAULT_MAX_STREAM_DURATION_SECS,
-    DEFAULT_MAX_STREAM_TOTAL_BYTES,
+    AuthorityProfile, ChioKernel, KernelAuthorities, KernelAuthoritiesSpec, KernelConfig,
+    KernelError, NestedFlowBridge, ToolInvocationCost, ToolServerConnection,
+    DEFAULT_MAX_STREAM_DURATION_SECS, DEFAULT_MAX_STREAM_TOTAL_BYTES,
 };
+use chio_store_sqlite::SqliteReceiptStore;
+use std::path::Path;
 use std::sync::Arc;
 
 pub struct MonetaryCostServer {
@@ -67,16 +70,88 @@ impl ToolServerConnection for MonetaryCostServer {
     }
 }
 
-pub fn mediation_kernel(
-    signer: &Keypair,
-    budget: Arc<dyn BudgetStore>,
-    require_nonce: bool,
-) -> ChioKernel {
-    let mut kernel = ChioKernel::new(KernelConfig {
-        keypair: signer.clone(),
-        ca_public_keys: vec![signer.public_key()],
-        max_delegation_depth: 5,
-        policy_hash: "chio_api_protect_mediation_v1".to_string(),
+pub fn role_signer(role: AuthorityRole) -> RoleSigner {
+    RoleSigner::new(role, Arc::new(Keypair::generate()))
+}
+
+/// A role holder shared between the kernel slot it fills and the test that
+/// signs with it.
+pub fn shared_role(role: AuthorityRole) -> Arc<RoleSigner> {
+    Arc::new(role_signer(role))
+}
+
+/// A signer for the holder's key under the holder's role, for a slot that
+/// owns its signer.
+pub fn owned(holder: &Arc<RoleSigner>) -> RoleSigner {
+    let shared: Arc<dyn Signer> = holder.clone();
+    RoleSigner::new(holder.role(), shared)
+}
+
+pub fn signer_key(signer: &RoleSigner) -> PublicKey {
+    signer.public_key().expect("role signer has a public key")
+}
+
+/// The signing slots of a test kernel. A supplied ExemptDsse slot makes it
+/// a federated kernel.
+pub struct LocalKernelKeys {
+    pub receipt: Arc<RoleSigner>,
+    pub dispatch: Arc<RoleSigner>,
+    pub capability: Arc<RoleSigner>,
+    pub exempt_dsse: Option<Arc<RoleSigner>>,
+}
+
+impl LocalKernelKeys {
+    pub fn generate() -> Self {
+        Self {
+            receipt: shared_role(AuthorityRole::Receipt),
+            dispatch: shared_role(AuthorityRole::Dispatch),
+            capability: shared_role(AuthorityRole::Capability),
+            exempt_dsse: None,
+        }
+    }
+
+    pub fn receipt_key(&self) -> PublicKey {
+        signer_key(&self.receipt)
+    }
+
+    pub fn capability_key(&self) -> PublicKey {
+        signer_key(&self.capability)
+    }
+
+    pub fn authorities(&self) -> KernelAuthorities {
+        KernelAuthorities::new(
+            KernelAuthoritiesSpec {
+                receipt: owned(&self.receipt),
+                dispatch: owned(&self.dispatch),
+                capability: owned(&self.capability),
+                checkpoint: None,
+                finding_pool: None,
+                exempt_dsse: self.exempt_dsse.as_ref().map(owned),
+            },
+            if self.exempt_dsse.is_some() {
+                AuthorityProfile::Federated
+            } else {
+                AuthorityProfile::Local
+            },
+        )
+        .expect("kernel authorities install")
+    }
+}
+
+/// An ephemeral kernel configuration over `authorities` with no Checkpoint
+/// slot, no verify-only pins and no scope roots.
+pub fn kernel_config(
+    authorities: KernelAuthorities,
+    policy_hash: &str,
+    max_delegation_depth: u32,
+) -> KernelConfig {
+    KernelConfig {
+        authorities: Arc::new(authorities),
+        verify_only_keys: Default::default(),
+        capability_issuers: Default::default(),
+        capability_trust_roots: Default::default(),
+        max_delegation_depth,
+        policy_hash: policy_hash.to_string(),
         allow_sampling: false,
         allow_sampling_tool_use: false,
         allow_elicitation: false,
@@ -85,11 +160,46 @@ pub fn mediation_kernel(
         require_web3_evidence: false,
         allow_ephemeral_receipt_log: true,
         allow_ephemeral_revocation_store: true,
-        checkpoint_batch_size: DEFAULT_CHECKPOINT_BATCH_SIZE,
+        checkpoint_batch_size: 0,
         retention_config: None,
         memory_budget: chio_kernel::MemoryBudgetConfig::defaults(),
         deadlines: chio_kernel::HotPathDeadlineConfig::default(),
-    });
+    }
+}
+
+/// A receipt store that trusts the kernel's Receipt key and records
+/// capability lineage under its Capability key.
+pub fn trusted_receipt_store(path: &Path, keys: &LocalKernelKeys) -> SqliteReceiptStore {
+    let receipt = keys.receipt_key();
+    let enrolled = DisjointRoleKeys::from_pins([(AuthorityRole::Receipt, receipt.clone())])
+        .expect("receipt pin");
+    let trusted = TrustedKernelKeys::new([receipt], &enrolled).expect("trusted receipt key");
+    let lineage = DisjointRoleKeys::from_pins([(AuthorityRole::Capability, keys.capability_key())])
+        .expect("capability pin");
+    SqliteReceiptStore::open(path, ReceiptTrustSource::fixed(trusted))
+        .expect("receipt store opens")
+        .with_export_signer_keys(Arc::new(lineage))
+}
+
+/// A local mediation kernel whose Receipt slot is `signer`.
+pub fn mediation_kernel(
+    signer: &Keypair,
+    budget: Arc<dyn BudgetStore>,
+    require_nonce: bool,
+) -> ChioKernel {
+    let keys = LocalKernelKeys {
+        receipt: Arc::new(RoleSigner::new(
+            AuthorityRole::Receipt,
+            Arc::new(signer.clone()),
+        )),
+        ..LocalKernelKeys::generate()
+    };
+    let mut kernel = ChioKernel::new(kernel_config(
+        keys.authorities(),
+        "chio_api_protect_mediation_v1",
+        5,
+    ))
+    .expect("kernel builds");
     // These conformance fixtures isolate authoritative in-memory budget and
     // nonce semantics. Production financial dispatch requires durable admission.
     kernel.enable_unsafe_ephemeral_financial_dispatch_for_development();
@@ -253,7 +363,7 @@ pub fn standalone_advisory_receipt(
 /// back to returning the mutated receipt when semantics are intentionally
 /// broken (e.g. `trust_level` flipped to `Advisory` while `receipt_kind` stays
 /// `MediatedDecision`). [`is_authoritative_spend_receipt`] checks field values
-/// and the admission check only, not the raw Ed25519 signature.
+/// and the admission check only, not the raw signature.
 pub fn resign(signer: &Keypair, receipt: ChioReceipt) -> ChioReceipt {
     let body = receipt.body();
     ChioReceipt::sign(body, signer).unwrap_or(receipt)
@@ -285,7 +395,7 @@ pub fn fake_bound_nonce(
 ///
 /// Enables isolation of individual predicate fragments against a real receipt:
 /// passing a wrong `nonce_id` isolates (d), a wrong binding field isolates (c),
-/// and a `signer` key that differs from the receipt's `kernel_key` isolates (f).
+/// and a `signer` key that differs from the receipt's Receipt signer isolates (f).
 pub fn fake_nonce_with_id(
     signer: &Keypair,
     nonce_id: &str,

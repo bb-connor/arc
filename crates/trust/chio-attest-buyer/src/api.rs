@@ -150,6 +150,7 @@ pub fn verify_buyer_attestation_review_package_with_trust(
     let runtime_core_trust = chio_runtime_core::BuyerAttestationReviewTrustContext {
         verifier_trust_bundle: trust_context.verifier_trust_bundle,
         verification_context: trust_context.verification_context,
+        trusted_receipt_keys: trust_context.trusted_receipt_keys,
     };
     chio_runtime_core::verify_buyer_attestation_review_package_with_trust(
         &runtime_core_review_package(package),
@@ -172,6 +173,7 @@ pub fn verify_buyer_attestation_review_package_with_proof_replay_json(
     sources: &[BuyerAttestationReviewSource],
     verifier_trust_bundle_json: &str,
     verification_context_json: &str,
+    trusted_receipt_keys: &chio_kernel::receipt_store::TrustedKernelKeys,
 ) -> Result<BuyerAttestationReviewReport, BuyerAttestationError> {
     let verifier_trust_bundle_value = parse_json_value(
         "Chio buyer verifier trust bundle JSON",
@@ -184,6 +186,7 @@ pub fn verify_buyer_attestation_review_package_with_proof_replay_json(
     let trust_context = BuyerAttestationReviewTrustContext {
         verifier_trust_bundle: &verifier_trust_bundle_value,
         verification_context: &verification_context_value,
+        trusted_receipt_keys,
     };
     let mut report =
         verify_buyer_attestation_review_package_with_trust(package, sources, &trust_context)?;

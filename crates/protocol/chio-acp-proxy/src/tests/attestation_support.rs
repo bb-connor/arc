@@ -8,7 +8,7 @@ use chio_core::capability::{
     scope::{ChioScope, Constraint, Operation, ToolGrant},
     token::{CapabilityToken, CapabilityTokenBody},
 };
-use chio_core::crypto::Keypair;
+use chio_core::crypto::{AuthorityRole, Keypair, RoleSigner};
 use chio_core::receipt::{
     body::ChioReceipt, body::ChioReceiptBody, decision::Decision, decision::ToolCallAction,
     lineage::ChildRequestReceipt, metadata::GuardEvidence,
@@ -73,10 +73,28 @@ fn make_capability_token(
     .expect("capability token should sign")
 }
 
+/// A kernel with fresh keys in every slot that pins `issuer` as an
+/// external capability issuer.
 fn test_kernel_config(issuer: &Keypair) -> KernelConfig {
+    let fresh = |role| RoleSigner::new(role, Arc::new(Keypair::generate()));
+    let authorities = chio_kernel::KernelAuthorities::new(
+        chio_kernel::KernelAuthoritiesSpec {
+            receipt: fresh(AuthorityRole::Receipt),
+            dispatch: fresh(AuthorityRole::Dispatch),
+            capability: fresh(AuthorityRole::Capability),
+            checkpoint: Some(fresh(AuthorityRole::Checkpoint)),
+            finding_pool: None,
+            exempt_dsse: None,
+        },
+        chio_kernel::AuthorityProfile::Checkpointing,
+    )
+    .expect("test kernel authorities");
     KernelConfig {
-        ca_public_keys: vec![issuer.public_key()],
-        keypair: issuer.clone(),
+        authorities: Arc::new(authorities),
+        verify_only_keys: std::collections::BTreeMap::new(),
+        capability_issuers: chio_core::crypto::KeySet::from_untrusted_keys([issuer.public_key()])
+            .expect("test capability issuer"),
+        capability_trust_roots: std::collections::BTreeMap::new(),
         max_delegation_depth: 8,
         policy_hash: "policy-acp-proxy-test".to_string(),
         allow_sampling: false,
@@ -137,7 +155,7 @@ fn test_authority_manifest_registry_with(
     let signed = sign_manifest(&manifest, &signer).expect("sign ACP authority test manifest");
     let mut registry = VerifiedManifestRegistry::default();
     registry
-        .register_public_only(signed, &signer.public_key(), topology)
+        .register_public_only(signed, server_id, &registered_key, topology)
         .expect("admit ACP authority test manifest");
     Arc::new(registry)
 }
@@ -594,7 +612,7 @@ impl ReceiptStore for MockReceiptStore {
     fn create_next_receipt_checkpoint(
         &self,
         max_batch: u64,
-        _keypair: &Keypair,
+        _signer: chio_kernel_core::evidence_verify::CheckpointSigner<'_>,
     ) -> Result<ReceiptCheckpointCreateReport, ReceiptStoreError> {
         if max_batch == 0 {
             return Err(ReceiptStoreError::Conflict(
@@ -869,3 +887,8 @@ mod signer;
 
 #[path = "attestation_telemetry_transport.rs"]
 mod telemetry_transport;
+
+/// A Checkpoint signer whose key no Receipt keypair in these tests shares.
+pub(super) fn test_checkpoint_signer() -> RoleSigner {
+    RoleSigner::new(AuthorityRole::Checkpoint, Arc::new(Keypair::generate()))
+}

@@ -614,9 +614,17 @@ struct SellerImpairmentReconciliationEvidence<'a> {
 pub struct FindingEffectRootBindingRecord {
     pub intent_key: String,
     pub liability_key: String,
-    pub merkle_root: String,
     pub evidence_hash: String,
     pub bound_at: u64,
+}
+
+/// The pinned evaluator and the role keys that authenticate its signed outcome.
+#[derive(Clone, Copy)]
+pub struct FindingEvaluatorTrust<'a> {
+    /// The evaluator key the outcome must name.
+    pub authority: &'a KeyId,
+    /// Trusted role keys that resolve the evaluator.
+    pub keys: &'a dyn RoleKeyResolver,
 }
 
 #[derive(Clone)]

@@ -2,7 +2,9 @@
 
 use chio_core::capability::anchor::AnchorKind;
 use chio_core::capability::scope::ChioScope;
-use chio_core::root_authority::{HolderClass, Identifier, JwsAlgorithm, Sha256Digest};
+use chio_core::root_authority::{HolderClass, Identifier, Sha256Digest};
+
+use crate::jws_algorithm::JwsAlgorithm;
 use serde_json::{Map, Value};
 
 use super::replay::ReplayKey;
@@ -11,7 +13,6 @@ use crate::ChioSenderConstraintClaims;
 /// The JWS members of a verified assertion.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JwsEvidence {
-    pub(super) key_snapshot_digest: Sha256Digest,
     pub(super) kid: Identifier,
     pub(super) alg: JwsAlgorithm,
 }

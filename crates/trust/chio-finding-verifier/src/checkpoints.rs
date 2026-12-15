@@ -385,7 +385,9 @@ mod tests {
         FindingAuthorityKeyPolicy, FindingAuthorityStatus, FINDING_AUTHORITY_STATUS_SCHEMA_V1,
     };
     use chio_kernel::checkpoint::build_checkpoint;
-    use chio_kernel_core::evidence_verify::{validate_checkpoint, CheckpointError};
+    use chio_kernel_core::evidence_verify::{
+        validate_checkpoint, CheckpointError, CheckpointSigner,
+    };
 
     use crate::verify::FindingCheckpointSignerStatusTrust;
 
@@ -394,7 +396,17 @@ mod tests {
     #[test]
     fn checkpoint_signature_requires_an_enrolled_checkpoint_key() -> Result<(), Box<dyn Error>> {
         let signer = Keypair::from_seed(&[7; 32]);
-        let checkpoint = build_checkpoint(1, 1, 1, &[b"receipt".to_vec()], &signer)?;
+        let role = RoleSigner::new(
+            AuthorityRole::Checkpoint,
+            std::sync::Arc::new(signer.clone()),
+        );
+        let checkpoint = build_checkpoint(
+            1,
+            1,
+            1,
+            &[b"receipt".to_vec()],
+            CheckpointSigner::new(&role)?,
+        )?;
         let enrolled =
             DisjointRoleKeys::from_pins([(AuthorityRole::Checkpoint, signer.public_key())])?;
         assert!(validate_checkpoint(&checkpoint, &enrolled).is_ok());

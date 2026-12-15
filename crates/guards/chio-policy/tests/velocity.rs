@@ -25,7 +25,7 @@ rules:
     max_requests_per_agent: 30
     max_requests_per_session: 10
     window_secs: 3600
-    burst_factor: 1.25
+    burst_factor_millis: 1250
 "#,
     );
     let velocity = spec
@@ -39,7 +39,7 @@ rules:
     assert_eq!(velocity.max_requests_per_agent, Some(30));
     assert_eq!(velocity.max_requests_per_session, Some(10));
     assert_eq!(velocity.window_secs, 3600);
-    assert!((velocity.burst_factor - 1.25).abs() < f64::EPSILON);
+    assert_eq!(velocity.burst_factor_millis, 1250);
 }
 
 #[test]
@@ -59,9 +59,9 @@ rules:
         .expect("velocity rule");
     assert!(velocity.enabled, "enabled defaults to true");
     assert_eq!(velocity.window_secs, 60, "default window_secs is 60");
-    assert!(
-        (velocity.burst_factor - 1.0).abs() < f64::EPSILON,
-        "default burst_factor is 1.0"
+    assert_eq!(
+        velocity.burst_factor_millis, 1000,
+        "default burst_factor_millis is 1000"
     );
 }
 
@@ -260,7 +260,7 @@ fn velocity_rule_struct_literal_round_trips() {
             max_requests_per_agent: None,
             max_requests_per_session: None,
             window_secs: 60,
-            burst_factor: 1.0,
+            burst_factor_millis: 1000,
         }),
         ..Rules::default()
     };
