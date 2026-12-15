@@ -73,21 +73,10 @@ unknown external effect.
 
 ## Reproduction
 
-Run `cargo test -p chio-mcp-remote --lib`, then build `chio-cli` and copy the
-binary to an immutable test artifact. With the separately qualified filesystem
-resource image locally available:
+Run `cargo test -p chio-mcp-remote --lib`.
 
-```sh
-python3 scripts/acceptance/session-credentials.py \
-  --binary /absolute/immutable/chio \
-  --image sha256:RESOURCE_IMAGE_DIGEST \
-  --runtime /absolute/new-private-runtime \
-  --evidence /absolute/new-evidence-directory
-```
-
-The script creates its own Docker volume, private operator tokens, kernel
-process, and databases. It leaves the volume and state for inspection and stops
-only its own kernel. Its MCP relay delays one real filesystem tool response to
-exercise a lost response after the independent observer sees the actual write.
-Raw evidence contains no operator or exchanged bearer secrets. This is a shared
-kernel qualification, separate from each real host's I01 through I08 acceptance.
+The Docker-based kernel qualification that drove a real filesystem resource
+through a lost response was removed in the post-quantum cutover, because it
+verified receipts with Ed25519. It needs an ML-DSA-87 replacement before this
+section can name a reproduction command again. It was a shared kernel
+qualification, separate from each real host's I01 through I08 acceptance.

@@ -47,15 +47,8 @@ requires three gate classes:
   must be updated together
 - hosted publication gates: GitHub `CI` and `Release Qualification` workflows
   must be green on the exact candidate commit; the hosted `Release
-  Qualification` workflow now also runs `./scripts/qualify-web3-runtime.sh`,
-  `./scripts/qualify-web3-e2e.sh`,
-  `./scripts/qualify-web3-ops-controls.sh`, and
-  `./scripts/qualify-web3-promotion.sh` and stages the resulting web3
-  evidence bundle under `target/release-qualification/web3-runtime/`,
-  including generated end-to-end settlement evidence under
-  `target/release-qualification/web3-runtime/e2e/` and generated ops runtime
-  reports, control-state snapshots, control traces, and the incident audit
-  under `target/release-qualification/web3-runtime/ops/`
+  Qualification` workflow now also runs the web3 runtime self-test and
+  `./scripts/qualify-web3-runtime.sh`
 - operator decision gates: release tag and package publication must be
   explicitly approved after the hosted gates are observed
 

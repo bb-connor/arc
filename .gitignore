@@ -41,7 +41,6 @@ Thumbs.db
 # Environment
 .env
 .env.*
-!tools/knowledge-base/.env.example
 
 # Debug
 *.pdb
@@ -56,9 +55,6 @@ output/playwright/
 # Generated Python packaging and cache artifacts
 __pycache__/
 *.py[cod]
-tools/knowledge-base/.pytest_cache/
-tools/knowledge-base/.venv/
-tools/knowledge-base/.cocoindex/
 examples/anthropic-sdk/node_modules/
 examples/openai-compatible/node_modules/
 examples/langchain/*.egg-info/

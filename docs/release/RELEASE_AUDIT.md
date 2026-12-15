@@ -168,7 +168,6 @@ Primary local qualification commands:
 - `./scripts/qualify-web3-runtime.sh`
 - `./scripts/qualify-web3-e2e.sh`
 - `./scripts/qualify-web3-ops-controls.sh`
-- `./scripts/qualify-web3-promotion.sh`
 - `./scripts/qualify-trust-control.sh`
 - `cargo test -p chio-formal-diff-tests`
 - `cargo clippy -p chio-cli -- -D warnings`

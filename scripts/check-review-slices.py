@@ -258,13 +258,12 @@ SLICES: tuple[ReviewSlice, ...] = (
     ),
     ReviewSlice(
         "release-ops-evidence",
-        "release manifests, audit evidence, and operational knowledge-base files",
+        "release manifests, audit evidence, and operational files",
         (
             "audits/**",
             "supply-chain/**",
             "crates/tooling/chio-bundle-verify/**",
             "crates/tooling/chio-release-evidence/**",
-            "tools/knowledge-base/**",
             "CHANGELOG.md",
             "releases.toml",
             "deploy/**",

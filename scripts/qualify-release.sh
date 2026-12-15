@@ -118,9 +118,7 @@ bash ./scripts/tests/check-chio-proof-room-launch-acceptance.test.sh
 
 # Unified spend/exposure contract regression (governance + codegen + endpoint).
 bash ./scripts/check-chio-schema-registry.sh
-bash ./scripts/check-comptroller-contract-no-drift.sh
 bash ./scripts/check-no-eip3009-broadcast.sh
-bash ./scripts/qualify-comptroller-operator-surfaces.sh
 release_peer_lock="crates/tooling/chio-conformance/peers.lock.toml"
 read_release_python_peer() {
   python3 - "${release_peer_lock}" <<'PY'

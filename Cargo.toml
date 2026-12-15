@@ -151,7 +151,6 @@ members = [
     "crates/platform/chio-transaction-passport",
     "crates/platform/chio-workflow",
     "crates/platform/chio-workflow-preflight",
-    "integrations/aws-bedrock/control-plane",
     "integrations/mcp-adapter",
     #
     # HTTP & session
@@ -391,14 +390,6 @@ opt-level = 3
 secrecy = { version = "=0.10.3", features = ["serde"] }
 async-trait = "0.1"
 aws-sdk-bedrockruntime = { version = "1.130.0", default-features = false, features = [
-    "default-https-client",
-    "rt-tokio",
-] }
-aws-sdk-marketplaceentitlement = { version = "1", default-features = false, features = [
-    "default-https-client",
-    "rt-tokio",
-] }
-aws-sdk-marketplacemetering = { version = "1", default-features = false, features = [
     "default-https-client",
     "rt-tokio",
 ] }

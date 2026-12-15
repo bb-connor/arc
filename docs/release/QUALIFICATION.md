@@ -86,46 +86,11 @@ The machine-readable gate for this lane is:
 
 - [CHIO_BOUNDED_QUALIFICATION_MATRIX.json](../standards/CHIO_BOUNDED_QUALIFICATION_MATRIX.json)
 
-## Additional Claim-Gate Addenda
-
-Chio also retains three stronger repo-local claim gates for technical and
-strategic review work:
-
-- `./scripts/qualify-cross-protocol-runtime.sh`
-- `./scripts/qualify-universal-control-plane.sh`
-- `./scripts/qualify-comptroller-market-position.sh`
-
-Those commands are additive and are not the front-door bounded release
-requirement. They remain useful when a reviewer wants the stronger local
-technical-control-plane or comptroller-capable packaging evidence.
-
-- `./scripts/qualify-cross-protocol-runtime.sh` qualifies the bounded
-  cross-protocol runtime substrate and representative SDK/runtime surface
-- `./scripts/qualify-universal-control-plane.sh` qualifies the stronger
-  technical control-plane thesis on top of that substrate
-- `./scripts/qualify-comptroller-market-position.sh` qualifies the strongest
-  honest repo-local economic/control-plane boundary: comptroller-capable
-  software with qualified operator, partner, and bounded federated proof,
-  while still refusing the stronger proved-market-position claim
-
-The machine-readable gates for the stronger addenda are:
-
-- [CHIO_CROSS_PROTOCOL_QUALIFICATION_MATRIX.json](../standards/CHIO_CROSS_PROTOCOL_QUALIFICATION_MATRIX.json)
-- [CHIO_UNIVERSAL_CONTROL_PLANE_QUALIFICATION_MATRIX.json](../standards/CHIO_UNIVERSAL_CONTROL_PLANE_QUALIFICATION_MATRIX.json)
-- [CHIO_COMPTROLLER_MARKET_POSITION_MATRIX.json](../standards/CHIO_COMPTROLLER_MARKET_POSITION_MATRIX.json)
-
-Their artifact bundles are written to:
-
-- `target/release-qualification/cross-protocol-runtime/`
-- `target/release-qualification/universal-control-plane/`
-- `target/release-qualification/comptroller-market-position/`
-
 The current retained decision is therefore:
 
 - ship bounded Chio on the bounded release gate above
-- keep the stronger cross-protocol, universal-control-plane, and
-  comptroller-capable gates as separate optional addenda
-- do not treat those stronger addenda as the primary shipping boundary
+- the cross-protocol, universal-control-plane and comptroller addenda gates
+  are retired
 - do not upgrade the broader market-position thesis
 
 ## Environments
@@ -166,14 +131,6 @@ cargo xtask qualify bounded-chio
 ./scripts/qualify-cognition-market.sh
 ./scripts/qualify-trust-control.sh
 ./scripts/qualify-release.sh
-```
-
-Focused stronger claim-gates:
-
-```bash
-./scripts/qualify-cross-protocol-runtime.sh
-./scripts/qualify-universal-control-plane.sh
-./scripts/qualify-comptroller-market-position.sh
 ```
 
 Focused release-component lanes:
@@ -373,10 +330,8 @@ The current launch package also consumes the same evidence set through
 | Chio now ships one bounded Functions fallback, automation-job, CCIP settlement-coordination, and payment-interop surface over the official web3 runtime stack, with DON rejection, replay drift, duplicate delivery, unsupported-chain routing, implicit custody, and implicit gas sponsorship all failing closed | `crates/economy/chio-anchor/src/functions.rs`, `crates/economy/chio-anchor/src/automation.rs`, `crates/economy/chio-settle/src/automation.rs`, `crates/economy/chio-settle/src/ccip.rs`, `crates/economy/chio-settle/src/payments.rs`, `docs/standards/CHIO_FUNCTIONS_FALLBACK_PROFILE.md`, `docs/standards/CHIO_AUTOMATION_PROFILE.md`, `docs/standards/CHIO_CCIP_PROFILE.md`, `docs/standards/CHIO_PAYMENT_INTEROP_PROFILE.md`, `docs/standards/CHIO_WEB3_AUTOMATION_QUALIFICATION_MATRIX.json`, and `docs/release/CHIO_WEB3_INTEROP_RUNBOOK.md` | `CARGO_TARGET_DIR=target/chio-anchor-verify CARGO_INCREMENTAL=0 CARGO_BUILD_JOBS=1 cargo test -p chio-anchor -- --test-threads=1 && CARGO_TARGET_DIR=target/chio-settle-verify CARGO_INCREMENTAL=0 CARGO_BUILD_JOBS=1 cargo test -p chio-settle --lib -- --test-threads=1 && CARGO_TARGET_DIR=target/chio-settle-runtime CARGO_INCREMENTAL=0 CARGO_BUILD_JOBS=1 cargo test -p chio-settle --test runtime_devnet -- --nocapture && for f in docs/standards/CHIO_FUNCTIONS_REQUEST_EXAMPLE.json docs/standards/CHIO_FUNCTIONS_RESPONSE_EXAMPLE.json docs/standards/CHIO_ANCHOR_AUTOMATION_JOB_EXAMPLE.json docs/standards/CHIO_SETTLEMENT_WATCHDOG_JOB_EXAMPLE.json docs/standards/CHIO_CCIP_MESSAGE_EXAMPLE.json docs/standards/CHIO_CCIP_RECONCILIATION_EXAMPLE.json docs/standards/CHIO_X402_REQUIREMENTS_EXAMPLE.json docs/standards/CHIO_CIRCLE_NANOPAYMENT_EXAMPLE.json docs/standards/CHIO_4337_PAYMASTER_COMPAT_EXAMPLE.json docs/standards/CHIO_WEB3_AUTOMATION_QUALIFICATION_MATRIX.json; do jq empty \"$f\"; done` |
 | Chio now ships one bounded web3 operations contract over oracle, anchor, and settlement runtime reports, indexer lag/drift or replay visibility, explicit emergency modes that narrow publication and dispatch authority fail closed, and persisted control-state or control-trace evidence for every exercised posture change | `crates/economy/chio-anchor/src/ops.rs`, `crates/economy/chio-settle/src/ops.rs`, `crates/platform/chio-control-plane/tests/web3_ops_qualification.rs`, `docs/standards/CHIO_WEB3_OPERATIONS_PROFILE.md`, `target/web3-ops-qualification/runtime-reports/`, `target/web3-ops-qualification/control-state/`, `target/web3-ops-qualification/control-traces/`, `target/web3-ops-qualification/incident-audit.json`, `docs/standards/CHIO_WEB3_OPERATIONS_QUALIFICATION_MATRIX.json`, and `docs/release/CHIO_WEB3_OPERATIONS_RUNBOOK.md` | `./scripts/qualify-web3-ops-controls.sh && for f in docs/standards/CHIO_ANCHOR_RUNTIME_REPORT_EXAMPLE.json docs/standards/CHIO_SETTLE_RUNTIME_REPORT_EXAMPLE.json docs/standards/CHIO_WEB3_OPERATIONS_QUALIFICATION_MATRIX.json; do jq empty \"$f\"; done` |
 | Chio now ships one generated end-to-end settlement proof lane over FX-backed dual-sign execution, timeout refund, canonical-drift reorg detection, and bond impair/expiry recovery, with a stable hosted reviewer bundle under `target/release-qualification/web3-runtime/e2e/` | `crates/economy/chio-settle/tests/web3_e2e_qualification.rs`, `scripts/qualify-web3-e2e.sh`, `target/web3-e2e-qualification/partner-qualification.json`, `target/web3-e2e-qualification/scenarios/`, `docs/standards/CHIO_SETTLE_QUALIFICATION_MATRIX.json`, and `docs/release/CHIO_WEB3_PARTNER_PROOF.md` | `./scripts/qualify-web3-e2e.sh && jq empty docs/standards/CHIO_SETTLE_QUALIFICATION_MATRIX.json docs/standards/CHIO_WEB3_EXTERNAL_QUALIFICATION_MATRIX.json` |
-| Chio now ships one reproducible web3 runtime-qualification lane, one reviewed-manifest deployment runner, one approval artifact family, and one rollback-plan surface that keep promotion explicit, reproducible, and fail closed | `scripts/qualify-web3-promotion.sh`, `contracts/scripts/promote-deployment.mjs`, `contracts/deployments/local-devnet.reviewed.json`, `docs/standards/CHIO_WEB3_DEPLOYMENT_APPROVAL_EXAMPLE.json`, `docs/standards/CHIO_WEB3_DEPLOYMENT_PROMOTION_REPORT_EXAMPLE.json`, `docs/standards/CHIO_WEB3_DEPLOYMENT_ROLLBACK_PLAN_EXAMPLE.json`, and `docs/release/CHIO_WEB3_DEPLOYMENT_PROMOTION.md` | `./scripts/qualify-web3-promotion.sh && jq empty docs/standards/CHIO_WEB3_DEPLOYMENT_APPROVAL_EXAMPLE.json docs/standards/CHIO_WEB3_DEPLOYMENT_PROMOTION_REPORT_EXAMPLE.json docs/standards/CHIO_WEB3_DEPLOYMENT_ROLLBACK_PLAN_EXAMPLE.json` |
-| Chio now ships one reproducible web3 qualification lane, one deployment-promotion policy with explicit gas and latency budgets, and one focused readiness audit that keep local qualification, reviewed manifests, and external publication holds distinct | `scripts/qualify-web3-runtime.sh`, `scripts/qualify-web3-promotion.sh`, `docs/standards/CHIO_WEB3_DEPLOYMENT_POLICY.json`, `docs/release/CHIO_WEB3_READINESS_AUDIT.md`, and `docs/release/CHIO_WEB3_DEPLOYMENT_PROMOTION.md` | `./scripts/qualify-web3-runtime.sh && ./scripts/qualify-web3-promotion.sh && jq empty docs/standards/CHIO_WEB3_DEPLOYMENT_POLICY.json` |
+| Chio now ships one reproducible web3 qualification lane, one deployment-promotion policy with explicit gas and latency budgets, and one focused readiness audit that keep local qualification, reviewed manifests, and external publication holds distinct | `scripts/qualify-web3-runtime.sh`, `docs/standards/CHIO_WEB3_DEPLOYMENT_POLICY.json`, `docs/release/CHIO_WEB3_READINESS_AUDIT.md`, and `docs/release/CHIO_WEB3_DEPLOYMENT_PROMOTION.md` | `./scripts/qualify-web3-runtime.sh && jq empty docs/standards/CHIO_WEB3_DEPLOYMENT_POLICY.json` |
 | Chio now ships one partner-visible full-ladder web3 proof package that lets reviewers trace contracts, oracle, anchor, settlement, interop, and ops evidence end to end while keeping remaining external dependencies explicit | `docs/standards/CHIO_WEB3_EXTERNAL_QUALIFICATION_MATRIX.json`, `docs/release/CHIO_WEB3_PARTNER_PROOF.md`, and `docs/release/CHIO_WEB3_READINESS_AUDIT.md` | `jq empty docs/standards/CHIO_WEB3_EXTERNAL_QUALIFICATION_MATRIX.json && ./scripts/qualify-web3-runtime.sh` |
-| Hosted release qualification now executes the bounded web3 runtime, end-to-end settlement, ops-control, and promotion lanes and stages stable hosted web3 evidence paths alongside the existing release corpus | `.github/workflows/release-qualification.yml`, `scripts/stage-web3-release-artifacts.sh`, `target/release-qualification/web3-runtime/`, `target/release-qualification/web3-runtime/e2e/`, and `target/release-qualification/web3-runtime/ops/` | `bash -n scripts/stage-web3-release-artifacts.sh scripts/qualify-web3-runtime.sh scripts/qualify-web3-e2e.sh scripts/qualify-web3-ops-controls.sh scripts/qualify-web3-promotion.sh && rg -n 'Hosted web3 runtime qualification|Hosted web3 promotion qualification|Stage hosted web3 qualification artifacts|retention-days' .github/workflows/release-qualification.yml` |
 | Wrapped/runtime MCP compatibility remains truthful across live peer conformance areas | live conformance results under `target/release-qualification/conformance/` | `./scripts/qualify-release.sh` |
 
 Lean proof artifacts are informative, but they are not a release gate until the
