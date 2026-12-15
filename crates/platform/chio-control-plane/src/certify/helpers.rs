@@ -49,15 +49,10 @@ pub(crate) fn ensure_parent_dir(path: &Path) -> Result<(), CliError> {
     Ok(())
 }
 
-/// The certifier pin file a local network consume verifies remote entries
-/// under. Without one it refuses with `CERTIFIER_PINS_UNCONFIGURED`.
+/// The certifier pin file a local registry or discovery command verifies
+/// under. Without one the command refuses with `CERTIFIER_PINS_UNCONFIGURED`.
 pub(crate) fn require_certifier_keys_file(path: Option<&Path>) -> Result<&Path, CliError> {
-    path.ok_or_else(|| {
-        CliError::attest_error(format!(
-            "{}: certification consume requires --trusted-certifier-keys-file when not using --control-url",
-            super::verify::CERTIFIER_PINS_UNCONFIGURED
-        ))
-    })
+    path.ok_or_else(super::verify::certifier_pins_unconfigured)
 }
 
 pub(crate) fn load_signed_certification_check(

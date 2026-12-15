@@ -7,6 +7,7 @@
 use std::fs;
 use std::sync::OnceLock;
 
+pub(crate) use super::test_fixtures::pinned;
 use super::test_fixtures::{artifact, published_entry, CHECKED_AT};
 use super::*;
 use crate::signed_input::{
@@ -165,7 +166,7 @@ fn assert_reloads_exactly(registry: &CertificationRegistry, path: &Path) -> Test
     let bytes = fs::read(path)?;
     assert!(bytes.len() <= MAX_SIGNED_FILE_BYTES);
     assert_eq!(bytes, serde_json::to_vec(registry)?);
-    let reloaded = CertificationRegistry::load(path)?;
+    let reloaded = CertificationRegistry::load(path, &pinned())?;
     assert_eq!(&reloaded, registry);
     assert_eq!(serde_json::to_vec(&reloaded)?, bytes);
     Ok(())
@@ -194,7 +195,7 @@ fn every_admitted_certification_revokes_at_a_full_registry_and_reloads_exactly()
         fs::metadata(&path)?.len(),
         u64::try_from(MAX_SIGNED_FILE_BYTES)?
     );
-    for entry in CertificationRegistry::load(&path)?.artifacts.values() {
+    for entry in CertificationRegistry::load(&path, &pinned())?.artifacts.values() {
         assert_eq!(entry.status, CertificationRegistryState::Revoked);
         assert_eq!(entry.revoked_at, Some(u64::MAX));
         assert_eq!(entry.revoked_reason.as_deref(), Some(reason.as_str()));
@@ -226,7 +227,7 @@ fn publish_past_the_revocation_reserve_is_refused_and_the_file_is_unchanged() ->
         .to_string()
         .contains("bytes are kept for revoking its records; the existing file was left unchanged"));
     assert_eq!(fs::read(&path)?, before);
-    assert!(CertificationRegistry::load(&path)?
+    assert!(CertificationRegistry::load(&path, &pinned())?
         .get(&artifact_id)
         .is_none());
     Ok(())
@@ -328,7 +329,7 @@ fn revocation_is_terminal_across_reopen_and_disputes() -> TestResult {
     registry.revoke(&artifact_id, Some("compromised"), Some(PUBLISHED_AT + 1))?;
     registry.save(&path)?;
 
-    let mut reopened = CertificationRegistry::load(&path)?;
+    let mut reopened = CertificationRegistry::load(&path, &pinned())?;
     for state in [
         CertificationDisputeState::Open,
         CertificationDisputeState::UnderReview,
@@ -345,7 +346,7 @@ fn revocation_is_terminal_across_reopen_and_disputes() -> TestResult {
         assert_eq!(entry.status, CertificationRegistryState::Revoked);
     }
     reopened.save(&path)?;
-    let reloaded = CertificationRegistry::load(&path)?;
+    let reloaded = CertificationRegistry::load(&path, &pinned())?;
     let entry = reloaded.get(&artifact_id).ok_or("revoked entry kept")?;
     assert_eq!(entry.status, CertificationRegistryState::Revoked);
     assert_eq!(entry.revoked_at, Some(PUBLISHED_AT + 1));

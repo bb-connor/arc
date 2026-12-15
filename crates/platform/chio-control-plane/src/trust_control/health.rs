@@ -338,8 +338,8 @@ fn trust_federation_health_snapshot(state: &TrustServiceState) -> Result<Value, 
     };
 
     let certification_summary =
-        if let Some(path) = state.config.certification_registry_file.as_deref() {
-            match CertificationRegistry::load(path) {
+        if let Some(source) = state.certification_registry_source() {
+            match source.load() {
                 Ok(registry) => {
                     let active_count = registry
                         .artifacts

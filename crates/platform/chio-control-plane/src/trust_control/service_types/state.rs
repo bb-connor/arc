@@ -272,6 +272,23 @@ impl TrustServiceState {
             })
     }
 
+    /// The configured certification registry and the certifier pins its
+    /// load verifies every entry under. No registry file is `None`; a
+    /// registry without pins refuses on load with the named error.
+    pub(crate) fn certification_registry_source(
+        &self,
+    ) -> Option<crate::certify::CertificationRegistrySource<'_>> {
+        self.config
+            .certification_registry_file
+            .as_deref()
+            .map(|path| {
+                crate::certify::CertificationRegistrySource::new(
+                    path,
+                    self.trusted_certifier_keys.as_deref(),
+                )
+            })
+    }
+
     pub(crate) fn optional_budget_store(&self) -> Result<Option<SqliteBudgetStore>, &'static str> {
         if let Some(authority_store) = self.joint_authority_store.as_ref() {
             if self.cluster.is_some() {

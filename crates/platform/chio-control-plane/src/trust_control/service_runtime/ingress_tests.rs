@@ -300,7 +300,7 @@ async fn ingress_router_preserves_media_auth_method_and_enforces_body_bound(
     )
     .await?;
     assert_eq!(response.status(), StatusCode::OK);
-    assert_eq!(CertificationRegistry::load(&path)?.artifacts.len(), 1);
+    assert_eq!(CertificationRegistry::load(&path, &certifier_pins())?.artifacts.len(), 1);
     Ok(())
 }
 

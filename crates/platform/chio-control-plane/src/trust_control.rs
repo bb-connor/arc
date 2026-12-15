@@ -252,6 +252,7 @@ use crate::{
         CertificationNetworkPublishRequest, CertificationNetworkPublishResponse,
         CertificationPublicMetadata, CertificationPublicSearchQuery,
         CertificationPublicSearchResponse, CertificationRegistry, CertificationRegistryEntry,
+        CertificationRegistrySource,
         CertificationRegistryListResponse, CertificationRegistryState,
         CertificationResolutionResponse, CertificationResolutionState,
         CertificationRevocationRequest, CertificationTransparencyQuery,
