@@ -22,7 +22,7 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::str::FromStr;
 use std::sync::{Arc, LazyLock, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 #[cfg(test)]
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -67,18 +67,17 @@ use chio_credentials::{
     create_signed_public_discovery_transparency, create_signed_public_issuer_discovery,
     create_signed_public_verifier_discovery,
     default_oid4vci_passport_issuer_metadata_with_signing_key,
-    ensure_signed_passport_verifier_policy_active,
-    inspect_chio_passport_sd_jwt_vc_unverified, inspect_oid4vp_direct_post_response,
-    AgentPassport, EnterpriseIdentityProvenance, Oid4vciCredentialIssuerMetadata,
-    Oid4vciCredentialRequest, Oid4vciCredentialResponse, Oid4vciTokenRequest, Oid4vciTokenResponse,
-    Oid4vpPresentationVerification, Oid4vpRequestObject, Oid4vpRequestedCredential,
-    Oid4vpVerifierMetadata, PassportLifecycleRecord, PassportLifecycleResolution,
-    PassportLifecycleState, PassportPresentationChallenge, PassportPresentationResponse,
-    PassportPresentationVerification, PassportStatusDistribution, PassportVerifierPolicy,
-    PassportVerifierPolicyReference, PortableJwkSet, PortableNegativeEventIssueRequest,
-    PortableReputationEvaluation, PortableReputationEvaluationRequest,
-    PortableReputationSummaryIssueRequest, PublicDiscoveryEntryKind,
-    PublicDiscoveryImportGuardrails, PublicDiscoveryTransparencyEntry,
+    ensure_signed_passport_verifier_policy_active, inspect_chio_passport_sd_jwt_vc_unverified,
+    inspect_oid4vp_direct_post_response, AgentPassport, EnterpriseIdentityProvenance,
+    Oid4vciCredentialIssuerMetadata, Oid4vciCredentialRequest, Oid4vciCredentialResponse,
+    Oid4vciTokenRequest, Oid4vciTokenResponse, Oid4vpPresentationVerification, Oid4vpRequestObject,
+    Oid4vpRequestedCredential, Oid4vpVerifierMetadata, PassportLifecycleRecord,
+    PassportLifecycleResolution, PassportLifecycleState, PassportPresentationChallenge,
+    PassportPresentationResponse, PassportPresentationVerification, PassportStatusDistribution,
+    PassportVerifierPolicy, PassportVerifierPolicyReference, PortableJwkSet,
+    PortableNegativeEventIssueRequest, PortableReputationEvaluation,
+    PortableReputationEvaluationRequest, PortableReputationSummaryIssueRequest,
+    PublicDiscoveryEntryKind, PublicDiscoveryImportGuardrails, PublicDiscoveryTransparencyEntry,
     SignedPassportVerifierPolicy, SignedPortableNegativeEvent, SignedPortableReputationSummary,
     SignedPublicDiscoveryTransparency, SignedPublicIssuerDiscovery, SignedPublicVerifierDiscovery,
     WalletExchangeDescriptor, WalletExchangeTransactionState,
@@ -112,17 +111,7 @@ use chio_kernel::{
     build_generic_trust_activation_artifact, GenericGovernanceCaseIssueRequest,
     GenericGovernanceCharterIssueRequest, GenericTrustActivationIssueRequest,
 };
-use chio_kernel::{
-    build_open_market_fee_schedule_artifact, normalize_namespace, GenericListingActorKind,
-    GenericListingArtifact, GenericListingBoundary, GenericListingCompatibilityReference,
-    GenericListingStatus, GenericListingSubject, GenericNamespaceArtifact,
-    GenericNamespaceLifecycleState, GenericNamespaceOwnership, GenericRegistryPublisher,
-    GenericRegistryPublisherRole, OpenMarketFeeScheduleIssueRequest, OpenMarketPenaltyEvaluation,
-    OpenMarketPenaltyEvaluationRequest, OpenMarketPenaltyIssueRequest, SignedGenericGovernanceCase,
-    SignedGenericGovernanceCharter, SignedGenericListing, SignedGenericNamespace,
-    SignedGenericTrustActivation, SignedOpenMarketFeeSchedule, SignedOpenMarketPenalty,
-    GENERIC_LISTING_ARTIFACT_SCHEMA, GENERIC_NAMESPACE_ARTIFACT_SCHEMA,
-};
+use chio_kernel::{normalize_namespace, GenericRegistryPublisher, GenericRegistryPublisherRole};
 use chio_kernel::{
     AuthorityStatus, AuthorizationContextReport, BehavioralFeedDecisionSummary,
     BehavioralFeedPrivacyBoundary, BehavioralFeedQuery, BehavioralFeedReceiptRow,
@@ -269,7 +258,7 @@ use crate::{
         FederationAdmissionPolicyRecord, FederationAdmissionPolicyRegistry,
         FederationAdmissionRateLimit, FederationAdmissionRateLimitStatus,
     },
-    issuance, load_or_create_authority_keypair,
+    issuance,
     passport_verifier::{
         ChallengeConsumer, Oid4vpVerifierTransactionStore, PassportIssuanceOfferRecord,
         PassportIssuanceOfferRegistry, PassportStatusListResponse, PassportStatusRegistry,
@@ -284,6 +273,8 @@ use crate::{
     CliError,
 };
 
+#[path = "trust_control/attestation_import_signers.rs"]
+mod attestation_import_signers;
 #[path = "trust_control/authority_handlers.rs"]
 mod authority_handlers;
 #[path = "trust_control/budget_handlers.rs"]
@@ -292,8 +283,6 @@ mod budget_handlers;
 pub mod caller_credentials;
 #[path = "trust_control/capital_and_liability.rs"]
 mod capital_and_liability;
-#[path = "trust_control/attestation_import_signers.rs"]
-mod attestation_import_signers;
 #[path = "trust_control/certification_handlers.rs"]
 mod certification_handlers;
 #[path = "trust_control/cluster.rs"]
