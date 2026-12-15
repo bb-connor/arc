@@ -120,6 +120,7 @@ pub(crate) use types_cli::{
 };
 pub(crate) use types_cli::{
     FindingChallengeClassArg, FindingCommands, FindingOperatorCommands, FindingPackageCommands,
+    KeyCommands,
 };
 #[path = "cli/chio/types.rs"]
 mod chio_types;

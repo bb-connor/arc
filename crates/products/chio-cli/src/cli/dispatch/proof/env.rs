@@ -95,52 +95,21 @@ fn optional_u64_from_env(env_name: &str) -> Result<Option<u64>, CliError> {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct FindingRoleKeysDocument {
     /// Signed Finding schema id to the pk1 keys that may sign it.
-    schema_keys: std::collections::BTreeMap<String, Vec<String>>,
+    schema_keys: crate::pinned_keys::SchemaKeyPins,
 }
 
 /// The role-key enrollment every Finding signature in the proof resolves
-/// under: the deployment file plus the separately pinned authority keys,
-/// each under the role the registry assigns its schema. A key enrolled for
-/// two roles is refused.
+/// under: the deployment file plus the separately pinned authority keys.
 fn finding_role_keys(
     pinned: &[(&str, &chio_core_types::PublicKey)],
 ) -> Result<chio_core_types::crypto::DisjointRoleKeys, CliError> {
-    use chio_core_types::crypto::{registered_wrapper_schema_role, PublicKey};
     let path = required_utf8_env(FINDING_ROLE_KEYS_PATH_ENV)?;
     let bytes = crate::input::read_regular(Path::new(&path), FINDING_ROLE_KEYS_MAX_BYTES)?;
     let document: FindingRoleKeysDocument = serde_json::from_slice(&bytes).map_err(|error| {
         verifier_context_invalid(format!("{FINDING_ROLE_KEYS_PATH_ENV} is invalid: {error}"))
     })?;
-    let mut enrolled = std::collections::BTreeMap::new();
-    let mut enroll = |schema: &str, key: PublicKey| -> Result<(), CliError> {
-        let role = registered_wrapper_schema_role(schema).ok_or_else(|| {
-            verifier_context_invalid(format!(
-                "{FINDING_ROLE_KEYS_PATH_ENV} names {schema}, which is not a registered signed schema"
-            ))
-        })?;
-        match enrolled.insert(key.id(), (role, key)) {
-            Some((existing, _)) if existing != role => Err(verifier_context_invalid(format!(
-                "{FINDING_ROLE_KEYS_PATH_ENV} enrolls one key for two roles"
-            ))),
-            _ => Ok(()),
-        }
-    };
-    for (schema, keys) in &document.schema_keys {
-        for text in keys {
-            let key = PublicKey::from_text(text).map_err(|error| {
-                verifier_context_invalid(format!(
-                    "{FINDING_ROLE_KEYS_PATH_ENV} key for {schema} is invalid: {error}"
-                ))
-            })?;
-            enroll(schema, key)?;
-        }
-    }
-    for (schema, key) in pinned {
-        enroll(schema, (*key).clone())?;
-    }
-    chio_core_types::crypto::DisjointRoleKeys::from_pins(enrolled.into_values()).map_err(|error| {
-        verifier_context_invalid(format!("{FINDING_ROLE_KEYS_PATH_ENV} is invalid: {error}"))
-    })
+    crate::pinned_keys::schema_role_keys(&document.schema_keys, pinned, FINDING_ROLE_KEYS_PATH_ENV)
+        .map_err(verifier_context_invalid)
 }
 
 fn require_independent_profile_authorities(

@@ -122,3 +122,42 @@ mod tests {
         }
     }
 }
+
+/// Keys pinned per signed schema, as deployment configuration names them:
+/// each schema id maps to the pk1 keys that may sign it.
+pub(crate) type SchemaKeyPins = std::collections::BTreeMap<String, Vec<String>>;
+
+/// Enroll `pins` plus the separately pinned `extra` keys, each under the
+/// role the signed-artifact registry assigns its schema. An unregistered
+/// schema, a malformed key, or one key enrolled for two roles is refused
+/// with an error that names `source`.
+pub(crate) fn schema_role_keys(
+    pins: &SchemaKeyPins,
+    extra: &[(&str, &PublicKey)],
+    source: &str,
+) -> Result<DisjointRoleKeys, String> {
+    let mut enrolled = std::collections::BTreeMap::new();
+    let mut enroll = |schema: &str, key: PublicKey| -> Result<(), String> {
+        let role = chio_core::crypto::registered_wrapper_schema_role(schema).ok_or_else(|| {
+            format!("{source} names {schema}, which is not a registered signed schema")
+        })?;
+        match enrolled.insert(key.id(), (role, key)) {
+            Some((existing, _)) if existing != role => {
+                Err(format!("{source} enrolls one key for two roles"))
+            }
+            _ => Ok(()),
+        }
+    };
+    for (schema, keys) in pins {
+        for text in keys {
+            let key = PublicKey::from_text(text)
+                .map_err(|error| format!("{source} key for {schema} is invalid: {error}"))?;
+            enroll(schema, key)?;
+        }
+    }
+    for (schema, key) in extra {
+        enroll(schema, (*key).clone())?;
+    }
+    DisjointRoleKeys::from_pins(enrolled.into_values())
+        .map_err(|error| format!("{source} is invalid: {error}"))
+}

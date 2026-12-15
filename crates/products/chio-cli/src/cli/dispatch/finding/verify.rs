@@ -133,11 +133,14 @@ pub(super) fn cmd_finding_verify(
         .transpose()?;
     let status_floor_path =
         resolve_status_floor_path(status_proof_input.is_some(), status_rollback_floor)?;
+    let keys = crate::pinned_keys::schema_role_keys(&roots.schema_keys, &[], "--trust-roots")
+        .map_err(CliError::cli_other_error)?;
     let trust = FindingVerifierTrustRoots {
+        keys: std::sync::Arc::new(keys),
         governance_authority: roots.governance_authority,
         governance_authority_policy: roots.governance_authority_policy,
         profile: roots.profile,
-        admitted_kernel_keys: roots.admitted_kernel_keys,
+        dispatch_authority: roots.dispatch_authority,
         collateral_authority: roots.collateral_authority,
         fee_schedule_authorities: roots.fee_schedule_authorities,
         runtime_attestation_authority: roots.runtime_attestation_authority,
@@ -218,6 +221,7 @@ pub(super) fn cmd_finding_verify(
             trust.checkpoint_signer_status.as_ref(),
             &accepted.finding.finding_id,
             &accepted.finding.status_feed_ref,
+            trust.keys.as_ref(),
         )?;
     }
     if !draft.satisfies_required_facets(&trust.profile.body) {
@@ -242,7 +246,13 @@ pub(super) fn cmd_finding_verify(
         let freshness = trust.status_freshness_policy.ok_or_else(|| {
             CliError::cli_other_error("status freshness policy is missing".to_string())
         })?;
-        advance_verified_status_floor(path, proof_bytes, authorization, freshness)?;
+        advance_verified_status_floor(
+            path,
+            proof_bytes,
+            authorization,
+            freshness,
+            trust.keys.as_ref(),
+        )?;
     }
     emit_evidence_report(&accepted, &draft, &trust.profile.body, json_output)
 }
@@ -309,9 +319,19 @@ pub(super) fn strict_finding_ingress(
         )));
     }
 
-    chio_finding::verify_finding(&finding).map_err(|error| {
-        CliError::cli_other_error(format!("{source} failed artifact verification: {error}"))
+    // Structure and content address only: the issuer signature verifies
+    // only under pinned trust roots, during evidence verification.
+    finding.validate().map_err(|error| {
+        CliError::cli_other_error(format!("{source} failed structural validation: {error}"))
     })?;
+    let computed_id = chio_finding::compute_finding_id(&finding).map_err(|error| {
+        CliError::cli_other_error(format!("{source} has no derivable finding id: {error}"))
+    })?;
+    if computed_id != finding.finding_id {
+        return Err(CliError::cli_other_error(format!(
+            "{source} finding_id does not match its content address"
+        )));
+    }
 
     let artifact_sha256 = sha256_hex(&strict_bytes);
     Ok(AcceptedFinding {
@@ -324,13 +344,15 @@ pub(super) fn strict_finding_ingress(
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct FindingTrustRootsFile {
-    governance_authority: PublicKey,
+    /// Every signer key the verifier resolves, by the signed schema it signs.
+    schema_keys: crate::pinned_keys::SchemaKeyPins,
+    governance_authority: chio_core_types::crypto::KeyId,
     governance_authority_policy: chio_finding::FindingAuthorityKeyPolicy,
     profile: SignedFindingChallengeVerifierProfile,
-    admitted_kernel_keys: Vec<PublicKey>,
+    dispatch_authority: chio_core_types::crypto::KeyId,
     collateral_authority: chio_finding::FindingAuthorityKeyPolicy,
     #[serde(default)]
-    fee_schedule_authorities: Vec<PublicKey>,
+    fee_schedule_authorities: Vec<chio_core_types::crypto::KeyId>,
     #[serde(default)]
     runtime_attestation_authority: Option<chio_finding::FindingAuthorityKeyPolicy>,
     #[serde(default)]
@@ -563,18 +585,18 @@ fn advance_verified_status_floor(
     proof_bytes: &[u8],
     authorization: &chio_finding::FindingStatusOperatorAuthorization,
     freshness: chio_finding::FindingStatusFreshnessPolicy,
+    keys: &dyn chio_core_types::crypto::RoleKeyResolver,
 ) -> Result<(), CliError> {
     let trusted_now = freshness.now;
     let proof = chio_finding::parse_status_proof_input(proof_bytes).map_err(|error| {
         CliError::cli_other_error(format!("finding status proof is invalid: {error}"))
     })?;
-    let epoch = chio_finding::verify_status_proof_input(&proof, authorization, freshness).map_err(
-        |error| {
+    let epoch = chio_finding::verify_status_proof_input(&proof, authorization, freshness, keys)
+        .map_err(|error| {
             CliError::cli_other_error(format!(
                 "finding status proof failed durable-floor verification: {error}"
             ))
-        },
-    )?;
+        })?;
     advance_parsed_status_floor(path, &proof, &epoch, authorization, trusted_now)
 }
 
@@ -586,6 +608,7 @@ fn persist_authenticated_status_retraction(
     operator_status_trust: Option<&FindingCheckpointSignerStatusTrust>,
     expected_finding_id: &str,
     expected_feed_id: &str,
+    keys: &dyn chio_core_types::crypto::RoleKeyResolver,
 ) -> Result<bool, CliError> {
     let trusted_now = freshness.now;
     let proof = chio_finding::parse_status_proof_input(proof_bytes).map_err(|error| {
@@ -602,12 +625,13 @@ fn persist_authenticated_status_retraction(
         inclusion.checked_at,
         freshness.now,
         operator_status_trust,
+        keys,
     )
     .is_err()
     {
         return Ok(false);
     }
-    let Ok(epoch) = chio_finding::verify_status_proof_input(&proof, authorization, freshness)
+    let Ok(epoch) = chio_finding::verify_status_proof_input(&proof, authorization, freshness, keys)
     else {
         return Ok(false);
     };
@@ -705,10 +729,10 @@ fn string_label(value: serde_json::Value, what: &str) -> Result<String, CliError
     }
 }
 
-/// Artifact integrity proves structure, content address, and issuer
-/// signature. It says nothing about receipts, checkpoints, cost, recipe,
-/// or bond, so every other facet is reported by name as unevaluated
-/// rather than left implicit.
+/// Integrity-only mode checks structure and content address. It does not
+/// verify the issuer signature, which needs pinned trust roots, and says
+/// nothing about receipts, checkpoints, cost, recipe or bond, so every other
+/// facet is reported by name as unevaluated rather than left implicit.
 fn emit_integrity_only(accepted: &AcceptedFinding, json_output: bool) -> Result<(), CliError> {
     let mut unevaluated = Vec::with_capacity(FindingFacetKind::ALL.len() - 1);
     for kind in FindingFacetKind::ALL {
@@ -722,7 +746,8 @@ fn emit_integrity_only(accepted: &AcceptedFinding, json_output: bool) -> Result<
             "finding_id": accepted.finding.finding_id,
             "artifact_sha256": accepted.artifact_sha256,
             "mode": "integrity_only",
-            "artifact_integrity": "verified",
+            "artifact_integrity": "structural_only",
+            "issuer_signature": "not_verified",
             "facets_not_evaluated": unevaluated,
         });
         println!("{}", serde_json::to_string_pretty(&report)?);
@@ -736,7 +761,8 @@ fn emit_integrity_only(accepted: &AcceptedFinding, json_output: bool) -> Result<
             terminal_safe(&accepted.artifact_sha256)
         );
         println!("mode:                integrity_only");
-        println!("artifact_integrity:  verified");
+        println!("artifact_integrity:  structural_only");
+        println!("issuer_signature:    not_verified");
         println!("facets_not_evaluated:");
         for label in &unevaluated {
             println!("  {}", terminal_safe(label));
