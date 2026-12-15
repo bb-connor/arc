@@ -4,7 +4,9 @@
 //! enables (`scripts/check-wrapper-capture-scope.py`); the capture harness
 //! `scripts/capture-wrapper-bodies.sh` turns it on for one test run. Building
 //! a wrapper stages its body; turning that wrapper into a signing input
-//! records it, so a wrapper built only to verify records nothing. Nothing
+//! records it, so a wrapper built only to verify records nothing. A seal is
+//! made outside the signer path, so `verify_seal`, which every sealer runs,
+//! records the body a seal verified over. Nothing
 //! is recorded unless `CHIO_WRAPPER_CAPTURE_DIR` is set and non-empty and the
 //! process is a cargo test binary. Each body lands once at
 //! `<dir>/<escaped schema id>/<sha256 of body>.json`; a failed write is

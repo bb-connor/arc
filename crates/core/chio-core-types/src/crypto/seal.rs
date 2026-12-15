@@ -226,7 +226,9 @@ pub fn verify_seal(
     let signature = SlhSignature::<Sha2_256s>::try_from(seal.as_bytes())
         .map_err(|_| Error::InvalidSignature("seal does not decode".to_string()))?;
     key.try_verify_with_context(wrapper.as_bytes(), &[], &signature)
-        .map_err(|_| Error::SignatureRejected)
+        .map_err(|_| Error::SignatureRejected)?;
+    wrapper.capture_sealed();
+    Ok(())
 }
 
 /// [`verify_seal`] over the wrapper of the canonical JSON of `value` under

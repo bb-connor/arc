@@ -62,6 +62,17 @@ impl SigningWrapper {
         Ok(wrapper)
     }
 
+    /// Record the staged body of a wrapper a seal verified over, through the
+    /// same capture a signing input uses. Seals are made outside the
+    /// [`super::Signer`] path, so [`super::verify_seal`], which every sealer
+    /// and verifier calls, is where a sealed body is recorded. Without the
+    /// capture feature this does nothing.
+    #[inline(always)]
+    pub(crate) fn capture_sealed(&self) {
+        #[cfg(feature = "wrapper-capture")]
+        capture::commit(&self.0);
+    }
+
     /// Accepts exactly 152 bytes that open with [`SIGNING_WRAPPER_PREFIX`]:
     /// the form a signer or verifier receives across a process or storage
     /// boundary. A version-1 wrapper is refused.
