@@ -14,10 +14,11 @@ pub(super) use chio_core_types::receipt::{
     kinds::BoundaryClass, kinds::ReceiptKind, kinds::RedactionMode, kinds::ToolOrigin,
     kinds::TrustLevel, metadata::ActorRef,
 };
+use chio_core_types::receipt::lineage::SignedBodyRef;
 pub(super) use chio_federation::{
     bilateral_dsse::sign_chio_bilateral_dsse_envelope,
     bilateral_dsse::BilateralPredicateExtensions, bilateral_dsse::CapabilityLeaseRef,
-    bilateral_dsse::GovernanceReceiptRef, bilateral_dsse::HashRecord,
+    bilateral_dsse::GovernanceReceiptRef,
     bilateral_dsse::PolicyEvaluationSummary, bilateral_dsse::PolicyVerdict,
     bilateral_dsse::TreatyBindingRef, bilateral_dsse::PAYLOAD_TYPE_IN_TOTO,
 };
@@ -457,10 +458,7 @@ pub(super) fn treaty_runtime_fixture_with_signers(
             governance_receipt_ref: Some(GovernanceReceiptRef {
                 receipt_id: "gov-live-1".to_string(),
                 kernel_id: bilateral_invocation.signer_kernel_ids[1].clone(),
-                digest: HashRecord {
-                    alg: "sha256".to_string(),
-                    value: "d".repeat(64),
-                },
+                body_ref: SignedBodyRef::from_hex(&"d".repeat(64))?,
             }),
             consistency_anchor: Some("anchor-live".to_string()),
             consistency_model: Some(dsse_consistency_model.clone()),

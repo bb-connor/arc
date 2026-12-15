@@ -1,7 +1,8 @@
 #[path = "runtime_buyer_review/packet_admission.rs"]
 mod packet_admission;
 
-use chio_core_types::crypto::{Keypair, Signer};
+use chio_core_types::crypto::{KeyId, Keypair, Signer};
+use chio_core_types::receipt::lineage::SignedBodyRef;
 use chio_core_types::receipt::{
     body::ChioReceipt, body::ChioReceiptBody, decision::Decision, decision::ToolCallAction,
     kinds::BoundaryClass, kinds::ReceiptKind, kinds::RedactionMode, kinds::ToolOrigin,
@@ -518,7 +519,6 @@ struct StrictDsseFixtureInput<'a> {
     lease_id: &'a str,
     lease_scope_digest: Option<&'a str>,
     governance_receipt_id: &'a str,
-    governance_digest: Option<&'a str>,
     consistency_anchor: Option<&'a str>,
     receipt_action: Option<ToolCallAction>,
     policy_evaluation_summary: Option<PolicyEvaluationSummary>,
@@ -555,7 +555,6 @@ fn strict_dsse_fixture_with_kernel_ids(
             lease_id: "lease-live-1",
             lease_scope_digest: None,
             governance_receipt_id: "gov-receipt-1",
-            governance_digest: None,
             consistency_anchor: Some("anchor-live"),
             receipt_action: None,
             policy_evaluation_summary: None,
@@ -580,7 +579,6 @@ fn strict_dsse_fixture_with_keypairs(
         lease_id,
         lease_scope_digest,
         governance_receipt_id,
-        governance_digest,
         consistency_anchor,
         receipt_action,
         policy_evaluation_summary,
@@ -594,10 +592,7 @@ fn strict_dsse_fixture_with_keypairs(
         .unwrap_or("ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff");
     let governance_receipt =
         proof_package_governance_receipt_for_test(bilateral, governance_receipt_id);
-    let computed_governance_digest = chio_core_types::crypto::sha256_hex(
-        &chio_core_types::crypto::canonical_json_bytes(&governance_receipt)?,
-    );
-    let governance_digest = governance_digest.unwrap_or(&computed_governance_digest);
+    let governance_body_ref = governance_body_ref_for_test(&governance_receipt)?;
     let local_receipt = strict_dsse_fixture_receipt_with_id(
         "rcpt-parent-local",
         &packet.capability_id,
@@ -647,10 +642,7 @@ fn strict_dsse_fixture_with_keypairs(
             governance_receipt_ref: Some(GovernanceReceiptRef {
                 receipt_id: governance_receipt_id.to_string(),
                 kernel_id: bilateral.signer_kernel_ids[1].clone(),
-                digest: HashRecord {
-                    alg: "sha256".to_string(),
-                    value: governance_digest.to_string(),
-                },
+                body_ref: governance_body_ref,
             }),
             consistency_anchor: consistency_anchor.map(str::to_string),
             consistency_model: Some(dsse_consistency_model(&admission.consistency_model)?.into()),
@@ -685,6 +677,17 @@ fn strict_dsse_fixture_with_keypairs(
     })
 }
 
+fn governance_body_ref_for_test(
+    receipt: &serde_json::Value,
+) -> Result<SignedBodyRef, Box<dyn std::error::Error>> {
+    let body = &receipt["body"];
+    let schema_id = body["schema"]
+        .as_str()
+        .ok_or_else(|| io::Error::other("fixture governance receipt is missing schema"))?;
+    let signer: KeyId = serde_json::from_value(receipt["signer"].clone())?;
+    Ok(SignedBodyRef::from_export_parts(schema_id, &signer, body)?)
+}
+
 fn proof_package_governance_receipt_for_test(
     bilateral: &BilateralInvocation,
     governance_receipt_id: &str,
@@ -701,7 +704,7 @@ fn proof_package_governance_receipt_for_test(
             "issuedAtUnixMs": 1_800_000_000_000_i64,
             "expiresAtUnixMs": 1_800_003_600_000_i64
         },
-        "signerKey": "ab",
+        "signer": Keypair::from_seed(&[9; 32]).public_key().id(),
         "signature": "cd"
     })
 }
@@ -1286,10 +1289,7 @@ fn buyer_review_package_hydrates_required_artifacts_by_role(
         .and_then(serde_json::Value::as_str)
         .ok_or_else(|| io::Error::other("fixture governance receipt is missing kernel id"))?
         .to_string();
-    let governance_digest =
-        chio_core_types::crypto::sha256_hex(&chio_core_types::crypto::canonical_json_bytes(
-            &initial_proof_package["governanceReceipts"][0],
-        )?);
+    let governance_body_ref = base_package.governance_receipts[0].body_ref()?;
     let consistency_anchor = initial_proof_package["workflowReceipt"]["steps"][proof_step_index]
         ["consistency_anchor"]
         .as_str()
@@ -1386,10 +1386,7 @@ fn buyer_review_package_hydrates_required_artifacts_by_role(
             governance_receipt_ref: Some(GovernanceReceiptRef {
                 receipt_id: governance_receipt_id.clone(),
                 kernel_id: governance_kernel_id,
-                digest: HashRecord {
-                    alg: "sha256".to_string(),
-                    value: governance_digest,
-                },
+                body_ref: governance_body_ref,
             }),
             consistency_anchor: Some(consistency_anchor),
             consistency_model: Some(dsse_consistency_model(&admission.consistency_model)?.into()),
@@ -1632,8 +1629,7 @@ fn buyer_review_package_rejects_signed_receipt_with_unbound_fields(
 }
 
 #[test]
-fn buyer_review_package_rejects_claimed_governance_digest_drift(
-) -> Result<(), Box<dyn std::error::Error>> {
+fn buyer_review_package_rejects_governance_body_drift() -> Result<(), Box<dyn std::error::Error>> {
     let (mut packet, lineage, continuation, admission, bilateral) = buyer_fixture()?;
     let lineage_bundle = ReceiptLineageBundle {
         schema: CHIO_RECEIPT_LINEAGE_BUNDLE_SCHEMA.to_string(),
@@ -1644,7 +1640,9 @@ fn buyer_review_package_rejects_claimed_governance_digest_drift(
     };
     let dsse = strict_dsse_fixture_with_keys(&packet, &lineage_bundle, &admission, &bilateral)?;
     let mut proof_package = proof_package_with_peer_keys(&bilateral, &dsse);
-    proof_package["governanceReceipts"][0]["digest"] = serde_json::json!("0".repeat(64));
+    // The DSSE predicate holds the body ref of the original receipt body.
+    proof_package["governanceReceipts"][0]["body"]["expiresAtUnixMs"] =
+        serde_json::json!(1_800_003_599_999_i64);
     let bilateral_dsse_envelope = serde_json::to_value(&dsse.envelope)?;
     let (package, sources, verifier_trust_bundle) =
         buyer_review_sources_with_strict_dsse(BuyerReviewStrictDsseSources {

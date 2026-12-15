@@ -371,6 +371,23 @@ fn body_ref_is_equal_for_two_signings_of_one_body_by_one_key() -> Result<()> {
 }
 
 #[test]
+fn body_ref_from_export_parts_equals_typed_body_ref() -> Result<()> {
+    let envelope = SignedExportEnvelope::sign(ExportFixture { value: 9 }, &export_signer(88))?;
+    let wire = serde_json::to_value(&envelope)?;
+    let body = wire
+        .get("body")
+        .ok_or_else(|| Error::CanonicalJson("envelope body missing".to_string()))?;
+    let untyped =
+        SignedBodyRef::from_export_parts(ExportFixture::SCHEMA_ID, &envelope.signer, body)?;
+    assert_eq!(untyped, envelope.body_ref()?);
+    assert!(matches!(
+        SignedBodyRef::from_export_parts("chio.unregistered.v1", &envelope.signer, body),
+        Err(Error::UnregisteredSchemaId(_))
+    ));
+    Ok(())
+}
+
+#[test]
 fn body_ref_differs_when_the_same_body_is_signed_by_another_key() -> Result<()> {
     let body = ExportFixture { value: 9 };
     let first = SignedExportEnvelope::sign(body.clone(), &export_signer(88))?;
