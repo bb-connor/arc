@@ -1,7 +1,7 @@
-use chio_core::canonical::canonical_json_bytes;
-use chio_core::crypto::{sha256_hex, AuthorityRole, KeyId, RoleKeyResolver, RoleSigner, Signature};
+use chio_core::crypto::{AuthorityRole, KeyId, RoleKeyResolver, RoleSigner, Signature};
 use chio_core::economic_continuity::EconomicTerminalResultV1;
 use chio_core::receipt::body::ChioReceipt;
+use chio_core::receipt::receipt_body_ref;
 use serde::{Deserialize, Serialize};
 
 use super::signed::{resolve_signer, sign_as_key_id, signer_key_id, verify_resolved};
@@ -207,8 +207,10 @@ pub fn verify_channel_terminal_outcome_commitment(
     })
 }
 
-fn receipt_digest(receipt: &ChioReceipt) -> Result<String, ChannelError> {
-    Ok(sha256_hex(&canonical_json_bytes(receipt).map_err(
-        |error| ChannelError::Canonicalization(error.to_string()),
-    )?))
+/// The receipt body reference the kernel commits to: it names the signed
+/// receipt body, so a re-signed receipt with the same body keeps its digest.
+pub(super) fn receipt_digest(receipt: &ChioReceipt) -> Result<String, ChannelError> {
+    receipt_body_ref(receipt)
+        .map(|body_ref| body_ref.to_hex())
+        .map_err(|error| ChannelError::Canonicalization(error.to_string()))
 }
