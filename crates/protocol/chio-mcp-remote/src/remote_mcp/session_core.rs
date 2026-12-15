@@ -52,8 +52,10 @@ use chio_mcp_adapter::server::AdaptedMcpServer;
 use chio_mcp_adapter::transport::StdioMcpTransport;
 use hmac::{Hmac, Mac};
 use jws_algorithm::JwsAlgorithm;
+// External IdP JWT verification only: PQ plan section 3.1, boundary row 14.
 use p384::ecdsa::VerifyingKey as P384VerifyingKey;
 use root_exchange::jws::VerifyingKey as JwsVerifyingKey;
+// External IdP JWT verification only: PQ plan section 3.1, boundary row 14.
 use rsa::{BigUint, RsaPublicKey as JwtRsaPublicKey};
 use serde::de::{DeserializeOwned, Deserializer};
 use serde::{Deserialize, Serialize};
