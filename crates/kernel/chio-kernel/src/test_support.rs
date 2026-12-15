@@ -78,7 +78,7 @@ impl RetainedTestOrigins {
         &self,
         kernel: &crate::ChioKernel,
         request: &crate::ToolCallRequest,
-        security_context: Option<&chio_security_types::SecurityInvocationContext>,
+        security_context: Option<&crate::SecurityInvocationContext>,
         admitted_receipt_metadata: Option<&serde_json::Value>,
         tenant: Option<&str>,
     ) -> Result<(), crate::KernelError> {
