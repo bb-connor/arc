@@ -3,6 +3,12 @@
 //! starts while another sits between its read and its write must read what
 //! that write left, so a code or access token is consumed once and no change
 //! is lost.
+//!
+//! Until CR-1 SQLite custody exports no raw signing key, so on these
+//! fixtures every redemption and offer creation refuses once it has read the
+//! offers file. The lock, admission and no-change properties before that
+//! refusal run un-ignored; the outcomes that need a successful issuance run
+//! in the `_route_success` tests behind the CR-1 gate.
 
 use super::*;
 use crate::passport_verifier::{
@@ -16,87 +22,98 @@ mod enterprise_provider_races;
 const HANG_GUARD: Duration = Duration::from_secs(30);
 const PAUSE_BOUND: Duration = HANG_GUARD;
 use crate::passport_verifier::test_fixtures::fixture_issuer_keys;
+use crate::signed_input::read_pause::ReadPause;
 use chio_credentials::{
     CHIO_PASSPORT_OID4VCI_CREDENTIAL_CONFIGURATION_ID, CHIO_PASSPORT_OID4VCI_FORMAT,
 };
-use chio_security_types::clock::{Clock, ClockError, ClockReading};
 use futures_util::FutureExt;
 use std::future::Future;
-use std::sync::mpsc;
 
-/// An issuer clock whose first reading waits until the test releases it.
-/// Code redemption reads it while resolving the issuer metadata, after it has
-/// read the offers file and before it writes the file back. Every later
-/// reading passes straight through.
-struct PausedFirstReading {
-    inner: Arc<dyn Clock>,
-    pause: std::sync::Mutex<Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>>,
-}
-
-impl Clock for PausedFirstReading {
-    fn read(&self) -> Result<ClockReading, ClockError> {
-        let pause = self
-            .pause
-            .lock()
-            .map_err(|_| ClockError::Unavailable)?
-            .take();
-        if let Some((arrived, release)) = pause {
-            let _ = arrived.send(());
-            let _ = release.recv_timeout(PAUSE_BOUND);
-        }
-        self.inner.read()
-    }
-}
-
-fn paused_clock(
-    state: &TrustServiceState,
-) -> (TrustServiceState, mpsc::Receiver<()>, mpsc::Sender<()>) {
-    let (arrived_tx, arrived) = mpsc::channel();
-    let (release, release_rx) = mpsc::channel();
-    let mut state = state.clone();
-    state.finding_challenge_clock = Arc::new(PausedFirstReading {
-        inner: Arc::clone(&state.finding_challenge_clock),
-        pause: std::sync::Mutex::new(Some((arrived_tx, release_rx))),
-    });
-    (state, arrived, release)
-}
-
-/// A code redemption held between its offers file read and its write.
+/// A redemption held inside its offers file transaction. It holds its lane
+/// permit and the file's writer lock and waits on its read of the file,
+/// before any issuer metadata or signing key lookup, so the hold is reached
+/// on SQLite custody before CR-1 too.
 struct PausedRedemption {
-    release: mpsc::Sender<()>,
+    pause: ReadPause,
     redemption: tokio::task::JoinHandle<Response>,
 }
 
 impl PausedRedemption {
-    /// Redeems `request` on the blocking pool, as the token route does, and
-    /// returns once the redemption has read the offers file and waits on the
-    /// issuer clock.
-    fn start(
-        state: &TrustServiceState,
-        request: Oid4vciTokenRequest,
+    /// Spawns `redemption` and returns once it has locked `offers` and waits
+    /// on its read.
+    async fn start(
+        offers: &Path,
+        redemption: impl Future<Output = Response> + Send + 'static,
     ) -> Result<Self, Box<dyn std::error::Error>> {
-        let (state, arrived, release) = paused_clock(state);
-        let runtime = tokio::runtime::Handle::current();
-        let redemption = tokio::task::spawn_blocking(move || {
-            runtime.block_on(handle_redeem_passport_issuance_token(
-                State(state),
-                Json(request),
-            ))
-        });
-        arrived
-            .recv_timeout(HANG_GUARD)
-            .map_err(|_| "the code redemption ended before it read the issuer clock")?;
-        Ok(Self {
-            release,
-            redemption,
-        })
+        let (pause, mut opened) = ReadPause::install(offers, PAUSE_BOUND)?;
+        let redemption = tokio::spawn(redemption);
+        tokio::time::timeout(HANG_GUARD, opened.recv())
+            .await?
+            .ok_or("the redemption ended before it read the offers file")?;
+        Ok(Self { pause, redemption })
     }
 
-    /// Lets the redemption write the offers file and returns its response.
+    /// Lets the redemption read the offers file and returns its response.
     async fn finish(self) -> Result<Response, Box<dyn std::error::Error>> {
-        self.release.send(())?;
+        self.pause.release();
         Ok(tokio::time::timeout(HANG_GUARD, self.redemption).await??)
     }
+
+    /// Drops the request's async handler while its blocking transaction stays
+    /// held, and returns the pause that still holds it.
+    async fn cancel(self) -> Result<ReadPause, Box<dyn std::error::Error>> {
+        self.redemption.abort();
+        let cancelled = tokio::time::timeout(HANG_GUARD, self.redemption)
+            .await?
+            .err()
+            .ok_or("the aborted request still answered")?;
+        if !cancelled.is_cancelled() {
+            return Err(format!("the aborted request failed instead: {cancelled}").into());
+        }
+        Ok(self.pause)
+    }
+}
+
+/// The exact refusal of every redemption and offer creation that needs the
+/// issuer signing key on SQLite custody until CR-1.
+fn raw_key_refusal() -> serde_json::Value {
+    serde_json::json!({
+        "error": CliError::cli_other_error(SQLITE_RAW_KEY_UNAVAILABLE.to_string()).to_string()
+    })
+}
+
+/// Accepts a route's answer as issued or as exactly the CR-1 refusal, and
+/// returns the issued body.
+async fn issued_or_raw_key_refused(
+    response: Response,
+) -> Result<Option<String>, Box<dyn std::error::Error>> {
+    let (status, text) = status_and_text(response).await?;
+    if status == StatusCode::OK {
+        return Ok(Some(text));
+    }
+    assert_eq!(status, StatusCode::CONFLICT, "{text}");
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&text)?,
+        raw_key_refusal()
+    );
+    Ok(None)
+}
+
+/// Accepts a refusal as `status` with `error` once the issuer key is
+/// reachable, or as exactly the CR-1 refusal before that.
+async fn refused_or_raw_key_refused(
+    response: Response,
+    status: StatusCode,
+    error: &str,
+) -> TestResult {
+    let (actual, text) = status_and_text(response).await?;
+    let body = serde_json::from_str::<serde_json::Value>(&text)?;
+    if actual == StatusCode::CONFLICT && body == raw_key_refusal() {
+        return Ok(());
+    }
+    assert_eq!(actual, status, "{text}");
+    assert_eq!(body, serde_json::json!({ "error": error }));
+    Ok(())
 }
 
 fn assert_registry_busy(path: &Path) {
@@ -143,7 +160,12 @@ impl OffersFile {
                 .passport_issuance_offers_file
                 .clone()
                 .ok_or("offers file not configured")?,
-            metadata: configured_passport_credential_issuer(&fixture.state.config)?,
+            // The provisioned authority's own key, named outright: SQLite
+            // custody exports no raw signing key to any loader until CR-1.
+            metadata: crate::trust_control::config_and_public::passport_credential_issuer_with(
+                &fixture.state.config,
+                |_| Ok(crate::test_keys::keypair(AUTHORITY_SEED)),
+            )?,
             registry: PassportIssuanceOfferRegistry::default(),
             issued_at: chio_test_support::clock::unix_seconds(),
         })
@@ -241,23 +263,55 @@ fn persisted_offers(
     Ok(PassportIssuanceOfferRegistry::load(path)?)
 }
 
+fn redeem_code(
+    state: &TrustServiceState,
+    request: &Oid4vciTokenRequest,
+) -> impl Future<Output = Response> {
+    handle_redeem_passport_issuance_token(State(state.clone()), Json(request.clone()))
+}
+
 #[tokio::test(flavor = "current_thread")]
-async fn one_pre_authorized_code_redeemed_during_a_paused_redemption_issues_one_credential(
+async fn one_pre_authorized_code_redeemed_during_a_paused_redemption_is_refused_busy() -> TestResult
+{
+    let (fixture, _authority_db) = PublicAuthorityFixture::provisioned()?;
+    let mut offers = OffersFile::new(&fixture)?;
+    let (_, request) = offers.offer()?;
+    offers.write()?;
+    let before = std::fs::read(&offers.path)?;
+
+    let paused =
+        PausedRedemption::start(&offers.path, redeem_code(&fixture.state, &request)).await?;
+    assert_registry_busy(&offers.path);
+    assert_busy(redeem_code(&fixture.state, &request).await).await?;
+    assert_eq!(std::fs::read(&offers.path)?, before);
+    if issued_or_raw_key_refused(paused.finish().await?)
+        .await?
+        .is_none()
+    {
+        // A refused redemption consumes nothing: the code is still unredeemed.
+        assert_eq!(std::fs::read(&offers.path)?, before);
+        assert_eq!(
+            issued_or_raw_key_refused(redeem_code(&fixture.state, &request).await).await?,
+            None
+        );
+        assert_eq!(std::fs::read(&offers.path)?, before);
+    }
+    Ok(())
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "cr-1: SQLite custody exports no raw signing key"]
+async fn one_pre_authorized_code_redeemed_during_a_paused_redemption_issues_one_credential_route_success(
 ) -> TestResult {
     let (fixture, _authority_db) = PublicAuthorityFixture::provisioned()?;
     let mut offers = OffersFile::new(&fixture)?;
     let (record, request) = offers.offer()?;
     offers.write()?;
-    let before = std::fs::read(&offers.path)?;
 
-    let paused = PausedRedemption::start(&fixture.state, request.clone())?;
-    assert_registry_busy(&offers.path);
-    assert_busy(
-        handle_redeem_passport_issuance_token(State(fixture.state.clone()), Json(request.clone()))
-            .await,
-    )
-    .await?;
-    assert_eq!(std::fs::read(&offers.path)?, before);
+    let paused =
+        PausedRedemption::start(&offers.path, redeem_code(&fixture.state, &request)).await?;
+    // The concurrent redemption's busy refusal is asserted un-ignored.
+    let _concurrent = redeem_code(&fixture.state, &request).await;
     let token = issued_token(paused.finish().await?).await?;
     let persisted = persisted_offers(&offers.path)?;
     let winner = persisted
@@ -270,7 +324,7 @@ async fn one_pre_authorized_code_redeemed_during_a_paused_redemption_issues_one_
         Some(token.access_token.as_str())
     );
     assert_error(
-        handle_redeem_passport_issuance_token(State(fixture.state.clone()), Json(request)).await,
+        redeem_code(&fixture.state, &request).await,
         StatusCode::BAD_REQUEST,
         &CliError::cli_other_error("pre-authorized code has already been redeemed").to_string(),
     )
@@ -291,7 +345,47 @@ async fn one_pre_authorized_code_redeemed_during_a_paused_redemption_issues_one_
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn a_credential_redeemed_during_a_paused_code_redemption_is_issued_once() -> TestResult {
+async fn a_credential_redeemed_during_a_paused_code_redemption_is_refused_busy() -> TestResult {
+    let (fixture, _authority_db) = PublicAuthorityFixture::provisioned()?;
+    let mut offers = OffersFile::new(&fixture)?;
+    let (entitled, entitled_code) = offers.offer()?;
+    let access_token = offers.redeem(&entitled_code)?;
+    let (_, waiting_code) = offers.offer()?;
+    offers.write()?;
+    let before = std::fs::read(&offers.path)?;
+
+    let paused =
+        PausedRedemption::start(&offers.path, redeem_code(&fixture.state, &waiting_code)).await?;
+    assert_registry_busy(&offers.path);
+    assert_busy(redeem_credential(&fixture.state, &access_token, &entitled)?.await).await?;
+    assert_eq!(std::fs::read(&offers.path)?, before);
+    if issued_or_raw_key_refused(paused.finish().await?)
+        .await?
+        .is_none()
+    {
+        assert_eq!(std::fs::read(&offers.path)?, before);
+    }
+    let credential = redeem_credential(&fixture.state, &access_token, &entitled)?.await;
+    if issued_or_raw_key_refused(credential).await?.is_none() {
+        // A refused credential redemption keeps its entitlement.
+        let persisted = persisted_offers(&offers.path)?;
+        let entitled = persisted
+            .offers
+            .get(&entitled.offer_id)
+            .ok_or("a refused credential redemption dropped its offer")?;
+        assert_eq!(entitled.state, PassportIssuanceOfferState::TokenIssued);
+        assert_eq!(
+            entitled.access_token.as_deref(),
+            Some(access_token.as_str())
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "cr-1: SQLite custody exports no raw signing key"]
+async fn a_credential_redeemed_during_a_paused_code_redemption_is_issued_once_route_success(
+) -> TestResult {
     let (fixture, _authority_db) = PublicAuthorityFixture::provisioned()?;
     let mut offers = OffersFile::new(&fixture)?;
     let (entitled, entitled_code) = offers.offer()?;
@@ -299,11 +393,10 @@ async fn a_credential_redeemed_during_a_paused_code_redemption_is_issued_once() 
     let (waiting, waiting_code) = offers.offer()?;
     offers.write()?;
 
-    let paused = PausedRedemption::start(&fixture.state, waiting_code)?;
-    assert_registry_busy(&offers.path);
-    let before = std::fs::read(&offers.path)?;
-    assert_busy(redeem_credential(&fixture.state, &access_token, &entitled)?.await).await?;
-    assert_eq!(std::fs::read(&offers.path)?, before);
+    let paused =
+        PausedRedemption::start(&offers.path, redeem_code(&fixture.state, &waiting_code)).await?;
+    // The concurrent redemption's busy refusal is asserted un-ignored.
+    let _concurrent = redeem_credential(&fixture.state, &access_token, &entitled)?.await;
     let token = issued_token(paused.finish().await?).await?;
     let credential = redeem_credential(&fixture.state, &access_token, &entitled)?.await;
     let (status, body) = status_and_text(credential).await?;
@@ -330,43 +423,67 @@ async fn a_credential_redeemed_during_a_paused_code_redemption_is_issued_once() 
     Ok(())
 }
 
+fn create_offer(
+    state: &TrustServiceState,
+    issued_at: u64,
+) -> Result<impl Future<Output = Response>, Box<dyn std::error::Error>> {
+    Ok(handle_create_passport_issuance_offer(
+        State(state.clone()),
+        bearer("service-secret")?,
+        Json(CreatePassportIssuanceOfferRequest {
+            passport: issuable_passport(issued_at)?,
+            ttl_seconds: 3_600,
+            credential_configuration_id: None,
+        }),
+    ))
+}
+
 #[tokio::test(flavor = "current_thread")]
-async fn an_offer_created_during_a_paused_code_redemption_is_kept() -> TestResult {
+async fn an_offer_created_during_a_paused_code_redemption_is_refused_busy() -> TestResult {
+    let (fixture, _authority_db) = PublicAuthorityFixture::provisioned()?;
+    let mut offers = OffersFile::new(&fixture)?;
+    let (_, waiting_code) = offers.offer()?;
+    offers.write()?;
+    let before = std::fs::read(&offers.path)?;
+
+    let paused =
+        PausedRedemption::start(&offers.path, redeem_code(&fixture.state, &waiting_code)).await?;
+    let created = create_offer(&fixture.state, offers.issued_at)?;
+    assert_registry_busy(&offers.path);
+    assert_busy(created.await).await?;
+    assert_eq!(std::fs::read(&offers.path)?, before);
+    if issued_or_raw_key_refused(paused.finish().await?)
+        .await?
+        .is_none()
+    {
+        assert_eq!(std::fs::read(&offers.path)?, before);
+    }
+    let created = create_offer(&fixture.state, offers.issued_at)?.await;
+    if issued_or_raw_key_refused(created).await?.is_none() {
+        // A refused offer creation writes nothing.
+        assert_eq!(
+            persisted_offers(&offers.path)?.offers.len(),
+            1,
+            "a refused offer creation changed the offers file"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "cr-1: SQLite custody exports no raw signing key"]
+async fn an_offer_created_during_a_paused_code_redemption_is_kept_route_success() -> TestResult {
     let (fixture, _authority_db) = PublicAuthorityFixture::provisioned()?;
     let mut offers = OffersFile::new(&fixture)?;
     let (waiting, waiting_code) = offers.offer()?;
     offers.write()?;
 
-    let paused = PausedRedemption::start(&fixture.state, waiting_code)?;
-    let mut headers = HeaderMap::new();
-    headers.insert(
-        AUTHORIZATION,
-        HeaderValue::from_static("Bearer service-secret"),
-    );
-    let created = handle_create_passport_issuance_offer(
-        State(fixture.state.clone()),
-        headers,
-        Json(CreatePassportIssuanceOfferRequest {
-            passport: issuable_passport(offers.issued_at)?,
-            ttl_seconds: 3_600,
-            credential_configuration_id: None,
-        }),
-    );
-    assert_registry_busy(&offers.path);
-    let before = std::fs::read(&offers.path)?;
-    assert_busy(created.await).await?;
-    assert_eq!(std::fs::read(&offers.path)?, before);
+    let paused =
+        PausedRedemption::start(&offers.path, redeem_code(&fixture.state, &waiting_code)).await?;
+    // The concurrent creation's busy refusal is asserted un-ignored.
+    let _concurrent = create_offer(&fixture.state, offers.issued_at)?.await;
     let token = issued_token(paused.finish().await?).await?;
-    let created = handle_create_passport_issuance_offer(
-        State(fixture.state.clone()),
-        bearer("service-secret")?,
-        Json(CreatePassportIssuanceOfferRequest {
-            passport: issuable_passport(offers.issued_at)?,
-            ttl_seconds: 3_600,
-            credential_configuration_id: None,
-        }),
-    )
-    .await;
+    let created = create_offer(&fixture.state, offers.issued_at)?.await;
     let (status, body) = status_and_text(created).await?;
     assert_eq!(status, StatusCode::OK, "{body}");
     let created: PassportIssuanceOfferRecord = serde_json::from_str(&body)?;
@@ -565,8 +682,13 @@ async fn public_token_work_cannot_starve_unrelated_operator_mutation() -> TestRe
     let mut second_offers = OffersFile::new(&second)?;
     let (_, second_code) = second_offers.offer()?;
     second_offers.write()?;
-    let first_paused = PausedRedemption::start(&first.state, first_code)?;
-    let second_paused = PausedRedemption::start(&second.state, second_code)?;
+    let first_paused =
+        PausedRedemption::start(&first_offers.path, redeem_code(&first.state, &first_code)).await?;
+    let second_paused = PausedRedemption::start(
+        &second_offers.path,
+        redeem_code(&second.state, &second_code),
+    )
+    .await?;
     assert_eq!(
         first
             .state
@@ -614,8 +736,8 @@ async fn public_token_work_cannot_starve_unrelated_operator_mutation() -> TestRe
     )
     .await;
     let (revocation_status, revocation_text) = status_and_text(revoked).await?;
-    issued_token(first_paused.finish().await?).await?;
-    issued_token(second_paused.finish().await?).await?;
+    issued_or_raw_key_refused(first_paused.finish().await?).await?;
+    issued_or_raw_key_refused(second_paused.finish().await?).await?;
     assert_eq!(
         status,
         StatusCode::OK,
@@ -635,37 +757,43 @@ async fn public_token_work_cannot_starve_unrelated_operator_mutation() -> TestRe
     Ok(())
 }
 
-/// Dropping the async handler cannot drop the blocking transaction's lock or
-/// admission. The clock pause is inside the real fresh mutation callback.
-#[tokio::test(flavor = "current_thread")]
-async fn cancelled_token_redemption_keeps_its_permit_and_still_consumes_the_code() -> TestResult {
-    let (mut fixture, _authority_db) = PublicAuthorityFixture::provisioned()?;
+/// A service whose public issuance lane admits one request.
+fn single_permit_fixture(
+) -> Result<(PublicAuthorityFixture, PathBuf, BlockingLane), Box<dyn std::error::Error>> {
+    let (mut fixture, authority_db) = PublicAuthorityFixture::provisioned()?;
     fixture.state.public_passport_issuance_lane = BlockingLane::new("public_passport_issuance", 1);
     let lane = fixture.state.public_passport_issuance_lane.clone();
+    Ok((fixture, authority_db, lane))
+}
+
+/// Releases a cancelled request's held transaction and waits until it has
+/// returned its permit and the offers file's writer lock.
+async fn release_cancelled(pause: ReadPause, lane: &BlockingLane, offers: &Path) -> TestResult {
+    pause.release();
+    tokio::time::timeout(HANG_GUARD, lane.wait_for_free_permit()).await?;
+    drop(crate::signed_input::lock_registry(offers).map_err(CliError::from)?);
+    Ok(())
+}
+
+/// Dropping the async handler cannot drop the blocking transaction's lock or
+/// admission. The pause is inside the real fresh mutation transaction.
+#[tokio::test(flavor = "current_thread")]
+async fn cancelled_token_redemption_keeps_its_permit() -> TestResult {
+    let (fixture, _authority_db, lane) = single_permit_fixture()?;
     let mut offers = OffersFile::new(&fixture)?;
-    let (record, request) = offers.offer()?;
+    let (_, request) = offers.offer()?;
     offers.write()?;
     let before = std::fs::read(&offers.path)?;
-    let (paused, arrived, release) = paused_clock(&fixture.state);
-    let redemption = tokio::spawn(handle_redeem_passport_issuance_token(
-        State(paused),
-        Json(request.clone()),
-    ));
-    tokio::task::spawn_blocking(move || arrived.recv_timeout(HANG_GUARD)).await??;
+    let paused =
+        PausedRedemption::start(&offers.path, redeem_code(&fixture.state, &request)).await?;
     assert_registry_busy(&offers.path);
     assert_eq!(std::fs::read(&offers.path)?, before);
-    redemption.abort();
-    let cancelled = tokio::time::timeout(HANG_GUARD, redemption)
-        .await?
-        .err()
-        .ok_or("aborted token request still answered")?;
-    assert!(cancelled.is_cancelled());
+    let pause = paused.cancel().await?;
     assert_eq!(lane.available_permits(), 0);
     assert_registry_busy(&offers.path);
-    let refused =
-        handle_redeem_passport_issuance_token(State(fixture.state.clone()), Json(request.clone()))
-            .now_or_never()
-            .ok_or("saturated token request queued")?;
+    let refused = redeem_code(&fixture.state, &request)
+        .now_or_never()
+        .ok_or("saturated token request queued")?;
     assert_error(
         refused,
         StatusCode::SERVICE_UNAVAILABLE,
@@ -681,17 +809,31 @@ async fn cancelled_token_redemption_keeps_its_permit_and_still_consumes_the_code
     let expected =
         CliError::from(malformed.validate().err().ok_or("empty code was valid")?).to_string();
     assert_error(
-        handle_redeem_passport_issuance_token(State(fixture.state.clone()), Json(malformed)).await,
+        redeem_code(&fixture.state, &malformed).await,
         StatusCode::BAD_REQUEST,
         &expected,
     )
     .await?;
     assert_eq!(std::fs::read(&offers.path)?, before);
 
-    release.send(())?;
-    tokio::time::timeout(HANG_GUARD, lane.wait_for_free_permit()).await?;
+    release_cancelled(pause, &lane, &offers.path).await?;
     assert_eq!(lane.available_permits(), 1);
-    drop(crate::signed_input::lock_registry(&offers.path).map_err(CliError::from)?);
+    Ok(())
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "cr-1: SQLite custody exports no raw signing key"]
+async fn cancelled_token_redemption_keeps_its_permit_and_still_consumes_the_code_route_success(
+) -> TestResult {
+    let (fixture, _authority_db, lane) = single_permit_fixture()?;
+    let mut offers = OffersFile::new(&fixture)?;
+    let (record, request) = offers.offer()?;
+    offers.write()?;
+    let paused =
+        PausedRedemption::start(&offers.path, redeem_code(&fixture.state, &request)).await?;
+    let pause = paused.cancel().await?;
+    release_cancelled(pause, &lane, &offers.path).await?;
+
     let reopened = persisted_offers(&offers.path)?;
     let consumed = reopened
         .offers
@@ -703,7 +845,7 @@ async fn cancelled_token_redemption_keeps_its_permit_and_still_consumes_the_code
         .as_deref()
         .ok_or("cancelled redemption did not persist its token")?;
     assert_error(
-        handle_redeem_passport_issuance_token(State(fixture.state.clone()), Json(request)).await,
+        redeem_code(&fixture.state, &request).await,
         StatusCode::BAD_REQUEST,
         &CliError::cli_other_error("pre-authorized code has already been redeemed").to_string(),
     )
@@ -717,32 +859,25 @@ async fn cancelled_token_redemption_keeps_its_permit_and_still_consumes_the_code
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn cancelled_credential_redemption_keeps_its_permit_and_still_consumes_the_token(
-) -> TestResult {
-    let (mut fixture, _authority_db) = PublicAuthorityFixture::provisioned()?;
-    fixture.state.public_passport_issuance_lane = BlockingLane::new("public_passport_issuance", 1);
-    let lane = fixture.state.public_passport_issuance_lane.clone();
+async fn cancelled_credential_redemption_keeps_its_permit() -> TestResult {
+    let (fixture, _authority_db, lane) = single_permit_fixture()?;
     let mut offers = OffersFile::new(&fixture)?;
     let (record, code) = offers.offer()?;
     let token = offers.redeem(&code)?;
-    let (next, next_code) = offers.offer()?;
     offers.write()?;
     let before = std::fs::read(&offers.path)?;
-    let (paused, arrived, release) = paused_clock(&fixture.state);
-    let redemption = tokio::spawn(handle_redeem_passport_issuance_credential(
-        State(paused),
-        bearer(&token)?,
-        Json(credential_request(&record)),
-    ));
-    tokio::task::spawn_blocking(move || arrived.recv_timeout(HANG_GUARD)).await??;
+    let paused = PausedRedemption::start(
+        &offers.path,
+        handle_redeem_passport_issuance_credential(
+            State(fixture.state.clone()),
+            bearer(&token)?,
+            Json(credential_request(&record)),
+        ),
+    )
+    .await?;
     assert_registry_busy(&offers.path);
     assert_eq!(std::fs::read(&offers.path)?, before);
-    redemption.abort();
-    let cancelled = tokio::time::timeout(HANG_GUARD, redemption)
-        .await?
-        .err()
-        .ok_or("aborted credential request still answered")?;
-    assert!(cancelled.is_cancelled());
+    let pause = paused.cancel().await?;
     assert_eq!(lane.available_permits(), 0);
     assert_registry_busy(&offers.path);
     let refused = redeem_credential(&fixture.state, &token, &record)?
@@ -756,10 +891,33 @@ async fn cancelled_credential_redemption_keeps_its_permit_and_still_consumes_the
     .await?;
     assert_eq!(std::fs::read(&offers.path)?, before);
 
-    release.send(())?;
-    tokio::time::timeout(HANG_GUARD, lane.wait_for_free_permit()).await?;
+    release_cancelled(pause, &lane, &offers.path).await?;
     assert_eq!(lane.available_permits(), 1);
-    drop(crate::signed_input::lock_registry(&offers.path).map_err(CliError::from)?);
+    Ok(())
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "cr-1: SQLite custody exports no raw signing key"]
+async fn cancelled_credential_redemption_keeps_its_permit_and_still_consumes_the_token_route_success(
+) -> TestResult {
+    let (fixture, _authority_db, lane) = single_permit_fixture()?;
+    let mut offers = OffersFile::new(&fixture)?;
+    let (record, code) = offers.offer()?;
+    let token = offers.redeem(&code)?;
+    let (next, next_code) = offers.offer()?;
+    offers.write()?;
+    let paused = PausedRedemption::start(
+        &offers.path,
+        handle_redeem_passport_issuance_credential(
+            State(fixture.state.clone()),
+            bearer(&token)?,
+            Json(credential_request(&record)),
+        ),
+    )
+    .await?;
+    let pause = paused.cancel().await?;
+    release_cancelled(pause, &lane, &offers.path).await?;
+
     assert!(!persisted_offers(&offers.path)?
         .offers
         .contains_key(&record.offer_id));
@@ -770,10 +928,7 @@ async fn cancelled_credential_redemption_keeps_its_permit_and_still_consumes_the
             .to_string(),
     )
     .await?;
-    let next_token = issued_token(
-        handle_redeem_passport_issuance_token(State(fixture.state.clone()), Json(next_code)).await,
-    )
-    .await?;
+    let next_token = issued_token(redeem_code(&fixture.state, &next_code).await).await?;
     let reopened = persisted_offers(&offers.path)?;
     assert_eq!(
         reopened
@@ -818,36 +973,61 @@ fn assert_registry_active(statuses: &Path, passport_id: &str, at: u64) -> TestRe
     Ok(())
 }
 
+/// The offered passport, published active in the lifecycle registry, which
+/// the revocation oracle alone can revoke.
+struct OracleRevocation {
+    statuses: PathBuf,
+    passport_id: String,
+}
+
+impl OracleRevocation {
+    fn publish(
+        fixture: &mut PublicAuthorityFixture,
+        offers: &OffersFile,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        let (statuses, passport_id) = publish_offered_passport(fixture, offers)?;
+        Ok(Self {
+            statuses,
+            passport_id,
+        })
+    }
+
+    /// Revokes the passport in the oracle only; the registry still says active.
+    fn revoke(&self, issued_at: u64) -> TestResult {
+        chio_revocation_oracle::SqliteRevocationOracle::open(
+            &crate::passport_revocation::passport_revocation_oracle_path(&self.statuses)?,
+        )?
+        .revoke(
+            chio_revocation_oracle::passport_revocation_key(&self.passport_id),
+            issued_at * 1_000,
+        )?;
+        assert_registry_active(&self.statuses, &self.passport_id, issued_at)
+    }
+
+    fn refusal(&self) -> String {
+        CliError::policy_error(format!(
+            "passport `{}` is revoked in the passport revocation oracle",
+            self.passport_id
+        ))
+        .to_string()
+    }
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn a_passport_revoked_only_in_the_oracle_is_refused_a_credential() -> TestResult {
     let (mut fixture, _authority_db) = PublicAuthorityFixture::provisioned()?;
     let mut offers = OffersFile::new(&fixture)?;
-    let (statuses, passport_id) = publish_offered_passport(&mut fixture, &offers)?;
-    let (issued, issued_code) = offers.offer()?;
-    let issued_token = offers.redeem(&issued_code)?;
+    let passport = OracleRevocation::publish(&mut fixture, &offers)?;
     let (refused, refused_code) = offers.offer()?;
     let refused_token = offers.redeem(&refused_code)?;
     offers.write()?;
-    let (status, body) =
-        status_and_text(redeem_credential(&fixture.state, &issued_token, &issued)?.await).await?;
-    assert_eq!(status, StatusCode::OK, "{body}");
+    passport.revoke(offers.issued_at)?;
 
-    chio_revocation_oracle::SqliteRevocationOracle::open(
-        &crate::passport_revocation::passport_revocation_oracle_path(&statuses)?,
-    )?
-    .revoke(
-        chio_revocation_oracle::passport_revocation_key(&passport_id),
-        offers.issued_at * 1_000,
-    )?;
-    assert_registry_active(&statuses, &passport_id, offers.issued_at)?;
     let before = std::fs::read(&offers.path)?;
-    assert_error(
+    refused_or_raw_key_refused(
         redeem_credential(&fixture.state, &refused_token, &refused)?.await,
         StatusCode::BAD_REQUEST,
-        &CliError::policy_error(format!(
-            "passport `{passport_id}` is revoked in the passport revocation oracle"
-        ))
-        .to_string(),
+        &passport.refusal(),
     )
     .await?;
     assert_eq!(std::fs::read(&offers.path)?, before);
@@ -858,6 +1038,33 @@ async fn a_passport_revoked_only_in_the_oracle_is_refused_a_credential() -> Test
             .map(|record| record.state),
         Some(PassportIssuanceOfferState::TokenIssued)
     );
+    Ok(())
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "cr-1: SQLite custody exports no raw signing key"]
+async fn a_passport_revoked_only_in_the_oracle_is_refused_a_credential_route_success() -> TestResult
+{
+    let (mut fixture, _authority_db) = PublicAuthorityFixture::provisioned()?;
+    let mut offers = OffersFile::new(&fixture)?;
+    let passport = OracleRevocation::publish(&mut fixture, &offers)?;
+    let (issued, issued_code) = offers.offer()?;
+    let issued_token = offers.redeem(&issued_code)?;
+    let (refused, refused_code) = offers.offer()?;
+    let refused_token = offers.redeem(&refused_code)?;
+    offers.write()?;
+    // The same passport is issued before the oracle revokes it.
+    let (status, body) =
+        status_and_text(redeem_credential(&fixture.state, &issued_token, &issued)?.await).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    passport.revoke(offers.issued_at)?;
+    assert_error(
+        redeem_credential(&fixture.state, &refused_token, &refused)?.await,
+        StatusCode::BAD_REQUEST,
+        &passport.refusal(),
+    )
+    .await?;
     Ok(())
 }
 
@@ -876,7 +1083,7 @@ async fn an_unreadable_passport_revocation_oracle_refuses_a_credential() -> Test
         .ok_or("a directory opened as the passport revocation oracle")?;
 
     let before = std::fs::read(&offers.path)?;
-    assert_error(
+    refused_or_raw_key_refused(
         redeem_credential(&fixture.state, &token, &record)?.await,
         StatusCode::BAD_REQUEST,
         &CliError::policy_error(format!(

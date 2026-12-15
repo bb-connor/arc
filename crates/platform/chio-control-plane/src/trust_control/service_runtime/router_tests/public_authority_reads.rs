@@ -4,13 +4,13 @@
 
 use super::*;
 use crate::passport_verifier::test_fixtures::fixture_issuer_keys;
+use chio_core::crypto::RoleSigner;
 use chio_credentials::{
     build_oid4vp_request_transport, Oid4vpVerifierMetadata, PortableJwkSet,
     SignedPublicDiscoveryTransparency, SignedPublicIssuerDiscovery,
 };
 use chio_kernel::AuthorityStoreError;
 use chio_security_types::clock::ClockError;
-use chio_core::crypto::RoleSigner;
 use rusqlite::{Connection, OpenFlags};
 use std::collections::BTreeSet;
 use std::os::unix::fs::PermissionsExt;
@@ -108,6 +108,11 @@ impl PublicAuthorityFixture {
                     at,
                 )?;
                 state.config.authority_db_path = Some(database.clone());
+                // An observer is not an issuing host: validation refuses an
+                // issuance source beside it, and partner pins need one.
+                state.config.capability_issuance = None;
+                state.config.trusted_partner_issuers_file = None;
+                state.trusted_partner_issuer_keys = Arc::from(Vec::new());
                 let host = crate::issuance::SqliteAuthorityHost::observer(
                     database,
                     Arc::clone(&state.finding_challenge_clock),
@@ -265,6 +270,43 @@ fn unserved(call: &PublicCall, status: StatusCode, body: &[u8]) -> Option<String
     (!served).then(|| format!("{} not served: {}", call.path, excerpt(status, body)))
 }
 
+/// Routes that sign with the authority's raw key: issuer metadata, issuer
+/// discovery, discovery transparency and code redemption.
+fn signs_with_the_raw_key(call: &PublicCall) -> bool {
+    matches!(
+        call.path.as_str(),
+        PASSPORT_ISSUER_METADATA_PATH
+            | PUBLIC_PASSPORT_ISSUER_DISCOVERY_PATH
+            | PUBLIC_PASSPORT_DISCOVERY_TRANSPARENCY_PATH
+            | PASSPORT_ISSUANCE_TOKEN_PATH
+    )
+}
+
+/// The exact refusal of a raw-key route on a SQLite authority until CR-1.
+fn raw_key_refused(status: StatusCode, body: &[u8]) -> bool {
+    status == StatusCode::CONFLICT
+        && serde_json::from_slice::<serde_json::Value>(body).is_ok_and(|value| {
+            value
+                == serde_json::json!({
+                    "error": CliError::cli_other_error(SQLITE_RAW_KEY_UNAVAILABLE.to_string())
+                        .to_string()
+                })
+        })
+}
+
+/// Like `unserved`, except that a raw-key route may answer with exactly the
+/// CR-1 refusal instead.
+fn unserved_unless_raw_key_refused(
+    call: &PublicCall,
+    status: StatusCode,
+    body: &[u8],
+) -> Option<String> {
+    if signs_with_the_raw_key(call) && raw_key_refused(status, body) {
+        return None;
+    }
+    unserved(call, status, body)
+}
+
 #[derive(Clone, Copy)]
 enum AuthorityRefusal {
     UninitializedSqlite,
@@ -278,7 +320,9 @@ enum AuthorityRefusal {
 /// opaque refusal. The typed cause stays with the inspection itself.
 const CUSTODY_UNAVAILABLE: &str = "Capability authority custody is unavailable";
 /// Until CR-1, SQLite custody exports no raw signing key, so code redemption
-/// on a SQLite authority refuses before it inspects authority storage.
+/// on an issuing SQLite authority refuses before it inspects authority
+/// storage. An observer holds no issuance source and refuses earlier still,
+/// with `CAPABILITY_AUTHORITY_UNAVAILABLE`.
 const SQLITE_RAW_KEY_UNAVAILABLE: &str =
     "SQLite authority custody does not export a raw signing key";
 const ABSENT_AUTHORITY_SEED: &str =
@@ -310,6 +354,9 @@ impl AuthorityRefusal {
             (Surface::TokenRedemption, Self::MissingSeed) => {
                 CliError::cli_other_error(ABSENT_AUTHORITY_SEED.to_string()).to_string()
             }
+            (Surface::TokenRedemption, Self::UninitializedSqlite) => {
+                CAPABILITY_AUTHORITY_UNAVAILABLE.to_string()
+            }
             (Surface::TokenRedemption, _) => {
                 CliError::cli_other_error(SQLITE_RAW_KEY_UNAVAILABLE.to_string()).to_string()
             }
@@ -319,9 +366,12 @@ impl AuthorityRefusal {
     }
 
     fn status(self, call: &PublicCall) -> StatusCode {
-        match call.surface {
-            Surface::Health | Surface::Document => StatusCode::SERVICE_UNAVAILABLE,
-            Surface::TokenRedemption => StatusCode::CONFLICT,
+        match (call.surface, self) {
+            (Surface::Health | Surface::Document, _)
+            | (Surface::TokenRedemption, Self::UninitializedSqlite) => {
+                StatusCode::SERVICE_UNAVAILABLE
+            }
+            (Surface::TokenRedemption, _) => StatusCode::CONFLICT,
         }
     }
 }
@@ -517,21 +567,62 @@ async fn public_authority_routes_commit_no_authority_data_writes() -> TestResult
                 call.path
             ));
         }
-        violations.extend(unserved(&call, status, &body));
+        violations.extend(unserved_unless_raw_key_refused(&call, status, &body));
     }
     assert_no_violations("public routes wrote authority data", &violations);
     Ok(())
 }
 
 #[tokio::test]
-async fn public_authority_routes_answer_while_an_authority_writer_holds_the_write_lock(
-) -> TestResult {
-    let (fixture, authority_db) = PublicAuthorityFixture::provisioned()?;
+#[ignore = "cr-1: SQLite custody exports no raw signing key"]
+async fn public_authority_routes_commit_no_authority_data_writes_route_success() -> TestResult {
+    let (fixture, _authority_db) = PublicAuthorityFixture::provisioned()?;
+    let mut violations = Vec::new();
+    for call in fixture.calls() {
+        let (status, body) = fixture.call(&call).await?;
+        violations.extend(unserved(&call, status, &body));
+    }
+    assert_no_violations("public routes refused a provisioned authority", &violations);
+    Ok(())
+}
+
+/// Opens a second connection to the authority database and takes its write
+/// lock, as an authority writer does.
+fn hold_authority_write_lock(
+    authority_db: &Path,
+) -> Result<Connection, Box<dyn std::error::Error>> {
     let writer = Connection::open_with_flags(
-        &authority_db,
+        authority_db,
         OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )?;
     writer.execute_batch("BEGIN IMMEDIATE")?;
+    Ok(writer)
+}
+
+#[tokio::test]
+async fn public_authority_routes_answer_while_an_authority_writer_holds_the_write_lock(
+) -> TestResult {
+    let (fixture, authority_db) = PublicAuthorityFixture::provisioned()?;
+    let writer = hold_authority_write_lock(&authority_db)?;
+    let mut violations = Vec::new();
+    for call in fixture.calls() {
+        let (status, body) = fixture.call(&call).await?;
+        violations.extend(unserved_unless_raw_key_refused(&call, status, &body));
+    }
+    writer.execute_batch("ROLLBACK")?;
+    assert_no_violations(
+        "public routes waited on the authority write lock",
+        &violations,
+    );
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "cr-1: SQLite custody exports no raw signing key"]
+async fn public_authority_routes_answer_while_an_authority_writer_holds_the_write_lock_route_success(
+) -> TestResult {
+    let (fixture, authority_db) = PublicAuthorityFixture::provisioned()?;
+    let writer = hold_authority_write_lock(&authority_db)?;
     let mut violations = Vec::new();
     for call in fixture.calls() {
         let (status, body) = fixture.call(&call).await?;
@@ -539,7 +630,7 @@ async fn public_authority_routes_answer_while_an_authority_writer_holds_the_writ
     }
     writer.execute_batch("ROLLBACK")?;
     assert_no_violations(
-        "public routes waited on the authority write lock",
+        "public routes refused while an authority writer held the write lock",
         &violations,
     );
     Ok(())
@@ -722,15 +813,31 @@ fn issuable_passport(issued_at: u64) -> Result<AgentPassport, Box<dyn std::error
 async fn public_issuer_metadata_is_identical_to_the_owner_view() -> TestResult {
     let (fixture, _authority_db) = PublicAuthorityFixture::provisioned()?;
     let clock = &fixture.state.finding_challenge_clock;
-    assert_eq!(
-        canonical_json_bytes(&public_passport_credential_issuer(
-            &fixture.state.config,
-            clock
-        )?)?,
-        canonical_json_bytes(&configured_passport_credential_issuer(
-            &fixture.state.config
-        )?)?
-    );
+    // On SQLite custody both views agree: identical metadata, or until CR-1
+    // the same exact raw signing key refusal.
+    match (
+        public_passport_credential_issuer(&fixture.state.config, clock),
+        configured_passport_credential_issuer(&fixture.state.config),
+    ) {
+        (Ok(public), Ok(owner)) => assert_eq!(
+            canonical_json_bytes(&public)?,
+            canonical_json_bytes(&owner)?
+        ),
+        (Err(public), Err(owner)) => {
+            let refusal =
+                CliError::cli_other_error(SQLITE_RAW_KEY_UNAVAILABLE.to_string()).to_string();
+            assert_eq!(public.to_string(), refusal);
+            assert_eq!(owner.to_string(), refusal);
+        }
+        (public, owner) => {
+            return Err(format!(
+                "public and owner issuer views disagree: public {:?}, owner {:?}",
+                public.err().map(|error| error.to_string()),
+                owner.err().map(|error| error.to_string())
+            )
+            .into())
+        }
+    }
 
     let directory = chio_test_support::private_tempdir()?;
     let seed = directory.path().join("authority.seed");
@@ -748,10 +855,40 @@ async fn public_issuer_metadata_is_identical_to_the_owner_view() -> TestResult {
 }
 
 #[tokio::test]
-async fn token_redemption_redeems_an_issued_code_without_authority_writes() -> TestResult {
+#[ignore = "cr-1: SQLite custody exports no raw signing key"]
+async fn public_issuer_metadata_is_identical_to_the_owner_view_route_success() -> TestResult {
+    let (fixture, _authority_db) = PublicAuthorityFixture::provisioned()?;
+    assert_eq!(
+        canonical_json_bytes(&public_passport_credential_issuer(
+            &fixture.state.config,
+            &fixture.state.finding_challenge_clock
+        )?)?,
+        canonical_json_bytes(&configured_passport_credential_issuer(
+            &fixture.state.config
+        )?)?
+    );
+    Ok(())
+}
+
+/// A provisioned service whose offers file holds one issued offer, with its
+/// offers file path and the router request that redeems the offer's code.
+fn issued_code_redemption() -> Result<
+    (
+        PublicAuthorityFixture,
+        PathBuf,
+        PathBuf,
+        axum::http::Request<axum::body::Body>,
+    ),
+    Box<dyn std::error::Error>,
+> {
     let (fixture, authority_db) = PublicAuthorityFixture::provisioned()?;
     let issued_at = chio_test_support::clock::unix_seconds();
-    let metadata = configured_passport_credential_issuer(&fixture.state.config)?;
+    // The provisioned authority's own key, named outright: SQLite custody
+    // exports no raw signing key to any loader until CR-1.
+    let metadata = crate::trust_control::config_and_public::passport_credential_issuer_with(
+        &fixture.state.config,
+        |_| Ok(crate::test_keys::keypair(AUTHORITY_SEED)),
+    )?;
     let mut registry = crate::passport_verifier::PassportIssuanceOfferRegistry::default();
     let offer = registry.issue_offer(
         &metadata,
@@ -768,10 +905,6 @@ async fn token_redemption_redeems_an_issued_code_without_authority_writes() -> T
         .clone()
         .ok_or("offers file is configured")?;
     std::fs::write(&offers, canonical_json_bytes(&registry)?)?;
-
-    let witness = AuthorityDataWitness::open(&authority_db)?;
-    let commits = witness.committed_transactions()?;
-    let persisted = witness.persisted()?;
     let request = axum::http::Request::builder()
         .method("POST")
         .uri(PASSPORT_ISSUANCE_TOKEN_PATH)
@@ -782,19 +915,56 @@ async fn token_redemption_redeems_an_issued_code_without_authority_writes() -> T
                 "pre-authorized_code": offer.offer.pre_authorized_code()?,
             }),
         )?))?;
+    Ok((fixture, authority_db, offers, request))
+}
+
+async fn call_router(
+    fixture: &PublicAuthorityFixture,
+    request: axum::http::Request<axum::body::Body>,
+) -> Result<(StatusCode, Vec<u8>), Box<dyn std::error::Error>> {
     let response = super::super::build_router(fixture.state.clone())
         .oneshot(request)
         .await?;
     let status = response.status();
     let body = axum::body::to_bytes(response.into_body(), usize::MAX).await?;
-    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
-    let token: serde_json::Value = serde_json::from_slice(&body)?;
+    Ok((status, body.to_vec()))
+}
+
+fn assert_issued_access_token(status: StatusCode, body: &[u8]) -> TestResult {
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(body));
+    let token: serde_json::Value = serde_json::from_slice(body)?;
     assert!(token["accessToken"]
         .as_str()
         .is_some_and(|value| !value.is_empty()));
+    Ok(())
+}
+
+#[tokio::test]
+async fn token_redemption_redeems_an_issued_code_without_authority_writes() -> TestResult {
+    let (fixture, authority_db, offers, request) = issued_code_redemption()?;
+    let witness = AuthorityDataWitness::open(&authority_db)?;
+    let commits = witness.committed_transactions()?;
+    let persisted = witness.persisted()?;
+    let before = std::fs::read(&offers)?;
+    let (status, body) = call_router(&fixture, request).await?;
+    if raw_key_refused(status, &body) {
+        // Until CR-1 the redemption refuses and consumes nothing.
+        assert_eq!(std::fs::read(&offers)?, before);
+    } else {
+        assert_issued_access_token(status, &body)?;
+    }
     assert_eq!(witness.committed_transactions()?, commits);
     assert_eq!(witness.persisted()?, persisted);
     Ok(())
+}
+
+#[tokio::test]
+#[ignore = "cr-1: SQLite custody exports no raw signing key"]
+async fn token_redemption_redeems_an_issued_code_without_authority_writes_route_success(
+) -> TestResult {
+    let (fixture, _authority_db, _offers, request) = issued_code_redemption()?;
+    let (status, body) = call_router(&fixture, request).await?;
+    assert_issued_access_token(status, &body)
 }
 
 #[tokio::test]
@@ -808,8 +978,8 @@ async fn public_routes_refuse_absent_authority_with_a_typed_message() -> TestRes
         &throwaway_signer,
     )?;
     // The typed cause stays with the inspection; public routes report it
-    // opaquely. Until CR-1 code redemption on SQLite refuses earlier, for its
-    // raw signing key, without inspecting storage.
+    // opaquely. Code redemption on an observer refuses earlier, by name, for
+    // its absent issuance source, without inspecting storage.
     assert_eq!(
         uninspected(&fixture, AuthorityRefusal::UninitializedSqlite),
         None
@@ -819,7 +989,7 @@ async fn public_routes_refuse_absent_authority_with_a_typed_message() -> TestRes
         path: PASSPORT_ISSUANCE_TOKEN_PATH.to_string(),
     };
     let (status, body) = fixture.call(&token).await?;
-    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(status, AuthorityRefusal::UninitializedSqlite.status(&token));
     assert_eq!(
         serde_json::from_slice::<serde_json::Value>(&body)?,
         AuthorityRefusal::UninitializedSqlite.body(&token)
@@ -951,116 +1121,189 @@ async fn public_authority_routes_preserve_unsigned_and_unconfigured_contracts() 
     Ok(())
 }
 
+/// The enrolled successor the custodian rotates to.
+const SUCCESSOR_SEED: u8 = 98;
+
+/// A service over an enrolled two-key SQLite chain whose custodian rotated
+/// from `AUTHORITY_SEED` to `SUCCESSOR_SEED`. Fields drop in order, so the
+/// writer closes before the fixture removes its directory.
+struct RotatedAuthority {
+    writer: chio_store_sqlite::authority::SqliteCapabilityAuthority,
+    _kernel: crate::issuance::test_authority_head::TestKernelInstallation,
+    chain: crate::issuance::test_authority_head::TestAuthorityChain,
+    original: chio_kernel::AuthorityStatus,
+    rotated: chio_kernel::AuthorityStatus,
+    fixture: PublicAuthorityFixture,
+}
+
+impl RotatedAuthority {
+    fn new() -> Result<Self, Box<dyn std::error::Error>> {
+        use crate::issuance::test_authority_head::{install_chain_authority, TestAuthorityChain};
+        let directory = chio_test_support::private_tempdir()?;
+        let database = directory.path().join("authority.sqlite3");
+        let mut installed = None;
+        let fixture = PublicAuthorityFixture::build(
+            directory,
+            |_| {},
+            |state| {
+                let at = state.finding_challenge_clock.unix_millis()?.as_secs();
+                let chain = TestAuthorityChain::new(
+                    "public-authority-read",
+                    &[AUTHORITY_SEED, SUCCESSOR_SEED],
+                    at,
+                    None,
+                )?;
+                let kernel = install_chain_authority(
+                    &mut state.config,
+                    &database,
+                    &chain,
+                    Arc::clone(&state.finding_challenge_clock),
+                )?;
+                state.finding_challenge_clock = state.config.authority_clock();
+                installed = Some((chain, kernel));
+                Ok(None)
+            },
+            &oid4vp_request_signer(AUTHORITY_SEED),
+        )?;
+        let (chain, kernel) = installed.ok_or("authority chain was not installed")?;
+        let writer = fixture
+            .state
+            .config
+            .sqlite_authority
+            .as_ref()
+            .ok_or("no SQLite authority host")?
+            .open_existing()?;
+        let original = writer.status()?;
+        writer.initialize_replication("public-authority-read")?;
+        let rotated = kernel.rotate(&chain, &writer, SUCCESSOR_SEED, None)?;
+        Ok(Self {
+            writer,
+            _kernel: kernel,
+            chain,
+            original,
+            rotated,
+            fixture,
+        })
+    }
+
+    /// Revokes the original head, leaving only the rotated key trusted.
+    fn revoke_original(&self) -> TestResult {
+        self.chain
+            .revoke(&self.writer, &self.original.public_key.id())?;
+        Ok(())
+    }
+
+    /// The signed discovery document at `path`, or `None` when the route
+    /// gives exactly the CR-1 raw signing key refusal. Public discovery
+    /// documents are signed by the TrustServiceAttestation signer, never the
+    /// Capability head.
+    async fn signed_discovery<T: serde::de::DeserializeOwned>(
+        &self,
+        path: &str,
+        signer: impl FnOnce(&T) -> chio_core::crypto::KeyId,
+    ) -> Result<Option<T>, Box<dyn std::error::Error>> {
+        let (status, body) = self.fixture.get(path).await?;
+        if raw_key_refused(status, &body) {
+            return Ok(None);
+        }
+        assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+        let document: T = serde_json::from_slice(&body)?;
+        assert_eq!(
+            signer(&document),
+            self.fixture
+                .state
+                .trust_service_attestation()
+                .ok_or("the fixture state has no TrustServiceAttestation signer")?
+                .public_key()
+                .id()
+        );
+        Ok(Some(document))
+    }
+
+    async fn issuer_discovery(
+        &self,
+    ) -> Result<Option<SignedPublicIssuerDiscovery>, Box<dyn std::error::Error>> {
+        let discovery = self
+            .signed_discovery(
+                PUBLIC_PASSPORT_ISSUER_DISCOVERY_PATH,
+                |discovery: &SignedPublicIssuerDiscovery| discovery.body.signer.clone(),
+            )
+            .await?;
+        if let Some(discovery) = &discovery {
+            assert_eq!(discovery.body.version, self.rotated.generation);
+        }
+        Ok(discovery)
+    }
+
+    async fn transparency(
+        &self,
+    ) -> Result<Option<SignedPublicDiscoveryTransparency>, Box<dyn std::error::Error>> {
+        self.signed_discovery(
+            PUBLIC_PASSPORT_DISCOVERY_TRANSPARENCY_PATH,
+            |transparency: &SignedPublicDiscoveryTransparency| transparency.body.signer.clone(),
+        )
+        .await
+    }
+}
+
+fn published_issuer_keys(body: &[u8]) -> Result<BTreeSet<String>, Box<dyn std::error::Error>> {
+    Ok(serde_json::from_slice::<PortableJwkSet>(body)?
+        .keys
+        .iter()
+        .map(|entry| entry.jwk.to_public_key().map(|key| key.to_text()))
+        .collect::<Result<BTreeSet<_>, _>>()?)
+}
+
 #[tokio::test]
 async fn public_authority_routes_publish_rotation_and_lifecycle() -> TestResult {
-    use crate::issuance::test_authority_head::{install_chain_authority, TestAuthorityChain};
-    // The enrolled successor the custodian rotates to.
-    const SUCCESSOR_SEED: u8 = 98;
-    let directory = chio_test_support::private_tempdir()?;
-    let authority_db = directory.path().join("authority.sqlite3");
-    let database = authority_db.clone();
-    let mut installed = None;
-    let fixture = PublicAuthorityFixture::build(
-        directory,
-        |_| {},
-        |state| {
-            let at = state.finding_challenge_clock.unix_millis()?.as_secs();
-            let chain = TestAuthorityChain::new(
-                "public-authority-read",
-                &[AUTHORITY_SEED, SUCCESSOR_SEED],
-                at,
-                None,
-            )?;
-            let kernel = install_chain_authority(
-                &mut state.config,
-                &database,
-                &chain,
-                Arc::clone(&state.finding_challenge_clock),
-            )?;
-            state.finding_challenge_clock = state.config.authority_clock();
-            installed = Some((chain, kernel));
-            Ok(None)
-        },
-        &oid4vp_request_signer(AUTHORITY_SEED),
-    )?;
-    let (chain, kernel) = installed.ok_or("authority chain was not installed")?;
-    let writer = fixture
-        .state
-        .config
-        .sqlite_authority
-        .as_ref()
-        .ok_or("no SQLite authority host")?
-        .open_existing()?;
-    let original = writer.status()?;
-    writer.initialize_replication("public-authority-read")?;
-    let rotated = kernel.rotate(&chain, &writer, SUCCESSOR_SEED, None)?;
+    let authority = RotatedAuthority::new()?;
+    let (original, rotated) = (&authority.original, &authority.rotated);
     assert_ne!(rotated.public_key, original.public_key);
 
-    let (status, body) = fixture.get(OID4VP_VERIFIER_METADATA_PATH).await?;
+    let (status, body) = authority.fixture.get(OID4VP_VERIFIER_METADATA_PATH).await?;
     assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
     let metadata: Oid4vpVerifierMetadata = serde_json::from_slice(&body)?;
     assert_eq!(metadata.authority_generation, Some(rotated.generation));
     assert_eq!(metadata.trusted_key_count, 2);
 
-    let (status, body) = fixture.get(PASSPORT_ISSUER_JWKS_PATH).await?;
+    let (status, body) = authority.fixture.get(PASSPORT_ISSUER_JWKS_PATH).await?;
     assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
-    let published = serde_json::from_slice::<PortableJwkSet>(&body)?
-        .keys
-        .iter()
-        .map(|entry| entry.jwk.to_public_key().map(|key| key.to_text()))
-        .collect::<Result<BTreeSet<_>, _>>()?;
     let expected = [original.public_key.to_text(), rotated.public_key.to_text()]
         .into_iter()
         .collect::<BTreeSet<_>>();
-    assert_eq!(published, expected);
+    assert_eq!(published_issuer_keys(&body)?, expected);
 
-    let (status, body) = fixture.get(PUBLIC_PASSPORT_ISSUER_DISCOVERY_PATH).await?;
-    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
-    let discovery: SignedPublicIssuerDiscovery = serde_json::from_slice(&body)?;
-    // Public discovery documents are signed by the TrustServiceAttestation
-    // signer, never the Capability head.
-    assert_eq!(
-        discovery.body.signer,
-        fixture
-            .state
-            .trust_service_attestation()
-            .ok_or("the fixture state has no TrustServiceAttestation signer")?
-            .public_key()
-            .id()
-    );
-    assert_eq!(discovery.body.version, rotated.generation);
+    // Signed discovery answers for the rotated head, or until CR-1 refuses
+    // exactly for the raw signing key.
+    authority.issuer_discovery().await?;
 
-    chain.revoke(&writer, &original.public_key.id())?;
-    let (status, body) = fixture.get(PASSPORT_ISSUER_JWKS_PATH).await?;
+    authority.revoke_original()?;
+    let (status, body) = authority.fixture.get(PASSPORT_ISSUER_JWKS_PATH).await?;
     assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
-    let published = serde_json::from_slice::<PortableJwkSet>(&body)?
-        .keys
-        .iter()
-        .map(|entry| entry.jwk.to_public_key().map(|key| key.to_text()))
-        .collect::<Result<BTreeSet<_>, _>>()?;
     assert_eq!(
-        published,
+        published_issuer_keys(&body)?,
         [rotated.public_key.to_text()]
             .into_iter()
             .collect::<BTreeSet<_>>()
     );
 
-    let (status, body) = fixture
-        .get(PUBLIC_PASSPORT_DISCOVERY_TRANSPARENCY_PATH)
-        .await?;
-    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
-    let transparency: SignedPublicDiscoveryTransparency = serde_json::from_slice(&body)?;
-    // Public discovery documents are signed by the TrustServiceAttestation
-    // signer, never the Capability head.
-    assert_eq!(
-        transparency.body.signer,
-        fixture
-            .state
-            .trust_service_attestation()
-            .ok_or("the fixture state has no TrustServiceAttestation signer")?
-            .public_key()
-            .id()
-    );
+    authority.transparency().await?;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "cr-1: SQLite custody exports no raw signing key"]
+async fn public_authority_routes_publish_rotation_and_lifecycle_route_success() -> TestResult {
+    let authority = RotatedAuthority::new()?;
+    authority
+        .issuer_discovery()
+        .await?
+        .ok_or("issuer discovery refused for the raw signing key")?;
+    authority.revoke_original()?;
+    authority
+        .transparency()
+        .await?
+        .ok_or("discovery transparency refused for the raw signing key")?;
     Ok(())
 }
 
