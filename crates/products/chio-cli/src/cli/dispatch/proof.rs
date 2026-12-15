@@ -12,7 +12,6 @@ use transaction_error::{
     map_disclosure_lineage_proof_error, map_proof_error,
     map_public_settlement_proof_error, map_runtime_proof_error, map_swarm_proof_error,
     proof_verify_exit_code, required_claim_missing, runtime_proof_rejected,
-    verifier_feature_unsupported,
 };
 
 #[path = "proof/env.rs"]
