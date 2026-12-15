@@ -87,42 +87,11 @@ impl SqliteRetainedOriginFence {
             identity,
         })
     }
-
-    fn insert(&self, binding: &AdmissionOperationBindingV1) -> Result<bool, Refusal> {
-        let digest = sha256_hex(&canonical_json_bytes(binding).map_err(|_| Refusal::Unavailable)?);
-        let mut connection = self.connection.lock().map_err(|_| Refusal::Unavailable)?;
-        let opened = main_database_file_identity(&connection).map_err(|_| Refusal::Unavailable)?;
-        if opened != self.identity {
-            return Err(Refusal::Unavailable);
-        }
-        path::verify(&self.path, self.identity).map_err(|_| Refusal::Unavailable)?;
-        let schema = SchemaTransaction::begin(&mut connection, &[SCHEMA_KEY])
-            .map_err(|_| Refusal::Unavailable)?;
-        if schema.is_fresh() {
-            return Err(Refusal::Unavailable);
-        }
-        schema
-            .validate_catalog(SCHEMA)
-            .map_err(|_| Refusal::Unavailable)?;
-        let inserted = match schema.connection().execute(
-            "INSERT INTO retained_origin_fence (operation_id, binding_sha256) VALUES (?1, ?2)",
-            params![binding.operation_id().as_str(), digest],
-        ) {
-            Ok(_) => true,
-            Err(rusqlite::Error::SqliteFailure(error, _))
-                if error.code == ErrorCode::ConstraintViolation =>
-            {
-                false
-            }
-            Err(_) => return Err(Refusal::Unavailable),
-        };
-        schema.commit().map_err(|_| Refusal::Unavailable)?;
-        Ok(inserted)
-    }
 }
 
-enum Refusal {
-    Unavailable,
+/// Every storage failure refuses the same way: the binding is not reserved.
+fn unavailable<E>(_: E) -> AdmissionOperationStoreError {
+    AdmissionOperationStoreError::Unavailable("retained origin fence is unavailable".into())
 }
 
 impl FenceStore for SqliteRetainedOriginFence {
@@ -131,13 +100,31 @@ impl FenceStore for SqliteRetainedOriginFence {
         binding: &AdmissionOperationBindingV1,
     ) -> Result<(), AdmissionOperationStoreError> {
         binding.validate()?;
-        match self.insert(binding) {
-            Ok(true) => Ok(()),
-            Ok(false) => Err(AdmissionOperationStoreError::Fenced),
-            Err(Refusal::Unavailable) => Err(AdmissionOperationStoreError::Unavailable(
-                "retained origin fence is unavailable".into(),
-            )),
+        let digest = sha256_hex(&canonical_json_bytes(binding).map_err(unavailable)?);
+        let mut connection = self.connection.lock().map_err(unavailable)?;
+        if main_database_file_identity(&connection).map_err(unavailable)? != self.identity {
+            return Err(unavailable(()));
         }
+        path::verify(&self.path, self.identity).map_err(unavailable)?;
+        let schema =
+            SchemaTransaction::begin(&mut connection, &[SCHEMA_KEY]).map_err(unavailable)?;
+        if schema.is_fresh() {
+            return Err(unavailable(()));
+        }
+        schema.validate_catalog(SCHEMA).map_err(unavailable)?;
+        match schema.connection().execute(
+            "INSERT INTO retained_origin_fence (operation_id, binding_sha256) VALUES (?1, ?2)",
+            params![binding.operation_id().as_str(), digest],
+        ) {
+            Ok(_) => {}
+            Err(rusqlite::Error::SqliteFailure(error, _))
+                if error.code == ErrorCode::ConstraintViolation =>
+            {
+                return Err(AdmissionOperationStoreError::Fenced);
+            }
+            Err(error) => return Err(unavailable(error)),
+        }
+        schema.commit().map_err(unavailable)
     }
 }
 
