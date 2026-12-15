@@ -92,11 +92,20 @@ fn chio_attest_buyer_verify_rejection_uses_transaction_failure_code() -> Result<
     )?;
     std::fs::write(&trust_bundle_path, "{}")?;
     std::fs::write(&context_path, "{}")?;
+    let receipt_keys_path = tempdir.path().join("trusted-receipt-keys.json");
+    std::fs::write(
+        &receipt_keys_path,
+        serde_json::json!({
+            "signerPublicKeys": [chio_core::Keypair::from_seed(&[5; 32]).public_key().to_text()]
+        })
+        .to_string(),
+    )?;
 
     let error = cmd_chio_attest_buyer_verify(
         &package_path,
         &trust_bundle_path,
         &context_path,
+        &receipt_keys_path,
         &report_path,
     )
     .expect_err("missing buyer review artifacts must reject");

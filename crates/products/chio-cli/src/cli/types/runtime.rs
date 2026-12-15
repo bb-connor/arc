@@ -95,6 +95,11 @@ pub(crate) enum ChioBuyerCommands {
         #[arg(long, value_name = "PATH")]
         context: PathBuf,
 
+        /// pk1 pin file ({"signerPublicKeys":[...]}) naming the Receipt
+        /// keys the buyer trusts. Packaged receipts verify only under these.
+        #[arg(long = "trusted-receipt-keys-file", value_name = "PATH")]
+        trusted_receipt_keys_file: PathBuf,
+
         /// Output path for buyer attestation review report JSON.
         #[arg(long, value_name = "PATH")]
         report: PathBuf,

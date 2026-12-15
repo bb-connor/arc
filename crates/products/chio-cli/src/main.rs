@@ -32,6 +32,7 @@ mod guards;
 mod lineage;
 mod market;
 mod passport;
+mod pinned_keys;
 mod policies;
 mod scaffold;
 mod settle;
@@ -97,24 +98,23 @@ mod types_cli;
 pub(crate) use types_cli::{
     ApiCommands, ArenaCommands, CertCommands, CertifyCommands, CertifyRegistryCommands, CheckMode,
     ChioAttestCommands, ChioBuyerCommands, ChioFederationCommands, ChioRuntimeQuoteCommands, Cli,
-    Commands, ConformanceCommands, DidCommands, EvidenceCommands,
-    EvidenceFederationPolicyCommands, GuardBlocklistCommands, GuardCommands, GuardMarketCommands,
-    LineageCommands, McpCommands, OutputFormat, PassportChallengeCommands, PassportCommands,
-    PassportIssuanceCommands, PassportOid4vpCommands, PassportPolicyCommands,
-    PassportStatusCommands, PkiCommands, PkiLeafUsage, PolicyAnalysisFailOn, PolicyCommands,
-    ProfileWhenAbsent, ProofCollectKind, ProofCommands, ProofDoctorScenario,
-    ProofExportRedactProfile, ProofFixtureCommands, ProofVerifyRequirement,
-    ReceiptCheckpointCommands, ReceiptCommands, ReceiptRetentionCommands, ReplayArgs,
-    ReplaySubcommand, ReputationCommands, SecurityCommands, SettleCommands, TrafficArgs,
-    TrustAuthorizationContextCommands, TrustBehavioralFeedCommands, TrustCapitalAllocationCommands,
-    TrustCapitalBookCommands, TrustCapitalInstructionCommands, TrustCommands, TrustConfigCommands,
-    TrustCreditBacktestCommands, TrustCreditBondCommands, TrustCreditFacilityCommands,
-    TrustCreditLossLifecycleCommands, TrustCreditScorecardCommands, TrustEmergencyCommands,
-    TrustEvidenceShareCommands, TrustExposureLedgerCommands, TrustFederationPolicyCommands,
-    TrustLiabilityMarketCommands, TrustLiabilityProviderCommands, TrustProviderCommands,
-    TrustProviderRiskPackageCommands, TrustRuntimeAttestationAppraisalCommands,
-    TrustUnderwritingAppealCommands, TrustUnderwritingDecisionCommands,
-    TrustUnderwritingInputCommands, WorkflowCommands,
+    Commands, ConformanceCommands, DidCommands, EvidenceCommands, EvidenceFederationPolicyCommands,
+    GuardBlocklistCommands, GuardCommands, GuardMarketCommands, LineageCommands, McpCommands,
+    OutputFormat, PassportChallengeCommands, PassportCommands, PassportIssuanceCommands,
+    PassportOid4vpCommands, PassportPolicyCommands, PassportStatusCommands, PkiCommands,
+    PkiLeafUsage, PolicyAnalysisFailOn, PolicyCommands, ProfileWhenAbsent, ProofCollectKind,
+    ProofCommands, ProofDoctorScenario, ProofExportRedactProfile, ProofFixtureCommands,
+    ProofVerifyRequirement, ReceiptCheckpointCommands, ReceiptCommands, ReceiptRetentionCommands,
+    ReplayArgs, ReplaySubcommand, ReputationCommands, SecurityCommands, SettleCommands,
+    TrafficArgs, TrustAuthorizationContextCommands, TrustBehavioralFeedCommands,
+    TrustCapitalAllocationCommands, TrustCapitalBookCommands, TrustCapitalInstructionCommands,
+    TrustCommands, TrustConfigCommands, TrustCreditBacktestCommands, TrustCreditBondCommands,
+    TrustCreditFacilityCommands, TrustCreditLossLifecycleCommands, TrustCreditScorecardCommands,
+    TrustEmergencyCommands, TrustEvidenceShareCommands, TrustExposureLedgerCommands,
+    TrustFederationPolicyCommands, TrustLiabilityMarketCommands, TrustLiabilityProviderCommands,
+    TrustProviderCommands, TrustProviderRiskPackageCommands,
+    TrustRuntimeAttestationAppraisalCommands, TrustUnderwritingAppealCommands,
+    TrustUnderwritingDecisionCommands, TrustUnderwritingInputCommands, WorkflowCommands,
 };
 pub(crate) use types_cli::{
     FindingChallengeClassArg, FindingCommands, FindingOperatorCommands, FindingPackageCommands,

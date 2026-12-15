@@ -34,8 +34,15 @@ pub(crate) fn dispatch_chio_buyer_command(command: ChioBuyerCommands) -> Result<
             package,
             trust_bundle,
             context,
+            trusted_receipt_keys_file,
             report,
-        } => cmd_chio_attest_buyer_verify(&package, &trust_bundle, &context, &report),
+        } => cmd_chio_attest_buyer_verify(
+            &package,
+            &trust_bundle,
+            &context,
+            &trusted_receipt_keys_file,
+            &report,
+        ),
         ChioBuyerCommands::VerifyProof {
             package,
             trust_bundle,
