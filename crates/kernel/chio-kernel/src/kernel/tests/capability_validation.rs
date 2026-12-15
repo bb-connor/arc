@@ -1650,7 +1650,8 @@ fn delegated_tool_call_with_scope_escalation_denies() {
         &parent.id,
         &RoleSigner::new(AuthorityRole::Subject, Arc::new(parent_kp.clone())),
         child_kp.public_key().id(),
-        &parent_scope,
+        // The delegator signs the escalated scope the plain token carries.
+        &child_scope,
         link_timestamp,
     )
     .unwrap();
@@ -1810,7 +1811,7 @@ fn delegated_tool_call_exceeding_configured_max_depth_denies() {
         .register_budget_parent(parent.id.clone(), 10_000)
         .unwrap();
 
-    let child_scope = make_scope(vec![make_grant("srv-a", "read_file")]);
+    // A plain delegated token carries its links' scope unchanged.
     let parent_to_child = make_chain_bound_delegation_link(
         &parent.id,
         &RoleSigner::new(AuthorityRole::Subject, Arc::new(parent_kp.clone())),
@@ -1823,7 +1824,7 @@ fn delegated_tool_call_exceeding_configured_max_depth_denies() {
         &kernel,
         "cap-max-depth-child",
         child_kp.public_key(),
-        child_scope,
+        delegable_scope,
         vec![root_to_parent, parent_to_child],
         &[root_kp.public_key(), parent_kp.public_key()],
     );

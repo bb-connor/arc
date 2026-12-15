@@ -17,6 +17,7 @@ use std::future::Future;
 use std::path::PathBuf;
 use std::task::Poll;
 
+use chio_core::capability::attenuation::scope_hash;
 use chio_core::capability::governance::{
     GovernedApprovalDecision, GovernedApprovalToken, GovernedApprovalTokenBody,
     GovernedTransactionIntent,
@@ -316,12 +317,8 @@ impl Participant {
     }
 
     /// A fresh capability and the request that makes this participant claim.
-    fn request(
-        &self,
-        kernel: &ChioKernel,
-        request_id: &str,
-    ) -> Result<ToolCallRequest, Box<dyn Error>> {
-        let agent = Keypair::generate();
+    /// The policy scope every owner pins as its Capability trust root.
+    fn scope(&self) -> ChioScope {
         let grant = match self {
             Self::Dpop(_) => dpop_replay::grant(),
             Self::Approval { .. } => ToolGrant {
@@ -334,14 +331,19 @@ impl Participant {
                 ..dpop_replay::grant()
             },
         };
-        let capability = kernel.issue_capability(
-            &agent.public_key(),
-            ChioScope {
-                grants: vec![grant],
-                ..ChioScope::default()
-            },
-            300,
-        )?;
+        ChioScope {
+            grants: vec![grant],
+            ..ChioScope::default()
+        }
+    }
+
+    fn request(
+        &self,
+        kernel: &ChioKernel,
+        request_id: &str,
+    ) -> Result<ToolCallRequest, Box<dyn Error>> {
+        let agent = Keypair::generate();
+        let capability = kernel.issue_capability(&agent.public_key(), self.scope(), 300)?;
         match self {
             Self::Dpop(domain) => {
                 let proof = dpop_replay::sign_proof(domain, &capability, &agent, request_id)?;
@@ -511,10 +513,15 @@ impl Restartable {
     ) -> Result<Owner, Box<dyn Error>> {
         let fence = authority.mutation_fence();
         let operations = Arc::new(authority.admission_operation_store());
-        let mut kernel = ChioKernel::new_with_clock(
-            caller_kernel_config(self.authorities.clone()),
-            chio_test_support::clock::clock(),
-        )?;
+        let mut config = caller_kernel_config(self.authorities.clone());
+        let issuer = self
+            .authorities
+            .key_id(AuthorityRole::Capability)
+            .ok_or("configured Capability slot")?;
+        config
+            .capability_trust_roots
+            .insert(issuer, scope_hash(&participant.scope())?);
+        let mut kernel = ChioKernel::new_with_clock(config, chio_test_support::clock::clock())?;
         kernel.set_durable_admission_store(
             operations.clone(),
             Arc::new(authority.tool_outcome_store()),

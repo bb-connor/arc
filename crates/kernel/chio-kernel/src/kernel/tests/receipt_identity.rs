@@ -76,8 +76,9 @@ fn expired_refusal(nested: bool) {
         kernel
             .begin_session_request(&context, OperationKind::ToolCall, true)
             .unwrap();
+        let snapshot = kernel.authority_snapshot();
         kernel.evaluate_tool_call_with_nested_flow_client(
-            EvaluationAuthority::local(&kernel.authority_snapshot()),
+            EvaluationAuthority::authenticated(&snapshot, "identity-tenant").unwrap(),
             &context,
             &request,
             &mut NoopNestedFlowClient,

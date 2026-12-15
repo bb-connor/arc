@@ -477,8 +477,10 @@ fn durable_child_after_latch(host_slots: usize, expected_children: u64) {
     let children = Arc::clone(&child_invocations);
     let call = std::thread::spawn(move || {
         let mut client = RootsClient(children);
+        let snapshot = parent_kernel.authority_snapshot();
         parent_kernel.evaluate_tool_call_with_nested_flow_client(
-            EvaluationAuthority::local(&parent_kernel.authority_snapshot()),
+            EvaluationAuthority::authenticated(&snapshot, "session-tenant")
+                .expect("authenticated parent authority"),
             &parent,
             &request,
             &mut client,

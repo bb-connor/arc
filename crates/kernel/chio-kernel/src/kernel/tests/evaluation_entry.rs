@@ -79,9 +79,10 @@ fn evaluation_tenant_comes_only_from_the_authenticated_session() -> TestResult {
         kernel.sync_session_tenant(&request, &session, None)?,
         "tenant-a"
     );
+    // The session negotiated no filesystem roots.
     let response = kernel.evaluate_tool_call_sync_with_session_context(
         &request,
-        None,
+        Some(&[]),
         None,
         Some(&session),
     )?;
@@ -183,7 +184,10 @@ impl ToolServerConnection for RotatingServer {
 #[test]
 fn evaluation_uses_the_entry_snapshot_after_a_mid_call_rotation() -> TestResult {
     let cell = Arc::new(OnceLock::new());
-    let mut kernel = make_kernel(make_config());
+    // The rotated local authorities carry no Checkpoint slot.
+    let mut config = make_config();
+    config.checkpoint_batch_size = 0;
+    let mut kernel = make_kernel(config);
     kernel.register_tool_server(Box::new(RotatingServer {
         kernel: cell.clone(),
     }));

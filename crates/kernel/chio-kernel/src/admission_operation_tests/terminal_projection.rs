@@ -407,10 +407,10 @@ fn economic_obligation_projection_requires_exact_signed_payee_authority() {
         .expect("economic receipt must qualify")
     };
     let atom_for = |receipt: &VerifiedAdmissionReceipt| {
-        let source_receipt_digest = chio_core::sha256_hex(
-            &chio_core::canonical::canonical_json_bytes(receipt.receipt())
-                .expect("receipt must canonicalize"),
-        );
+        // The atom binds the receipt body reference, as the kernel derives it.
+        let source_receipt_digest = chio_core::receipt::receipt_body_ref(receipt.receipt())
+            .expect("receipt body reference must derive")
+            .to_hex();
         ObligationAtomV1::new(ObligationAtomInputV1 {
             economic_intent_digest: REQUEST_HASH.to_owned(),
             source_receipt_id: receipt.receipt().id.clone(),
