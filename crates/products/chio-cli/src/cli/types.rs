@@ -923,44 +923,27 @@ pub(crate) enum Commands {
 
     /// Bind a provider under a signed model card.
     ///
-    /// `chio bind <provider> --card <path>` loads the model card from
-    /// `<path>` (canonical-JSON encoded per spec/schemas/model-card.v1.json),
-    /// validates its structural shape, and prints the resolved
-    /// `weights_hash` and `allowed_capability_set` so an operator can sanity
-    /// check before promoting to production policy. The cosign bundle
-    /// verify path consumes `chio-attest-verify` when `--bundle` is
-    /// supplied; otherwise the helper prints the card fields without
-    /// attesting authenticity.
+    /// `chio bind <provider> --card <path> --publisher-keys <path>` verifies
+    /// the signed model card envelope against the operator's pinned
+    /// publisher keys and prints the resolved `weights_hash` and
+    /// `allowed_capability_set` so an operator can sanity check before
+    /// promoting to production policy. An unverified card is refused.
     Bind {
         /// Provider identifier to bind under the card. Free-form string
         /// surfaced in the resolved-binding summary; not interpreted by
         /// the helper.
         provider: String,
 
-        /// Path to the canonical-JSON encoded model card.
+        /// Path to the canonical-JSON `chio.weights.model-card.v1` envelope.
         #[arg(long, value_name = "PATH")]
         card: PathBuf,
 
-        /// Optional path to the cosign bundle for the card. When supplied,
-        /// the helper verifies the bundle through
-        /// `chio_attest_verify::SigstoreVerifier::verify_bundle`
-        /// and refuses to print the binding summary on failure.
+        /// Path to the operator pin file of model publisher keys, one `pk1.`
+        /// public key per line.
         #[arg(long, value_name = "PATH")]
-        bundle: Option<PathBuf>,
+        publisher_keys: PathBuf,
 
-        /// Cosign certificate identity SAN regex required when `--bundle`
-        /// is supplied. Forwarded verbatim to
-        /// `chio_attest_verify::ExpectedIdentity::certificate_identity_regexp`.
-        #[arg(long, value_name = "REGEX")]
-        issuer_san_regex: Option<String>,
-
-        /// OIDC issuer expected on the cosign certificate. Required with
-        /// `--bundle`.
-        #[arg(long, value_name = "URL")]
-        issuer_oidc: Option<String>,
-
-        /// Runtime weights binding mode. `required` and `required_with_pin`
-        /// require `--bundle` so card verification cannot be silently skipped.
+        /// Runtime weights binding mode.
         #[arg(long, value_name = "MODE", default_value = "not_required")]
         weights_binding_mode: String,
     },

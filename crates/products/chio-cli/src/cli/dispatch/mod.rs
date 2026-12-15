@@ -396,16 +396,12 @@ pub(crate) fn run() {
         Commands::Bind {
             provider,
             card,
-            bundle,
-            issuer_san_regex,
-            issuer_oidc,
+            publisher_keys,
             weights_binding_mode,
         } => commands::bind::cmd_bind(
             &provider,
             &card,
-            bundle.as_deref(),
-            issuer_san_regex.as_deref(),
-            issuer_oidc.as_deref(),
+            &publisher_keys,
             &weights_binding_mode,
             json_output,
         ),
