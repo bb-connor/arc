@@ -217,6 +217,27 @@ fn receipt_sign_and_verify() {
 }
 
 #[test]
+fn validly_signed_receipt_with_a_mismatched_parameter_hash_is_refused() {
+    // The signature binds parameter_hash, not the parameters it names, so a
+    // receipt carrying other parameters must not verify.
+    let kp = Keypair::generate();
+    let mut body = make_receipt_body(&kp);
+    body.action = ToolCallAction {
+        parameters: serde_json::json!({"path": "/app/src/main.rs"}),
+        parameter_hash: "0".repeat(64),
+    };
+    let receipt = ChioReceipt::sign(body, &kp).unwrap();
+    assert!(matches!(
+        receipt.verify_signature(&kp.public_key()),
+        Err(crate::Error::ReceiptParameterHashMismatch)
+    ));
+    let mut honest = make_receipt_body(&kp);
+    honest.action = make_action();
+    let receipt = ChioReceipt::sign(honest, &kp).unwrap();
+    assert!(receipt.verify_signature(&kp.public_key()).unwrap());
+}
+
+#[test]
 fn receipt_id_is_authoritative_and_content_addressed() {
     let kp = Keypair::generate();
     let mut body = make_receipt_body(&kp);

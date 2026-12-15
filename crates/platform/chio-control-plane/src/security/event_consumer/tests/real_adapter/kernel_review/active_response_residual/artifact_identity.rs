@@ -146,6 +146,7 @@ fn prove_counterpart_was_admissible_at_recorded_time(
         &fixture.operator_authority,
         &fixture.executor_signer,
         &fixture.threshold_policy_authority,
+        &fixture.operator_scope,
         &fixture.threshold_requirement,
         &fixture.finding,
         original.response_plan(),

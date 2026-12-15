@@ -266,10 +266,6 @@ pub(crate) fn verify_host_receipt(
     if !receipt
         .verify_signature(pinned)
         .map_err(|_| BilateralCoSigningError::ReceiptMismatch)?
-        || !receipt
-            .action
-            .verify_hash()
-            .map_err(|_| BilateralCoSigningError::ReceiptMismatch)?
     {
         return Err(BilateralCoSigningError::ReceiptMismatch);
     }

@@ -28,7 +28,7 @@ fn write_attestation_seed(path: &Path) -> Result<(), CliError> {
         "chio-seed.v1 {} {digits}\n",
         AuthorityRole::TrustServiceAttestation.as_str()
     );
-    crate::write_private_file_atomically(path, line.as_bytes())
+    crate::durable_admission::write_private_file_atomically(path, line.as_bytes())
 }
 
 fn attestation_pins() -> chio_core::crypto::DisjointRoleKeys {

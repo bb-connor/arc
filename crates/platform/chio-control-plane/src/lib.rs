@@ -42,8 +42,8 @@ mod json_input;
 mod signed_input;
 #[cfg(test)]
 use durable_admission::create_private_directory;
+pub(crate) use durable_admission::durable_admission_lock_root;
 pub use durable_admission::*;
-pub(crate) use durable_admission::{durable_admission_lock_root, write_private_file_atomically};
 pub use error::{CliError, ControlPlaneError, RegisteredSourceError};
 pub mod economic_admission_cancellation;
 pub mod economic_effect_coordinator;
@@ -256,26 +256,6 @@ pub fn authority_public_key_from_seed_file(
     }
 }
 
-pub fn rotate_authority_keypair(path: &Path) -> Result<chio_core::PublicKey, CliError> {
-    let keypair = Keypair::generate();
-    write_authority_seed_file(path, &keypair)?;
-    Ok(keypair.public_key())
-}
-
-pub fn load_or_create_authority_keypair(path: &Path) -> Result<Keypair, CliError> {
-    match authority_public_key_from_seed_file(path)? {
-        Some(_) => {
-            let seed_hex = fs::read_to_string(path)?;
-            Keypair::from_seed_hex(seed_hex.trim()).map_err(CliError::from)
-        }
-        None => {
-            let keypair = Keypair::generate();
-            write_authority_seed_file(path, &keypair)?;
-            Ok(keypair)
-        }
-    }
-}
-
 mod export_registration;
 pub use export_registration::ExportAuthorityRegistration;
 mod pinned_key_file;
@@ -312,10 +292,6 @@ pub fn issue_default_capabilities(
         .collect()
 }
 
-fn write_authority_seed_file(path: &Path, keypair: &Keypair) -> Result<(), CliError> {
-    write_private_file_atomically(path, format!("{}\n", keypair.seed_hex()).as_bytes())
-}
-
 #[cfg(test)]
 #[allow(
     clippy::unwrap_used,
@@ -327,11 +303,11 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     use super::*;
-    use chio_errors::ErrorCodeSpec;
     use chio_errors::_generated::error_codes::{
         CLI_IO, CLI_YAML, GUARD_DENIED, MANIFEST_SCHEMA_INVALID, MANIFEST_SIGNATURE_INVALID,
         PROVIDER_TOOL_SERVER_ERROR, REPLAY_DETERMINISTIC_MISMATCH,
     };
+    use chio_errors::ErrorCodeSpec;
     use chio_guards::PostInvocationPipeline;
     use chio_kernel::KernelConfig;
 
@@ -391,8 +367,8 @@ mod tests {
         let directory =
             chio_test_support::private_tempdir().expect("create authority loader test directory");
         let seed_path = directory.path().join("authority.seed");
-        let expected = Keypair::generate();
-        write_authority_seed_file(&seed_path, &expected).expect("persist authority seed");
+        let expected = crate::test_keys::write_authority_seed_file(&seed_path, 0x56)
+            .expect("persist authority seed");
 
         let loaded = load_existing_authority_keypair(&seed_path).expect("load authority seed");
 
@@ -408,8 +384,8 @@ mod tests {
             chio_test_support::private_tempdir().expect("create authority loader test directory");
         let seed_path = directory.path().join("authority.seed");
         let alias_path = directory.path().join("authority-alias.seed");
-        let keypair = Keypair::generate();
-        write_authority_seed_file(&seed_path, &keypair).expect("persist authority seed");
+        crate::test_keys::write_authority_seed_file(&seed_path, 0x56)
+            .expect("persist authority seed");
         fs::set_permissions(&seed_path, fs::Permissions::from_mode(0o644))
             .expect("widen authority seed mode");
 
