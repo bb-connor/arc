@@ -7,7 +7,7 @@ pub(crate) fn build_credit_provider_risk_package_from_store(
     budget_db_path: Option<&Path>,
     certification_registry_file: Option<&Path>,
     issuance_policy: Option<&crate::policy::ReputationIssuancePolicy>,
-    keypair: &Keypair,
+    signer: &chio_core::crypto::RoleSigner,
     query: &CreditProviderRiskPackageQuery,
     read_context: chio_kernel::ReceiptReadContext,
     receipt_trust: &ReceiptTrustSource,
@@ -45,7 +45,7 @@ pub(crate) fn build_credit_provider_risk_package_from_store(
         read_context.clone(),
     )?;
     let signed_exposure = selection.checked(|| {
-        SignedExposureLedgerReport::sign(exposure_report.clone(), keypair)
+        SignedExposureLedgerReport::sign(exposure_report.clone(), signer)
             .map_err(|error| TrustHttpError::internal(error.to_string()))
     })?;
     let scorecard_report = build_credit_scorecard_report_with_context(
@@ -57,7 +57,7 @@ pub(crate) fn build_credit_provider_risk_package_from_store(
         receipt_trust,
     )?;
     let signed_scorecard = selection.checked(|| {
-        SignedCreditScorecardReport::sign(scorecard_report.clone(), keypair)
+        SignedCreditScorecardReport::sign(scorecard_report.clone(), signer)
             .map_err(|error| TrustHttpError::internal(error.to_string()))
     })?;
     let facility_report = build_credit_facility_report_from_store_with_context(
