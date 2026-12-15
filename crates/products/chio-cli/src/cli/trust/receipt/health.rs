@@ -259,7 +259,7 @@ pub(crate) fn cmd_receipt_retention_repair(
 mod receipt_operator_tests {
     use super::*;
     use chio_control_plane::test_keys;
-    use chio_core::crypto::{AuthorityRole, Keypair, PublicKey, RoleSigner};
+    use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, Keypair, PublicKey, RoleSigner};
     use chio_kernel::ReceiptStore;
     use chio_keyring::seed_file::SeedBinding;
     use chio_store_sqlite::SqliteReceiptStore;
@@ -277,21 +277,20 @@ mod receipt_operator_tests {
     }
 
     fn receipt_trust(
-    ) -> Result<chio_kernel::receipt_store::ReceiptTrustSource, test_keys::TestKeysError> {
+    ) -> Result<chio_kernel::receipt_store::ReceiptTrustSource, Box<dyn std::error::Error>> {
         test_keys::receipt_trust(&[receipt_keypair().public_key()])
+            .map_err(|error| error as Box<dyn std::error::Error>)
     }
 
     /// A store trusting the sample Receipt key, with the sample Checkpoint key
     /// pinned for the checkpoints it writes and verifies.
     fn open_store(path: &Path) -> Result<SqliteReceiptStore, Box<dyn std::error::Error>> {
-        Ok(
-            SqliteReceiptStore::open(path, receipt_trust()?)?.with_checkpoint_signer_keys(
-                Arc::new(test_keys::pins(&[(
-                    AuthorityRole::Checkpoint,
-                    CHECKPOINT_SEED,
-                )])),
-            ),
-        )
+        let checkpoint_pins = DisjointRoleKeys::from_pins([(
+            AuthorityRole::Checkpoint,
+            test_keys::public_key(CHECKPOINT_SEED),
+        )])?;
+        Ok(SqliteReceiptStore::open(path, receipt_trust()?)?
+            .with_checkpoint_signer_keys(Arc::new(checkpoint_pins)))
     }
 
     /// A pin file trusting `checkpoint` as the only Checkpoint key.
