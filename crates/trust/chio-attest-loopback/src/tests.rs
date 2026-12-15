@@ -415,6 +415,51 @@ fn tampered_governance_receipt_body_fails_closed() {
 }
 
 #[test]
+fn runtime_artifact_governance_ref_to_a_different_body_is_refused() {
+    use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
+    use base64::Engine;
+    use chio_core_types::receipt::lineage::SignedBodyRef;
+
+    let baseline = fresh_proof_package(&test_seeds()).expect("fresh package builds");
+    let mut artifacts = runtime_artifacts_from_package(&baseline).expect("runtime artifacts");
+    let index = artifacts
+        .iter()
+        .position(|artifact| artifact.workflow_step.governance_receipt_id.is_some())
+        .expect("a destructive step carries a governance receipt");
+    let envelope = &mut artifacts[index].bilateral_envelope;
+    let (mut statement, _) = envelope.decode_statement().expect("statement decodes");
+    let governance_ref = statement
+        .predicate
+        .governance_receipt_ref
+        .as_mut()
+        .expect("governance ref present");
+    // Same receipt id and kernel, but a reference to some other body.
+    let mut other_body = baseline.governance_receipts[0].body.clone();
+    other_body.expires_at_unix_ms -= 1;
+    governance_ref.body_ref = SignedBodyRef::from_export_parts(
+        &baseline.governance_receipts[0].body.schema,
+        &baseline.governance_receipts[0].signer,
+        &other_body,
+    )
+    .expect("other body ref");
+    envelope.payload =
+        BASE64_STANDARD.encode(statement.canonical_bytes().expect("statement encodes"));
+    artifacts[index].workflow_step.bilateral_dsse_sha256 =
+        Some(canonical_sha256(&artifacts[index].bilateral_envelope).expect("envelope hashes"));
+    refresh_runtime_parent_chain(&mut artifacts);
+
+    let error = proof_package_from_runtime_artifacts(&test_seeds(), artifacts).unwrap_err();
+
+    assert_eq!(
+        error.to_string(),
+        ChioPackageError::Workflow(format!(
+            "runtime step {index} governance ref does not match issued receipt"
+        ))
+        .to_string()
+    );
+}
+
+#[test]
 fn runtime_artifact_package_rejects_step_dsse_hash_mismatch() {
     let baseline = fresh_proof_package(&test_seeds()).expect("fresh package builds");
     let mut artifacts = runtime_artifacts_from_package(&baseline).expect("runtime artifacts");
