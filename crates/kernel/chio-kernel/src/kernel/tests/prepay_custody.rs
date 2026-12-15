@@ -195,9 +195,17 @@ impl Fixture {
     }
 
     fn with_dpop(mode: Mode, dpop_required: bool) -> Result<Self, Box<dyn std::error::Error>> {
+        let agent = make_keypair();
         let mut config = make_monetary_config();
         if dpop_required {
+            use chio_core_types::crypto::{AuthorityRole, KeySet};
             config.policy_hash = chio_core::crypto::sha256_hex(b"prepayment-custody-policy");
+            // The DPoP verifier resolves the proof signer only from a pinned Subject key.
+            config.verify_only_keys = [(
+                AuthorityRole::Subject,
+                KeySet::from_untrusted_keys([agent.public_key()])?,
+            )]
+            .into();
         }
         let mut kernel = make_kernel(config);
         install_strict_nonce_store(&mut kernel);
@@ -213,10 +221,9 @@ impl Fixture {
             id: "cost-srv".to_string(),
             invocations: Arc::clone(&counters.invocations),
         }));
-        let agent = make_keypair();
         let mut grant = make_governed_monetary_grant("cost-srv", "compute", 100, 1000, "USD", 50);
         grant.dpop_required = dpop_required.then_some(true);
-        let cap = kernel.issue_capability(&agent.public_key(), make_scope(vec![grant]), 300)?;
+        let cap = make_pinned_capability(&kernel, &agent, make_scope(vec![grant]), 300);
         let mut intent = super::sim_payment::make_mustprepay_intent(
             "prepay-custody-intent",
             "cost-srv",
@@ -293,7 +300,9 @@ impl Fixture {
             100,
             "unconfirmed prepaid capture retains its budget exposure"
         );
-        assert!(response.receipt.verify_signature(&kernel_receipt_key(&self.kernel))?);
+        assert!(response
+            .receipt
+            .verify_signature(&kernel_receipt_key(&self.kernel))?);
         let receipts = self.kernel.receipt_log();
         assert_eq!(receipts.len(), 1);
         assert_eq!(
@@ -442,7 +451,9 @@ fn settled_prepayment_mints_one_nonce_without_tool_dispatch() -> TestResult {
     assert_eq!(fixture.counters.releases.load(Ordering::SeqCst), 0);
     assert_eq!(fixture.counters.refunds.load(Ordering::SeqCst), 0);
     assert_eq!(fixture.exposure()?, 100);
-    assert!(response.receipt.verify_signature(&kernel_receipt_key(&fixture.kernel))?);
+    assert!(response
+        .receipt
+        .verify_signature(&kernel_receipt_key(&fixture.kernel))?);
     Ok(())
 }
 
@@ -470,7 +481,9 @@ fn definite_authorization_decline_keeps_clean_pre_dispatch_denial() -> TestResul
     assert!(financial
         .and_then(|financial| financial.get("authorization_id"))
         .is_none());
-    assert!(response.receipt.verify_signature(&kernel_receipt_key(&fixture.kernel))?);
+    assert!(response
+        .receipt
+        .verify_signature(&kernel_receipt_key(&fixture.kernel))?);
     Ok(())
 }
 
@@ -483,7 +496,9 @@ fn outcome_unknown_prepayment_signs_its_rail_evidence() -> TestResult {
     assert_eq!(fixture.counters.invocations.load(Ordering::SeqCst), 0);
     assert_eq!(fixture.counters.authorizations.load(Ordering::SeqCst), 1);
     assert_eq!(fixture.counters.captures.load(Ordering::SeqCst), 0);
-    assert!(response.receipt.verify_signature(&kernel_receipt_key(&fixture.kernel))?);
+    assert!(response
+        .receipt
+        .verify_signature(&kernel_receipt_key(&fixture.kernel))?);
     let metadata = response
         .receipt
         .metadata
@@ -520,7 +535,9 @@ fn outcome_unknown_prepayment_denial_keeps_the_fixed_reason() -> TestResult {
         }
         other => panic!("expected a kernel deny decision, got {other:?}"),
     }
-    assert!(response.receipt.verify_signature(&kernel_receipt_key(&fixture.kernel))?);
+    assert!(response
+        .receipt
+        .verify_signature(&kernel_receipt_key(&fixture.kernel))?);
     assert!(!serde_json::to_string(&response.receipt)?.contains(SENSITIVE_ERROR));
     let financial = &response
         .receipt

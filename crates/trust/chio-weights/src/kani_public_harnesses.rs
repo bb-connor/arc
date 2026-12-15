@@ -31,8 +31,8 @@
 //! `BTreeSet<String>` lookup path exceeds the workspace
 //! `#[kani::unwind(8)]` envelope. Per the convention in
 //! `crates/kernel/chio-kernel-core/src/kani_public_harnesses.rs`, those
-//! surfaces are pinned by the runtime tests in `src/card.rs::tests`,
-//! `src/lineage.rs::tests`, and the integration tests under
+//! surfaces are pinned by the runtime tests in `src/card.rs::tests`
+//! and the integration tests under
 //! `crates/trust/chio-weights/tests/`. The harnesses below cover the
 //! algebraic core that fits within the unwind envelope:
 //! `require_live`, the schema-version pin in `ModelCard::new`, the
@@ -241,7 +241,7 @@ pub fn public_weights_error_urn_is_stable() {
     // Symbolic axis: variant selector. Each value picks one of the
     // owner errors below. Bounded input errors forward the parser code.
     let pick: u8 = kani::any();
-    kani::assume(pick < 15);
+    kani::assume(pick < 14);
 
     let err: WeightsError = match pick {
         0 => WeightsError::Encoding(String::new()),
@@ -276,9 +276,8 @@ pub fn public_weights_error_urn_is_stable() {
         9 => WeightsError::SignerUntrusted,
         10 => WeightsError::InvalidTrustedSigners,
         11 => WeightsError::SchemaUnavailable,
-        12 => WeightsError::LegacyAnchorUnsupported,
-        13 => WeightsError::NotYetValid,
-        14 => WeightsError::Clock(chio_security_types::clock::ClockError::Unavailable),
+        12 => WeightsError::NotYetValid,
+        13 => WeightsError::Clock(chio_security_types::clock::ClockError::Unavailable),
         _ => unreachable!("pick is bounded by kani::assume above"),
     };
 
@@ -286,7 +285,7 @@ pub fn public_weights_error_urn_is_stable() {
 
     // (1) Every URN starts with the registered prefix. The
     // error-code registry pins this; a drift would break audit-log routing.
-    if pick >= 13 {
+    if pick >= 12 {
         assert!(urn.starts_with("urn:chio:error:kernel:clock-"));
     } else {
         assert!(urn.starts_with("urn:chio:error:weights:"));
@@ -303,10 +302,10 @@ pub fn public_weights_error_urn_is_stable() {
         1 => "urn:chio:error:weights:schema-rejected",
         2 => "urn:chio:error:weights:schema-rejected",
         3 => "urn:chio:error:weights:card-expired",
-        4 | 8 | 9 | 10 | 12 => "urn:chio:error:weights:bundle-rejected",
+        4 | 8 | 9 | 10 => "urn:chio:error:weights:bundle-rejected",
         11 => "urn:chio:error:weights:schema-rejected",
-        13 => "urn:chio:error:kernel:clock-not-yet-valid",
-        14 => "urn:chio:error:kernel:clock-unavailable",
+        12 => "urn:chio:error:kernel:clock-not-yet-valid",
+        13 => "urn:chio:error:kernel:clock-unavailable",
         5 => "urn:chio:error:weights:card-mismatch",
         6 => "urn:chio:error:weights:scope-not-subset",
         7 => "urn:chio:error:weights:tool-banned",

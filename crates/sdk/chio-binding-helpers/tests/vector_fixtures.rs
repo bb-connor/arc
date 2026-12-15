@@ -1493,11 +1493,16 @@ fn old_manifest_shape_under_the_current_id_is_refused_structurally() {
         let chio_binding_helpers::Error::Json(detail) = error else {
             panic!("old-shape manifest refused outside the decoder");
         };
-        // The column depends on canonical member order; the field is the contract.
-        let detail = detail.to_string();
-        assert!(
-            detail.starts_with(&format!("{expected} at line 1 column ")),
-            "{detail}"
+        // A shape refusal names the field. Its position depends on the
+        // rendered manifest, so the location comes from the error itself.
+        assert_eq!(detail.classify(), serde_json::error::Category::Data);
+        assert_eq!(
+            detail.to_string(),
+            format!(
+                "{expected} at line {} column {}",
+                detail.line(),
+                detail.column()
+            )
         );
     }
 }

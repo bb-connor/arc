@@ -65,7 +65,7 @@ pub use active_response_artifact::{
 pub use active_response_committed_recovery::DispatchCommittedActiveResponseResume;
 pub use active_response_coordinator::{
     ActiveResponseAdmissionRequest, AutomaticActiveResponsePermit, FreshActiveResponseCommit,
-    FreshActiveResponsePreparation, FreshAutomaticResponsePreparation,
+    FreshActiveResponseFailure, FreshActiveResponsePreparation, FreshAutomaticResponsePreparation,
     GovernedActiveResponseReservation, OriginalActiveResponseAuthority,
     PreparedActiveResponseAdmission,
 };

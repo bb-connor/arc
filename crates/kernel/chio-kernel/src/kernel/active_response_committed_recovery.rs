@@ -25,10 +25,8 @@ use chio_security_types::{
 use std::sync::{Mutex, MutexGuard, TryLockError};
 
 use super::active_response_coordinator::{
-    active_response_denied, build_active_response_execution_request,
-    validate_executable_response_plan_value, ActiveResponseDispatchPermit,
+    active_response_denied, validate_executable_response_plan_value, ActiveResponseDispatchPermit,
     GovernedActiveResponseReservation, PreparedActiveResponseAdmission,
-    VerifiedActiveResponseAdmission,
 };
 use super::active_response_operation_binding::{
     active_response_dispatch_operation_version, build_active_response_operation_anchor,
@@ -537,6 +535,78 @@ impl ChioKernel {
             let live = self.authority_snapshot();
             self.require_definitive_active_response_denial(historical, &live, retained, binding)?;
         }
+        self.close_never_committed_governed_dispatch(
+            installed,
+            response_plan,
+            binding,
+            expected_subject,
+            (
+                admission_operation_id,
+                *admission_operation_version,
+                approval_set_hash,
+            ),
+        )
+    }
+
+    /// Close an expired governed preparation that never committed, without
+    /// its original preparation. A restarted kernel holds no original, so
+    /// expiry is the only waiver. The durable operation authenticates the
+    /// binding by operation id, version and approval set in its place.
+    pub fn terminate_expired_never_committed_governed_active_response(
+        &self,
+        response_plan: &ResponsePlan,
+        binding: &PreparedActiveResponseDispatchBinding,
+    ) -> Result<(), KernelError> {
+        let ResponseDispatchApproval::Governed {
+            admission_operation_id,
+            admission_operation_version,
+            approval_set_hash,
+        } = &binding.approval
+        else {
+            return Err(never_committed_denied(AUTOMATIC_TERMINATION_REFUSAL));
+        };
+        validate_executable_response_plan_value(response_plan)?;
+        let (expected_subject, _) = validate_prepared_binding(response_plan, binding)?;
+        let installed = self.active_response_executor.as_ref().ok_or_else(|| {
+            never_committed_internal("active-response executor authority is not installed")
+        })?;
+        let _dispatch_gate = installed.dispatch_gate.lock().map_err(|_| {
+            never_committed_internal("active-response executor dispatch gate is poisoned")
+        })?;
+        // Commit refuses an expired plan under this gate, so a commit either
+        // finished before this read or can no longer start.
+        if self.read_authority_time()?.get() < response_plan.expires_at_unix_ms {
+            return Err(never_committed_denied(
+                "a governed preparation without its original closes only after plan expiry",
+            ));
+        }
+        self.close_never_committed_governed_dispatch(
+            installed,
+            response_plan,
+            binding,
+            expected_subject,
+            (
+                admission_operation_id,
+                *admission_operation_version,
+                approval_set_hash,
+            ),
+        )
+    }
+
+    /// Run with the executor dispatch gate held. The durable executor store
+    /// must prove the dispatch never committed, before and after termination.
+    fn close_never_committed_governed_dispatch(
+        &self,
+        installed: &super::active_response_executor::InstalledActiveResponseExecutor,
+        response_plan: &ResponsePlan,
+        binding: &PreparedActiveResponseDispatchBinding,
+        expected_subject: KeyId,
+        (admission_operation_id, admission_operation_version, approval_set_hash): (
+            &RecordId,
+            u64,
+            &Digest32,
+        ),
+    ) -> Result<(), KernelError> {
         installed
             .authority
             .ensure_ready()
@@ -567,7 +637,7 @@ impl ChioKernel {
             response_plan,
             binding,
             admission_operation_id,
-            *admission_operation_version,
+            admission_operation_version,
             approval_set_hash,
         )?;
         if installed

@@ -230,7 +230,7 @@ fn make_post_payment_mutation_fixture(
     }));
 
     let agent = make_keypair();
-    let capability = make_capability(
+    let capability = make_pinned_capability(
         &kernel,
         &agent,
         make_scope(vec![make_monetary_grant(

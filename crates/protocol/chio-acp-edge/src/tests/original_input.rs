@@ -65,7 +65,7 @@ fn task_clock_failures_retain_pending_work_and_counters_never_wrap() {
         UnixMillis::new(1_000),
         MonotonicInstant::from_nanos(0),
     )))));
-    let kernel = ChioKernel::new_with_clock(test_kernel_config(), clock.clone());
+    let kernel = ChioKernel::new_with_clock(test_kernel_config(), clock.clone()).test_unwrap();
     let task = edge
         .start_stream_with_request_id("request", "search_stream", json!({}), &execution, &kernel)
         .test_unwrap();

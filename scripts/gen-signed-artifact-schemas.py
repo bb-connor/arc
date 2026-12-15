@@ -469,10 +469,6 @@ PLACEHOLDER_ARRAY_ITEMS: tuple[tuple[str, str], ...] = (
         "/quoteRequest/body/riskPackage/body/scorecard/body/dimensions",
     ),
     (
-        "chio.risk.collateral-position-report.v1",
-        "/consumed_amount_refs",
-    ),
-    (
         "chio.root-policy.v1",
         "/disclosure/tools/crm~1search/result/inline_fields",
     ),
@@ -514,7 +510,6 @@ UNCAPTURED_WRAPPER_IDS: tuple[str, ...] = (
     "chio.fincred.credit-scorecard.v1",
     "chio.fincred.exposure-history.v1",
     "chio.fincred.loss-history.v1",
-    "chio.frost.authorization.v1",
     "chio.policy.activation-receipt.v1",
     "chio.policy.bundle.v1",
     "chio.proof-room.fixture-catalog.v1",
@@ -531,7 +526,6 @@ UNCAPTURED_WRAPPER_IDS: tuple[str, ...] = (
     "chio.response.digest.v1",
     "chio.runtime.attack-simulation-report.v1",
     "chio.runtime.chaos-run-report.v1",
-    "chio.runtime.execution-lease.v1",
     "chio.runtime.revocation-freshness-proof.v1",
     "chio.runtime.sandbox-attestation.v1",
     "chio.runtime.terminal-receipt.v1",

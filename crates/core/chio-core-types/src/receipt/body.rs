@@ -37,6 +37,12 @@ pub const CHIO_RECEIPT_SCHEMA: &str = "chio.receipt.v1";
 pub const CHIO_FINDING_POOL_MUTATION_RECEIPT_SCHEMA: &str =
     "chio.finding.pool-mutation-receipt.v1";
 
+/// `tool_server` of a receipt the kernel itself issues.
+pub const CHIO_KERNEL_TOOL_SERVER: &str = "chio-kernel";
+
+/// `tool_name` of a finding-pool mutation receipt.
+pub const FINDING_POOL_MUTATION_TOOL_NAME: &str = "finding_pool_mutation";
+
 /// A Chio receipt. Signed proof that a tool call was evaluated by the Kernel.
 #[derive(Debug, Clone, Serialize)]
 pub struct ChioReceipt {
@@ -139,7 +145,23 @@ pub struct ChioReceiptBody {
     pub subject: Option<KeyId>,
 }
 
+/// The wrapper schema for a receipt with this `tool_server` and `tool_name`.
+fn wrapper_schema_for(tool_server: &str, tool_name: &str) -> &'static str {
+    if tool_server == CHIO_KERNEL_TOOL_SERVER && tool_name == FINDING_POOL_MUTATION_TOOL_NAME {
+        CHIO_FINDING_POOL_MUTATION_RECEIPT_SCHEMA
+    } else {
+        CHIO_RECEIPT_SCHEMA
+    }
+}
+
 impl ChioReceiptBody {
+    /// The wrapper schema this body is signed under; see
+    /// [`ChioReceipt::wrapper_schema`].
+    #[must_use]
+    pub fn wrapper_schema(&self) -> &'static str {
+        wrapper_schema_for(&self.tool_server, &self.tool_name)
+    }
+
     /// Derive v1 receipt semantics for this signing body.
     #[must_use]
     pub fn semantic_fields(&self) -> ReceiptSemanticFields {
@@ -284,11 +306,12 @@ impl ChioReceipt {
     /// The caller supplies the verified capability subject before signing.
     /// Check the requested key id before the operation and verify the atomic
     /// result against that same key, including across signer rotation.
+    ///
+    /// The body is signed under [`ChioReceiptBody::wrapper_schema`], the same
+    /// selection [`Self::wrapper_schema`] gives the verifier. A signer whose
+    /// role does not own that schema refuses.
     pub fn sign(body: ChioReceiptBody, signer: &dyn Signer) -> Result<Self> {
-        Self::sign_under(CHIO_RECEIPT_SCHEMA, body, signer)
-    }
-
-    fn sign_under(schema: &str, body: ChioReceiptBody, signer: &dyn Signer) -> Result<Self> {
+        let schema = body.wrapper_schema();
         let selected = signer.public_key()?;
         if selected.id() != body.signer {
             return Err(Error::SignerKeyMismatch);
@@ -296,8 +319,7 @@ impl ChioReceipt {
         let body = prepare_receipt_body_for_signing(body)?;
         let signing_body = ChioReceiptSigningBody::from(&body);
         let canonical = CanonicalBytes::from_serializable(&signing_body)?;
-        let outcome =
-            sign_wrapped_for_embedded_key(&selected, signer, schema, &canonical)?;
+        let outcome = sign_wrapped_for_embedded_key(&selected, signer, schema, &canonical)?;
         Ok(Self::from_signed_body(body, outcome.signature))
     }
 
@@ -328,17 +350,14 @@ impl ChioReceipt {
         Self::sign(body, signer)
     }
 
-    /// Sign a finding-pool mutation receipt under
-    /// [`CHIO_FINDING_POOL_MUTATION_RECEIPT_SCHEMA`], with the same
-    /// content-hash check as [`Self::sign_with_handle`]. A signer for any
-    /// role other than `FindingPool` refuses the schema.
-    pub fn sign_finding_pool_mutation_with_handle(
-        body: ChioReceiptBody,
-        signer: &dyn Signer,
-        handle: ReceiptSigningHandle,
-    ) -> Result<Self> {
-        handle.ensure_body_matches(&body)?;
-        Self::sign_under(CHIO_FINDING_POOL_MUTATION_RECEIPT_SCHEMA, body, signer)
+    /// The wrapper schema this receipt is signed under. A kernel-issued
+    /// finding-pool mutation receipt uses
+    /// [`CHIO_FINDING_POOL_MUTATION_RECEIPT_SCHEMA`]; every other receipt uses
+    /// [`CHIO_RECEIPT_SCHEMA`]. The signing domain binds the schema, so a body
+    /// relabelled to pick another schema does not verify.
+    #[must_use]
+    pub fn wrapper_schema(&self) -> &'static str {
+        wrapper_schema_for(&self.tool_server, &self.tool_name)
     }
 
     /// Extract the body for re-verification.
@@ -372,6 +391,20 @@ impl ChioReceipt {
     /// Verify under a key independently resolved for the Receipt role.
     /// Recompute the id from the stored body without binding another nonce.
     pub fn verify_signature(&self, pinned: &PublicKey) -> Result<bool> {
+        self.verify_signature_under(CHIO_RECEIPT_SCHEMA, pinned)
+    }
+
+    /// Verify under the wrapper schema this receipt was signed with:
+    /// [`CHIO_RECEIPT_SCHEMA`] or [`CHIO_FINDING_POOL_MUTATION_RECEIPT_SCHEMA`].
+    /// The caller resolves `pinned` for that schema's role. Any other schema
+    /// refuses.
+    pub fn verify_signature_under(&self, schema: &str, pinned: &PublicKey) -> Result<bool> {
+        if schema != CHIO_RECEIPT_SCHEMA && schema != CHIO_FINDING_POOL_MUTATION_RECEIPT_SCHEMA {
+            return Err(Error::RoleRefusedSchema {
+                role: crate::registered_wrapper_schema_role(schema)
+                    .unwrap_or(crate::crypto::AuthorityRole::Receipt),
+            });
+        }
         if self.signer != pinned.id() {
             return Err(Error::SignerKeyMismatch);
         }
@@ -385,7 +418,7 @@ impl ChioReceipt {
         let signing_body = ChioReceiptSigningBody::from(&body);
         wrapped_verdict(verify_wrapped(
             pinned,
-            CHIO_RECEIPT_SCHEMA,
+            schema,
             &signing_body,
             &self.signature,
         ))
