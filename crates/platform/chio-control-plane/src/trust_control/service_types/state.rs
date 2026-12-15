@@ -37,6 +37,10 @@ pub(crate) struct TrustServiceState {
     /// startup. Verifiers read its key here instead of reloading the seed.
     pub(crate) trust_service_attestation:
         Option<Arc<crate::trust_control::attestation_import_signers::TrustServiceAttestation>>,
+    /// Subject signers from `config.trusted_passport_verifier_policy_keys_file`,
+    /// loaded once at startup. `None` refuses every registry verifier policy.
+    pub(crate) trusted_passport_verifier_policy_keys:
+        Option<Arc<chio_core::crypto::DisjointRoleKeys>>,
     /// The single receipt store for `config.receipt_db_path`, opened before
     /// serving. Handlers share it and its one writer instead of opening a store
     /// (and seeding a writer) per request.
@@ -249,6 +253,20 @@ impl TrustServiceState {
         &self,
     ) -> Option<&crate::trust_control::attestation_import_signers::TrustServiceAttestation> {
         self.trust_service_attestation.as_deref()
+    /// The one resolver for registry passport verifier policy signers. The
+    /// set is shared, so a registry write lane can carry it. No pinned set
+    /// refuses with the named unconfigured error.
+    pub(crate) fn passport_verifier_policy_keys(
+        &self,
+    ) -> Result<Arc<chio_core::crypto::DisjointRoleKeys>, CliError> {
+        self.trusted_passport_verifier_policy_keys
+            .clone()
+            .ok_or_else(|| {
+                CliError::cli_other_error(
+                    crate::passport_verifier::PASSPORT_VERIFIER_POLICY_SIGNERS_UNCONFIGURED
+                        .to_string(),
+                )
+            })
     }
 
     pub(crate) fn optional_budget_store(&self) -> Result<Option<SqliteBudgetStore>, &'static str> {

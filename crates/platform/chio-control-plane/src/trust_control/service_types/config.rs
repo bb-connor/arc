@@ -119,6 +119,11 @@ pub struct TrustServiceConfig {
     pub trust_service_attestation_seed_path: Option<PathBuf>,
     pub scim_lifecycle_file: Option<PathBuf>,
     pub verifier_policies_file: Option<PathBuf>,
+    /// Pinned Subject keys (pk1) of registry verifier policy signers, read by
+    /// [`crate::load_pinned_key_file`] once at startup. `None` refuses every
+    /// registry verifier policy that is stored or applied; an unreadable,
+    /// malformed or empty file refuses to start.
+    pub trusted_passport_verifier_policy_keys_file: Option<PathBuf>,
     pub verifier_challenge_db_path: Option<PathBuf>,
     pub passport_statuses_file: Option<PathBuf>,
     /// Revocation partner registry. Every passport door re-reads it, and the
@@ -552,6 +557,7 @@ mod service_config_tests {
             passport_statuses_file: None,
             revocation_partners_file: None,
             trusted_partner_issuers_file: None,
+            trusted_passport_verifier_policy_keys_file: None,
             passport_issuance_offers_file: None,
             certification_registry_file: None,
             certification_discovery_file: None,

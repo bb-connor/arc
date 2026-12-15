@@ -18,6 +18,7 @@ use super::{
 use crate::passport_revocation::{passport_revocation_oracle_path, revoke_passport_status};
 use crate::passport_verifier::test_fixtures::passport_from_issuers;
 use crate::passport_verifier::PassportStatusRegistry;
+use crate::passport_verifier::test_fixtures::fixture_issuer_keys;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 type Fallible<T> = Result<T, Box<dyn std::error::Error>>;
@@ -168,7 +169,12 @@ fn revoked_passport() -> Fallible<Revoked> {
     let feed = feed()?;
     let passport = passport_from_issuers(3, &[4, 5], ISSUED_AT)?;
     let record = PassportStatusRegistry::update(&feed.registry, |registry| {
-        registry.publish(&passport, ISSUED_AT, PassportStatusDistribution::default())
+        registry.publish(
+            &passport,
+            ISSUED_AT,
+            PassportStatusDistribution::default(),
+            &fixture_issuer_keys(),
+        )
     })?;
     let record = revoke_passport_status(
         &feed.registry,

@@ -636,7 +636,7 @@ pub(crate) fn load_certification_discovery_network_for_admin(
 /// Resolves the challenge policy, reading a referenced policy from the
 /// registry file as it is now. One call reads the file once.
 pub(crate) fn resolve_verifier_policy_for_challenge(
-    registry_path: Option<&Path>,
+    state: &TrustServiceState,
     challenge: &PassportPresentationChallenge,
     now: u64,
 ) -> Result<(Option<PassportVerifierPolicy>, Option<String>), CliError> {
@@ -646,13 +646,14 @@ pub(crate) fn resolve_verifier_policy_for_challenge(
     let Some(reference) = challenge.policy_ref.as_ref() else {
         return Ok((None, None));
     };
-    let Some(registry_path) = registry_path else {
+    let Some(registry_path) = state.config.verifier_policies_file.as_deref() else {
         return Err(CliError::cli_other_error(
             "verifier policy reference requires a configured verifier policy registry".to_string(),
         ));
     };
+    let trusted = state.passport_verifier_policy_keys()?;
     let registry = VerifierPolicyRegistry::load(registry_path)?;
-    let document = registry.active_policy(&reference.policy_id, now)?;
+    let document = registry.active_policy(&reference.policy_id, now, trusted.as_ref())?;
     if document.body.verifier != challenge.verifier {
         return Err(CliError::cli_other_error(format!(
             "verifier policy `{}` is bound to verifier `{}` but challenge expects `{}`",
@@ -710,12 +711,13 @@ pub(crate) fn resolve_passport_lifecycle_for_service(
     config: &TrustServiceConfig,
     passport: &AgentPassport,
     at: u64,
+    keys: &dyn chio_core::crypto::RoleKeyResolver,
 ) -> Result<Option<PassportLifecycleResolution>, CliError> {
     let Some(_) = config.passport_statuses_file.as_deref() else {
         return Ok(None);
     };
     let (path, registry) = load_passport_status_registry_for_admin(config)?;
-    let mut lifecycle = registry.resolve_for_passport(passport, at)?;
+    let mut lifecycle = registry.resolve_for_passport(passport, at, keys)?;
     lifecycle.source = Some("registry:trust-control".to_string());
     crate::passport_revocation::check_presented_passport_revocation(&path, &lifecycle, passport)?;
     Ok(Some(lifecycle))
@@ -743,13 +745,16 @@ pub(crate) fn portable_passport_status_reference_for_service(
     config: &TrustServiceConfig,
     passport: &AgentPassport,
     at: u64,
+    keys: &dyn chio_core::crypto::RoleKeyResolver,
 ) -> Result<Option<chio_credentials::Oid4vciChioPassportStatusReference>, CliError> {
     let Some(_) = config.passport_statuses_file.as_deref() else {
         return Ok(None);
     };
     let (path, registry) = load_passport_status_registry_for_admin(config)?;
-    crate::passport_revocation::portable_passport_status_reference(&path, &registry, passport, at)
-        .map(Some)
+    crate::passport_revocation::portable_passport_status_reference(
+        &path, &registry, passport, at, keys,
+    )
+    .map(Some)
 }
 
 pub(crate) fn passport_presentation_transport_for_service(
@@ -1540,6 +1545,7 @@ mod config_and_public_tests {
             passport_statuses_file: None,
             revocation_partners_file: None,
             trusted_partner_issuers_file: None,
+            trusted_passport_verifier_policy_keys_file: None,
             passport_issuance_offers_file: None,
             certification_registry_file: None,
             certification_discovery_file: None,

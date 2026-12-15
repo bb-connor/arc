@@ -134,6 +134,7 @@ pub(super) fn state_with(config: TrustServiceConfig, clock: Arc<dyn Clock>) -> T
         trusted_partner_issuer_keys: Default::default(),
         runtime_attestation_import_keys: None,
         trust_service_attestation: None,
+        trusted_passport_verifier_policy_keys: None,
         receipt_store: None,
         receipt_query_snapshots: None,
         receipt_query_lane: Arc::new(tokio::sync::Semaphore::new(4)),
@@ -197,6 +198,7 @@ pub(super) fn config_with(
         passport_statuses_file: None,
         revocation_partners_file: None,
         trusted_partner_issuers_file: None,
+        trusted_passport_verifier_policy_keys_file: None,
         passport_issuance_offers_file: None,
         certification_registry_file: None,
         certification_discovery_file: None,
@@ -418,6 +420,35 @@ async fn public_direct_post_refuses_untrusted_issuer_before_any_fetch() {
         0,
         "the handler must not fetch an untrusted issuer's JWKS"
     );
+}
+
+#[tokio::test]
+async fn oid4vp_request_creation_is_refused_without_an_exempt_jws_signer() {
+    let dir = tempfile::tempdir().test_unwrap();
+    let config = config_with(
+        "https://verifier.example",
+        &dir.path().join("authority.seed"),
+        &dir.path().join("verifier.sqlite3"),
+    );
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        AUTHORIZATION,
+        axum::http::HeaderValue::from_static("Bearer token"),
+    );
+    let response = handle_create_oid4vp_request(
+        State(state_with(config, Arc::new(FixedClock::new(BASE_UNIX_SECS)))),
+        headers,
+        axum::Json(CreateOid4vpRequest {
+            disclosure_claims: Vec::new(),
+            issuer_allowlist: Vec::new(),
+            ttl_seconds: Some(300),
+            identity_assertion: None,
+        }),
+    )
+    .await;
+    let (status, body) = response_parts(response).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    assert!(body.contains(OID4VP_REQUEST_SIGNER_UNAVAILABLE), "{body}");
 }
 
 #[tokio::test]

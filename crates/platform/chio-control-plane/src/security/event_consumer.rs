@@ -22,8 +22,7 @@ use chio_kernel::{
     ActiveResponseExecutionOutcome, ActiveResponseExecutorAuthorityIdentity,
     ActiveResponseFindingAuthority, ActiveResponseFindingAuthorityError,
     ActiveResponseSubmissionProof, AuthoritativeCorrelatedFindingEvidence, ChioKernel,
-    DispatchCommittedActiveResponseResume, KernelError, PreDispatchActiveResponseReconstruction,
-    PreparedActiveResponseAdmission,
+    DispatchCommittedActiveResponseResume, KernelError, PreparedActiveResponseAdmission,
 };
 use chio_quarantine::{
     build_response_plan, opaque_admission_artifact, ApprovalCoordinatorError, CorrelationOutcome,
@@ -109,14 +108,12 @@ pub use reservation::{
 
 mod coordinator;
 use coordinator::map_approval_coordinator_error;
-#[cfg(test)]
-use coordinator::KernelActiveResponseApprovalVerifier;
 pub use coordinator::KernelAttestedFindingResponseCoordinator;
 #[cfg(test)]
 pub(crate) use coordinator::PreparedAttestedFindingResponse;
 pub(crate) use coordinator::{
-    AttestedFindingDispatchCommittedResume, AttestedFindingPreDispatchReconstruction,
-    AttestedFindingResponseCompletionProof, AttestedFindingResponseCoordinator,
+    AttestedFindingDispatchCommittedResume, AttestedFindingResponseCompletionProof,
+    AttestedFindingResponseCoordinator,
 };
 
 mod recovery;

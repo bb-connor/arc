@@ -150,27 +150,8 @@ fn exercise_foreign_revoked_termination(governed: bool) {
     );
     match &prepared {
         chio_kernel::PreparedActiveResponseAdmission::Automatic(_) => {
-            // A fresh automatic preparation has a fresh authorization timestamp
-            // and dispatch ID. Reconstruct the exact retained original instead.
-            // This fixture's dispatch observer deliberately accepts governed
-            // execution only; durable fence rows are checked above and below.
-            let reconstructed = fixture
-                .runtime
-                .kernel
-                .reconstruct_pre_dispatch_active_response_admission(request, &binding)
-                .test_unwrap();
-            let chio_kernel::PreDispatchActiveResponseReconstruction::Prepared(retry) =
-                reconstructed
-            else {
-                panic!("the exact original automatic preparation was not retained");
-            };
-            assert_eq!(*retry, prepared);
-            assert_eq!(
-                retry
-                    .durable_dispatch_binding(request.response_plan())
-                    .test_unwrap(),
-                binding
-            );
+            // A preparation is never rebuilt from retained state. The durable
+            // fence rows are checked above and below.
             assert_unchanged(&fixture, &prepared, &before);
         }
         chio_kernel::PreparedActiveResponseAdmission::Governed(_) => {

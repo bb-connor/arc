@@ -672,6 +672,12 @@ async fn assert_admitted(response: Response) {
 
 /// A door whose partner has revoked `passport` by passport id, mirrored and
 /// fresh at [`NOW_MS`].
+/// The Capability pin a passport the door's authority issued verifies under.
+fn door_issuer_keys(door: &Door) -> DisjointRoleKeys {
+    DisjointRoleKeys::from_pins([(AuthorityRole::Capability, door.authority.public_key())])
+        .test_unwrap()
+}
+
 fn door_with_revoked_passport() -> (Door, AgentPassport) {
     let door = Door::new(0);
     let passport = door.passport(&[&door.authority]);
@@ -1051,7 +1057,12 @@ async fn a_locally_revoked_oid4vp_passport_during_the_partner_sync_is_refused() 
     door.sync.publish(PARTNER, door.feed.publish(NOW_MS));
     let passport = door.passport(&[&door.authority]);
     let record = PassportStatusRegistry::update(&statuses, |registry| {
-        registry.publish(&passport, BASE_UNIX_SECS - 60, Default::default())
+        registry.publish(
+            &passport,
+            BASE_UNIX_SECS - 60,
+            Default::default(),
+            &door_issuer_keys(&door),
+        )
     })
     .test_unwrap();
     let passport_id = record.passport_id.clone();

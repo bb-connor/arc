@@ -72,6 +72,7 @@ fn metrics_state(service_token: &str) -> TrustServiceState {
         passport_statuses_file: None,
         revocation_partners_file: None,
         trusted_partner_issuers_file: None,
+        trusted_passport_verifier_policy_keys_file: None,
         passport_issuance_offers_file: None,
         certification_registry_file: None,
         certification_discovery_file: None,
@@ -102,6 +103,7 @@ fn metrics_state(service_token: &str) -> TrustServiceState {
         trusted_partner_issuer_keys: Default::default(),
         runtime_attestation_import_keys: None,
         trust_service_attestation: None,
+        trusted_passport_verifier_policy_keys: None,
         receipt_store: None,
         receipt_query_snapshots: None,
         receipt_query_lane: Arc::new(tokio::sync::Semaphore::new(4)),
@@ -224,6 +226,20 @@ async fn retained_hold_route_requires_service_auth_and_the_current_owner(
         }
     }
     Ok(())
+}
+
+/// No pinned verifier policy signer set refuses every registry verifier
+/// policy with the named unconfigured error.
+#[test]
+fn verifier_policy_signers_unconfigured_refuse_with_the_named_error() {
+    let state = metrics_state("service-secret");
+    let error = state.passport_verifier_policy_keys().test_unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains(crate::passport_verifier::PASSPORT_VERIFIER_POLICY_SIGNERS_UNCONFIGURED),
+        "{error}"
+    );
 }
 
 /// The /metrics route shares the trust-control listener and must fail closed.

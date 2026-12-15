@@ -130,14 +130,6 @@ impl AttestedFindingResponseCoordinator for ExecutingResponseCoordinator {
         Ok(AttestedFindingDispatchCommittedResume::NotDispatchCommitted)
     }
 
-    fn reconstruct_pre_dispatch(
-        &self,
-        _: &ReservedAttestedFindingResponsePlan,
-        _: AttestedFindingAdmissionArtifacts,
-        _: &PreparedActiveResponseDispatchBinding,
-    ) -> PortResult<AttestedFindingPreDispatchReconstruction> {
-        Err(PortError::integrity_failure())
-    }
 
     fn terminate_never_committed(
         &self,
