@@ -7,10 +7,11 @@
   "required": [
     "batch_end_seq",
     "batch_start_seq",
+    "checkpoint_seq",
     "issued_at",
-    "kernel_key",
     "merkle_root",
     "schema",
+    "signer",
     "tree_size"
   ],
   "properties": {
@@ -29,22 +30,16 @@
     "issued_at": {
       "type": "integer"
     },
-    "kernel_key": {
-      "type": "string"
-    },
     "merkle_root": {
       "type": "string"
     },
     "previous_checkpoint_sha256": {
-      "type": [
-        "null",
-        "string"
-      ]
+      "type": "string"
     },
     "schema": {
       "const": "chio.checkpoint_statement.v1"
     },
-    "smuggled": {
+    "signer": {
       "type": "string"
     },
     "tree_size": {

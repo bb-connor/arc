@@ -6,11 +6,12 @@ pub(super) fn make_chain_bound_plain_capability(
     subject: PublicKey,
     scope: ChioScope,
     delegation_chain: Vec<DelegationLink>,
+    delegators: &[PublicKey],
 ) -> CapabilityToken {
     let issued_at = current_unix_timestamp();
     let snapshot = kernel.authority_snapshot();
     let issuer = snapshot.authorities().capability();
-    CapabilityToken::sign(
+    CapabilityToken::sign_with_keys(
         CapabilityTokenBody {
             id: id.to_string(),
             issuer: issuer.public_key().unwrap().id(),
@@ -21,6 +22,7 @@ pub(super) fn make_chain_bound_plain_capability(
             delegation_chain,
             aggregate_invocation_budget: None,
         },
+        chio_core_types::crypto::KeySet::from_untrusted_keys(delegators.iter().cloned()).unwrap(),
         issuer,
     )
     .unwrap()

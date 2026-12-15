@@ -234,9 +234,10 @@ fn chio_runtime_release_failure_surfaces_cleanup_failure_on_pending_approval() {
             approval_budget_epoch: 7,
             cumulative_approval_root_binding: None,
         });
+    set_capability_trust_root_for_scope(&kernel, &body.scope);
     request.capability =
         CapabilityToken::sign(body, kernel.authority_snapshot().authorities().capability())
-        .expect("cumulative capability must sign");
+            .expect("cumulative capability must sign");
     request.governed_intent = Some(GovernedTransactionIntent {
         id: "cumulative-approval-release-intent".to_owned(),
         server_id: request.server_id.clone(),
@@ -331,9 +332,10 @@ fn nested_runtime_release_failure_denies_pending_approval() {
             approval_budget_epoch: 7,
             cumulative_approval_root_binding: None,
         });
+    set_capability_trust_root_for_scope(&kernel, &body.scope);
     request.capability =
         CapabilityToken::sign(body, kernel.authority_snapshot().authorities().capability())
-        .expect("cumulative capability must sign");
+            .expect("cumulative capability must sign");
     request.governed_intent = Some(GovernedTransactionIntent {
         id: "cumulative-approval-nested-release-intent".to_owned(),
         server_id: request.server_id.clone(),
@@ -365,6 +367,12 @@ fn nested_runtime_release_failure_denies_pending_approval() {
     let session_id = kernel
         .open_session(request.agent_id.clone(), vec![request.capability.clone()])
         .expect("nested session should open");
+    kernel
+        .set_session_auth_context(
+            &session_id,
+            oauth_auth_with_enterprise_tenant("session-tenant"),
+        )
+        .expect("nested session should activate");
     kernel
         .activate_session(&session_id)
         .expect("nested session should activate");
@@ -427,7 +435,7 @@ fn exhausted_grant_receipt_retains_failed_runtime_release_evidence(
     let mut grant = make_grant("runtime-release-srv", "read");
     grant.max_invocations = Some(0);
     let agent = make_keypair();
-    let capability = make_capability(&kernel, &agent, make_scope(vec![grant]), 300);
+    let capability = make_pinned_capability(&kernel, &agent, make_scope(vec![grant]), 300);
     let response = kernel.evaluate_tool_call_blocking(&make_request_with_arguments(
         "req-exhausted-runtime-release-failure",
         &capability,

@@ -15,9 +15,7 @@ fn non_durable_monetary_kernel_denies_before_ambiguous_dispatch() {
     }));
     let agent_kp = Keypair::generate();
     let grant = make_monetary_grant("broken", "drop_stream", 100, 1000, "USD");
-    let cap = kernel
-        .issue_capability(&agent_kp.public_key(), make_scope(vec![grant]), 3600)
-        .unwrap();
+    let cap = make_pinned_capability(&kernel, &agent_kp, make_scope(vec![grant]), 3600);
 
     let response = kernel
         .evaluate_tool_call_blocking(&ToolCallRequest {
@@ -162,7 +160,7 @@ fn non_durable_tool_keeps_its_signed_receipt_when_the_post_dispatch_clock_sample
         }));
         let agent_kp = Keypair::generate();
         let grant = make_monetary_grant("cost-srv", "compute", 100, 1000, "USD");
-        let cap = kernel.issue_capability(&agent_kp.public_key(), make_scope(vec![grant]), 3600)?;
+        let cap = make_pinned_capability(&kernel, &agent_kp, make_scope(vec![grant]), 3600);
         let request = make_request("req-post-dispatch-clock", &cap, "compute", "cost-srv");
         let response = if nested {
             let session = kernel.open_session(request.agent_id.clone(), Vec::new())?;
@@ -227,7 +225,7 @@ fn non_durable_stream_refuses_an_unmeasured_duration_after_dispatch(
         let agent = make_keypair();
         let mut grant = make_grant("cost-srv", "compute");
         grant.max_invocations = Some(1);
-        let cap = make_capability(&kernel, &agent, make_scope(vec![grant]), 300);
+        let cap = make_pinned_capability(&kernel, &agent, make_scope(vec![grant]), 300);
         let request = make_request("unmeasured-stream", &cap, "compute", "cost-srv");
         let response = if nested {
             let session = kernel.open_session(request.agent_id.clone(), Vec::new())?;

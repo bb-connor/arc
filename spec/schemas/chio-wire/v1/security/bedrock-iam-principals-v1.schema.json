@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://chio.world/schemas/chio-wire/v1/security/bedrock-iam-principals-v1.schema.json",
+  "title": "Chio signed Bedrock IAM principals v1",
+  "description": "config/iam_principals.json: a SignedExportEnvelope over IamPrincipalsConfig under chio.bedrock.iam-principals.v1, signed by an OperatorConfig key the host pins.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["body", "signer", "signature"],
+  "properties": {
+    "body": { "$ref": "bedrock-iam-principals-body-v1.schema.json" },
+    "signer": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "signature": { "type": "string", "minLength": 6175, "maxLength": 6175, "pattern": "^sig1\\.[A-Za-z0-9_-]*[AQgw]$" }
+  }
+}

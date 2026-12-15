@@ -7,6 +7,12 @@ fn inbound_authority_session_preserves_the_signed_proof() {
     let session_id = kernel
         .open_session(agent.public_key().id().to_hex(), vec![capability.clone()])
         .unwrap();
+    kernel
+        .set_session_auth_context(
+            &session_id,
+            oauth_auth_with_enterprise_tenant("session-tenant"),
+        )
+        .unwrap();
     kernel.activate_session(&session_id).unwrap();
     let arguments = serde_json::json!({"document": "notes"});
     let proof = make_dpop_proof(
@@ -47,6 +53,12 @@ fn inbound_authority_nested_equal_proofs_coalesce_and_conflicts_refuse() {
         let session = kernel
             .open_session(subject.clone(), vec![cap.clone()])
             .unwrap();
+        kernel
+            .set_session_auth_context(
+                &session,
+                oauth_auth_with_enterprise_tenant("session-tenant"),
+            )
+            .unwrap();
         kernel.activate_session(&session).unwrap();
         let arguments = serde_json::json!({"document":"notes"});
         let proof = make_dpop_proof(
@@ -63,7 +75,7 @@ fn inbound_authority_nested_equal_proofs_coalesce_and_conflicts_refuse() {
             "proof-srv",
             "read",
             &arguments,
-            "nested-conflict",
+            "nested-conflicting",
         );
         let operation: ToolCallOperation = serde_json::from_value(serde_json::json!({
             "capability":cap,"server_id":"proof-srv","tool_name":"read","arguments":arguments,"dpop_proof":proof

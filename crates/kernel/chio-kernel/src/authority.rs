@@ -778,8 +778,9 @@ pub(crate) mod tests {
         )
     }
 
-    // Exercise response admission independently of local issuance, which
-    // already refuses empty and reversed validity intervals before signing.
+    // Local issuance refuses empty and reversed validity intervals before
+    // signing. Re-sign one directly: the signature is genuine, so only the
+    // signed-window check refuses it.
     fn resign_with_invalid_expiry(
         token: &mut CapabilityToken,
         expires_at: u64,
