@@ -19,7 +19,7 @@ chio-runtime-core = { workspace = true }
 chio-core = { workspace = true }
 chio-core-types = { workspace = true }
 chio-federation = { workspace = true }
-chio-kernel = { workspace = true, features = ["test-support"] }
+chio-kernel = { workspace = true }
 chio-security-types = { workspace = true }
 chio-store-sqlite = { workspace = true }
 serde = { workspace = true }

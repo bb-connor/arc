@@ -1,5 +1,5 @@
 use super::*;
-use chio_kernel::admission_operation::{
+use crate::admission_operation::{
     AdmissionDigest, AdmissionIdentifier, AdmissionOperationBindingInputV1, AdmissionOperationKind,
     AdmissionParticipantRequirements, AdmissionRequestBindingV1, AuthenticatedRequestNamespace,
     SideEffectClass,
@@ -168,5 +168,39 @@ fn invalid_lease_stops_before_readback() -> StoreResult<()> {
     );
     assert_eq!(result, Err(AdmissionOperationStoreError::Fenced));
     assert!(!consulted);
+    Ok(())
+}
+
+/// Every binding was reserved by an earlier process.
+struct ReservedBeforeRestart;
+
+impl FenceStore for ReservedBeforeRestart {
+    fn reserve(&self, _: &AdmissionOperationBindingV1) -> StoreResult<()> {
+        Err(AdmissionOperationStoreError::Fenced)
+    }
+}
+
+#[test]
+fn a_binding_reserved_before_a_restart_stays_fenced() -> StoreResult<()> {
+    let custody = Arc::new(InProcessToolCustody::new(Arc::new(ReservedBeforeRestart)));
+    let binding = binding()?;
+    assert_eq!(
+        custody.lookup(&binding).map(|_| ()),
+        Err(AdmissionOperationStoreError::Fenced)
+    );
+    let origins = RetainedToolOrigins::new(custody);
+    for usage in [
+        AdmissionAuthorityUse::Fresh,
+        AdmissionAuthorityUse::Historical,
+    ] {
+        assert_eq!(
+            OriginalAdmissionAuthorities::resolve(&origins, &binding, usage).map(|_| ()),
+            Err(AdmissionOperationStoreError::Fenced)
+        );
+        assert_eq!(
+            OriginalToolRecoveries::resolve(&origins, &binding, usage).map(|_| ()),
+            Err(AdmissionOperationStoreError::Fenced)
+        );
+    }
     Ok(())
 }
