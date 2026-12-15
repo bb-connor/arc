@@ -35,7 +35,7 @@ rules:
     forbidden_patterns:
       - "eval\\("
     require_balance: true
-    max_imbalance_ratio: 3.0
+    max_imbalance_ratio_millis: 3000
   shell_commands:
     enabled: true
     forbidden_patterns:

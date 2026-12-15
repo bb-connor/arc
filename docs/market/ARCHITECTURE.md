@@ -1069,23 +1069,6 @@ Finding-scoped profile would recreate a hash cycle and is invalid in v1.
    an existing destination do not consume another slot. A broader profile
    needs a globally committed replay-safe batched allocation and may not
    truncate victims.
-9. The seller may publish a fully admitted pheromone hint. Indicator JSON alone is
-   not a deposit: its subject/namespace, listing scope, signer/passport,
-   severity, confidence, decay, nonce, subject-class policy, and cost must
-   verify, and a buyer always re-resolves the current admission before buying.
-
-The hint convention fixes subject `finding_listing_hint`, namespace
-`dev.chio.cognition-market`, severity `medium`, confidence `0.75`, a 3,600
-second half-life, evaporation floor `0.01`, one configured treaty, and a
-non-empty nonce. Its strict indicator binds the Finding id, listing id,
-current signed listing-envelope digest, current admission-envelope digest,
-and `finding:<finding_id>` capability scope. Receiver policy requires the
-exact non-destructive `SubjectClassPolicy`, a signed passport/deposit, real
-scarcity and replay admission, and an observation-cost commitment in the
-protocol unit below the configured cap. A positive deposit remains a
-discovery hint: the buyer re-verifies the current namespace-owned listing,
-pricing signature, and full venue admission bundle, and the hint grants no
-purchase authority.
 
 ### F2. Discover and verify (buyer, pre-purchase, no payment yet)
 

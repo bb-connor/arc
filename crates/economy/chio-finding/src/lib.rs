@@ -153,10 +153,10 @@ pub use key_revocation::{
 };
 pub use profile::{
     compute_profile_id, finding_checkpoint_log_id, verify_signed_profile,
-    FindingAuthorityKeyPolicy, FindingBbsIssuerPolicy, FindingChallengeVerifierProfile,
-    FindingCheckpointLogPolicy, FindingPredicate, FindingReceiptRole, FindingReceiptSignerRole,
-    FindingResourceCaps, SignedFindingChallengeVerifierProfile,
-    FINDING_CHALLENGE_VERIFIER_PROFILE_SCHEMA_V1, FINDING_PREDICATE_ENGINE_CHIO_REPLAY_V1,
+    FindingAuthorityKeyPolicy, FindingChallengeVerifierProfile, FindingCheckpointLogPolicy,
+    FindingPredicate, FindingReceiptRole, FindingReceiptSignerRole, FindingResourceCaps,
+    SignedFindingChallengeVerifierProfile, FINDING_CHALLENGE_VERIFIER_PROFILE_SCHEMA_V1,
+    FINDING_PREDICATE_ENGINE_CHIO_REPLAY_V1,
 };
 pub use purchase_context::{
     decode_purchase_context_b64, parse_purchase_context, FindingPurchaseContext,
@@ -194,9 +194,9 @@ pub use status::{
     FindingStatusInclusionProofInput, FindingStatusNonInclusionProofInput,
     FindingStatusOperatorAuthorization, FindingStatusOperatorRole, FindingStatusProofInput,
     FindingStatusValue, SignedFindingStatusEpoch, FINDING_STATUS_EPOCH_SCHEMA_V1,
-    FINDING_STATUS_OPERATOR_AUTHORIZATION_SCHEMA_V1, FINDING_STATUS_PROOF_INPUT_SCHEMA_V1,
-    MAX_FINDING_STATUS_ANCHOR_REFS, MAX_FINDING_STATUS_ENCODED_BYTES,
-    MAX_FINDING_STATUS_EPOCH_BYTES, MAX_FINDING_STATUS_PROOF_BYTES,
+    FINDING_STATUS_PROOF_INPUT_SCHEMA_V1, MAX_FINDING_STATUS_ANCHOR_REFS,
+    MAX_FINDING_STATUS_ENCODED_BYTES, MAX_FINDING_STATUS_EPOCH_BYTES,
+    MAX_FINDING_STATUS_PROOF_BYTES,
 };
 pub use status_admission::{
     decide_finding_status, FindingStatusAdmissionError, FindingStatusAdmissionRequest,

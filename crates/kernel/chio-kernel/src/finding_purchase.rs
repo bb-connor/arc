@@ -256,14 +256,6 @@ pub enum FindingPoolFunding {
     },
 }
 
-/// A lookup grants no mutation authority. Only the pending case carries
-/// the frozen inputs needed to settle under a renewed original authority.
-pub(crate) enum FindingPoolDelivery<T> {
-    NonPool,
-    Exact,
-    Pending(T),
-}
-
 /// Injected purchase-context verification for marked reveals.
 ///
 /// Every error denies before a nonce, budget, payment authorization, or

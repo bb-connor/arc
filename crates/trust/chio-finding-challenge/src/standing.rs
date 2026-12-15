@@ -225,9 +225,12 @@ fn authenticate_bid_and_reservation(
     {
         return Err(FindingChallengeInadmissible::StandingSettlementNotEstablished);
     }
+    // The reservation is a FindingPool statement, so it verifies under the
+    // profile's reservation signer, never under the Subject purchase-record
+    // key (w4-trust section 4, S-3).
     let reservation = VerifiedReservationReceipt::from_signed(
         standing.reservation_receipt,
-        &context.purchase_authority.key,
+        &context.profile.reservation_authority.key,
         context.keys,
     )
     .map_err(|_| FindingChallengeInadmissible::StandingSettlementNotEstablished)?;

@@ -49,10 +49,11 @@ External deployment, non-testnet custody, and non-testnet promotion remain
   OpenTimestamps and Solana memo secondary evidence, `did:chio` discovery, and
   fail-closed proof bundles that reject undeclared or digest-mismatched
   secondary lanes
-- one bounded `chio-settle` runtime over escrow dispatch, anchored or
-  dual-sign release, timeout refund, bond lifecycle observation, and explicit
-  finality or reorg recovery projection, plus one generated end-to-end
-  evidence package for FX-backed dual-sign execution and recovery posture
+- one bounded `chio-settle` runtime over escrow dispatch, a single release
+  under a one-time ML-DSA-issued release key, timeout refund, bond settlement
+  and lifecycle observation, and explicit finality or reorg recovery
+  projection, plus one generated end-to-end evidence package for
+  release-authorization settlement and recovery posture
 - one bounded Functions fallback, automation, CCIP coordination, and payment
   interop layer that remains subordinate to canonical Chio settlement truth
 - one bounded web3 operations contract over runtime reports, drift classes,
@@ -104,10 +105,10 @@ External deployment, non-testnet custody, and non-testnet promotion remain
 - `target/release-qualification/web3-runtime/logs/ops-qualification.log`
 - `target/release-qualification/web3-runtime/logs/promotion-qualification.log`
 - `target/release-qualification/web3-runtime/e2e/partner-qualification.json`
-- `target/release-qualification/web3-runtime/e2e/scenarios/fx-dual-sign-settlement.json`
+- `target/release-qualification/web3-runtime/e2e/scenarios/release-authorization-settlement.json`
 - `target/release-qualification/web3-runtime/e2e/scenarios/timeout-refund-recovery.json`
 - `target/release-qualification/web3-runtime/e2e/scenarios/reorg-recovery.json`
-- `target/release-qualification/web3-runtime/e2e/scenarios/bond-impair-recovery.json`
+- `target/release-qualification/web3-runtime/e2e/scenarios/bond-settlement-recovery.json`
 - `target/release-qualification/web3-runtime/e2e/scenarios/bond-expiry-recovery.json`
 - `target/release-qualification/web3-runtime/ops/incident-audit.json`
 - `target/release-qualification/web3-runtime/ops/runtime-reports/chio-link-runtime-report.json`
@@ -179,15 +180,15 @@ Reviewers can trace one bounded runtime path end to end:
    official contracts, keeps locked collateral distinct from reserve
    requirement metadata carried forward from signed bond artifacts, projects
    finality and recovery state back into Chio artifacts, and emits one
-   generated partner-reviewable bundle for FX-backed dual-sign settlement plus
-   refund, reorg, impair, and expiry recovery posture
+   generated partner-reviewable bundle for release-authorization settlement
+   plus refund, reorg, bond settlement, and expiry recovery posture
 5. the interop overlays may schedule, coordinate, or facilitate these flows,
    but they never replace the canonical settlement record
 6. the generated ops runtime reports, control-state snapshots, control
    traces, and incident audit prove that emergency posture is exercised and
    reviewable instead of being a documentation-only claim
 7. the staged `e2e/` bundle gives reviewers one compact settlement proof
-   package instead of making them reconstruct dual-sign, FX-evidence, and
+   package instead of making them reconstruct release-authorization and
    recovery coverage from separate local tests
 
 ## Reviewer Caveats

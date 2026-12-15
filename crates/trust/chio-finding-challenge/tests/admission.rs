@@ -5,7 +5,6 @@
 
 mod support;
 
-use chio_core_types::receipt::lineage::SignedExportEnvelope;
 use chio_finding::{
     compute_challenge_id, compute_profile_id, ensure_challenge_class_compatibility,
     FindingChallengeEvidenceKind, FindingChallengeVerdict, FindingEvidenceClass,
@@ -20,8 +19,8 @@ use chio_finding_challenge::{
 use support::{
     buyer_challenge_bound_to_profile, digest_case, evidence_case, evidence_case_with_standing,
     expect_inadmissible, keypair, profile_with_foreign_governance_authority, reissued_profile,
-    replay_case, tampered_finding, venue_digest_case, world, world_with_classes, DenyShape,
-    EvidenceShape, FindingClasses, ReplayShape, StandingShape, TestResult,
+    replay_case, sign_as, tampered_finding, venue_digest_case, world, world_with_classes,
+    DenyShape, EvidenceShape, FindingClasses, ReplayShape, StandingShape, TestResult,
 };
 
 const GUARANTEE_CLASSES: [FindingGuaranteeClass; 3] = [
@@ -100,7 +99,7 @@ fn purchase_authority_must_be_independent_from_evidence_roles() -> TestResult {
     let case = digest_case(&world, &DenyShape::seller_origin())?;
     let evidence = case.evidence();
     let mut aliased_purchase = world.profile.body.purchase_authority.clone();
-    aliased_purchase.key = world.delivery_kernel.public_key();
+    aliased_purchase.key = world.delivery_kernel.public_key().id();
     let mut input = world.input(&case.challenge, &evidence);
     input.pinned_purchase_authority = &aliased_purchase;
 
@@ -118,9 +117,9 @@ fn receipt_signers_must_be_independent_from_checkpoint_signers() -> TestResult {
     let case = digest_case(&world, &DenyShape::seller_origin())?;
     let evidence = case.evidence();
     let mut profile_body = world.profile.body.clone();
-    profile_body.receipt_signers[0].policy.key = profile_body.checkpoint_logs[0].signer.key.clone();
+    profile_body.receipt_signers[0].policy.key = profile_body.checkpoint_logs[0].signer.key;
     profile_body.profile_id = compute_profile_id(&profile_body)?;
-    let profile = SignedExportEnvelope::sign(profile_body, &world.governance)?;
+    let profile = sign_as(profile_body, &world.governance)?;
     let mut input = world.input(&case.challenge, &evidence);
     input.profile = &profile;
 
@@ -228,15 +227,17 @@ fn the_raw_finding_must_be_its_own_canonical_serialization() -> TestResult {
     let padded = format!(" {}", world.raw_finding);
     let input = FindingChallengeEvaluationInput {
         challenge: &case.challenge,
+        keys: &world.keys,
+        pinned_challenger: Some(&world.buyer_key),
         pinned_audit_authority: &world.audit_authority_key,
         pinned_audit_randomness_witness: &world.audit_randomness_witness_key,
-        pinned_admission_fee_schedule_envelope_sha256: support::HEX64,
+        pinned_admission_fee_schedule_ref: support::fixed_ref(support::HEX64),
         raw_finding: &padded,
         profile: &world.profile,
         governance_authority: &world.governance_key,
         pinned_governance_policy: world.retained_governance_policy(),
         governance_authority_status: &world.governance_authority_status,
-        pinned_admission_profile_envelope_sha256: &world.profile_envelope_sha256,
+        pinned_admission_profile_ref: world.profile_ref,
         pinned_purchase_authority: &world.profile.body.purchase_authority,
         pinned_failed_delivery_authority: &world.profile.body.failed_delivery_authority,
         purchase_authority_status: Some(&world.purchase_authority_status),
@@ -262,15 +263,17 @@ fn a_self_consistent_retired_profile_cannot_replace_the_admitted_profile() -> Te
     let challenge = buyer_challenge_bound_to_profile(&world, &case.challenge, &other_profile)?;
     let input = FindingChallengeEvaluationInput {
         challenge: &challenge,
+        keys: &world.keys,
+        pinned_challenger: Some(&world.buyer_key),
         pinned_audit_authority: &world.audit_authority_key,
         pinned_audit_randomness_witness: &world.audit_randomness_witness_key,
-        pinned_admission_fee_schedule_envelope_sha256: support::HEX64,
+        pinned_admission_fee_schedule_ref: support::fixed_ref(support::HEX64),
         raw_finding: &world.raw_finding,
         profile: &other_profile,
         governance_authority: &world.governance_key,
         pinned_governance_policy: world.retained_governance_policy(),
         governance_authority_status: &world.governance_authority_status,
-        pinned_admission_profile_envelope_sha256: &world.profile_envelope_sha256,
+        pinned_admission_profile_ref: world.profile_ref,
         pinned_purchase_authority: &world.profile.body.purchase_authority,
         pinned_failed_delivery_authority: &world.profile.body.failed_delivery_authority,
         purchase_authority_status: Some(&world.purchase_authority_status),
@@ -292,18 +295,20 @@ fn the_profile_must_verify_under_the_pinned_governance_root() -> TestResult {
     let world = world()?;
     let case = digest_case(&world, &DenyShape::seller_origin())?;
     let evidence = case.evidence();
-    let interloper = keypair(9).public_key();
+    let interloper = keypair(9).public_key().id();
     let input = FindingChallengeEvaluationInput {
         challenge: &case.challenge,
+        keys: &world.keys,
+        pinned_challenger: Some(&world.buyer_key),
         pinned_audit_authority: &world.audit_authority_key,
         pinned_audit_randomness_witness: &world.audit_randomness_witness_key,
-        pinned_admission_fee_schedule_envelope_sha256: support::HEX64,
+        pinned_admission_fee_schedule_ref: support::fixed_ref(support::HEX64),
         raw_finding: &world.raw_finding,
         profile: &world.profile,
         governance_authority: &interloper,
         pinned_governance_policy: world.retained_governance_policy(),
         governance_authority_status: &world.governance_authority_status,
-        pinned_admission_profile_envelope_sha256: &world.profile_envelope_sha256,
+        pinned_admission_profile_ref: world.profile_ref,
         pinned_purchase_authority: &world.profile.body.purchase_authority,
         pinned_failed_delivery_authority: &world.profile.body.failed_delivery_authority,
         purchase_authority_status: Some(&world.purchase_authority_status),
@@ -327,7 +332,7 @@ fn the_profile_requires_its_matching_live_retained_governance_policy() -> TestRe
     let world = world()?;
     let case = digest_case(&world, &DenyShape::seller_origin())?;
     let evidence = case.evidence();
-    let foreign_key = keypair(9).public_key();
+    let foreign_key = keypair(9).public_key().id();
     let foreign_policy = FindingRetainedAuthorityPolicy {
         authority_id: world.governance_policy.authority_id.as_str(),
         key: &foreign_key,
@@ -388,15 +393,17 @@ fn the_profile_body_must_name_the_pinned_governance_root() -> TestResult {
     let challenge = buyer_challenge_bound_to_profile(&world, &case.challenge, &profile)?;
     let input = FindingChallengeEvaluationInput {
         challenge: &challenge,
+        keys: &world.keys,
+        pinned_challenger: Some(&world.buyer_key),
         pinned_audit_authority: &world.audit_authority_key,
         pinned_audit_randomness_witness: &world.audit_randomness_witness_key,
-        pinned_admission_fee_schedule_envelope_sha256: support::HEX64,
+        pinned_admission_fee_schedule_ref: support::fixed_ref(support::HEX64),
         raw_finding: &world.raw_finding,
         profile: &profile,
         governance_authority: &world.governance_key,
         pinned_governance_policy: world.retained_governance_policy(),
         governance_authority_status: &world.governance_authority_status,
-        pinned_admission_profile_envelope_sha256: &world.profile_envelope_sha256,
+        pinned_admission_profile_ref: world.profile_ref,
         pinned_purchase_authority: &world.profile.body.purchase_authority,
         pinned_failed_delivery_authority: &world.profile.body.failed_delivery_authority,
         purchase_authority_status: Some(&world.purchase_authority_status),
@@ -421,18 +428,20 @@ fn a_venue_audit_must_verify_under_the_pinned_audit_authority() -> TestResult {
     let world = world()?;
     let case = venue_digest_case(&world, &DenyShape::seller_origin())?;
     let evidence = case.evidence();
-    let interloper = keypair(9).public_key();
+    let interloper = keypair(9).public_key().id();
     let input = FindingChallengeEvaluationInput {
         challenge: &case.challenge,
+        keys: &world.keys,
+        pinned_challenger: None,
         pinned_audit_authority: &interloper,
         pinned_audit_randomness_witness: &world.audit_randomness_witness_key,
-        pinned_admission_fee_schedule_envelope_sha256: support::HEX64,
+        pinned_admission_fee_schedule_ref: support::fixed_ref(support::HEX64),
         raw_finding: &world.raw_finding,
         profile: &world.profile,
         governance_authority: &world.governance_key,
         pinned_governance_policy: world.retained_governance_policy(),
         governance_authority_status: &world.governance_authority_status,
-        pinned_admission_profile_envelope_sha256: &world.profile_envelope_sha256,
+        pinned_admission_profile_ref: world.profile_ref,
         pinned_purchase_authority: &world.profile.body.purchase_authority,
         pinned_failed_delivery_authority: &world.profile.body.failed_delivery_authority,
         purchase_authority_status: Some(&world.purchase_authority_status),
@@ -463,7 +472,7 @@ fn a_venue_audit_key_cannot_select_an_undrawn_listing() -> TestResult {
     };
     audit.selection_digest = support::HEX64_THIRD.to_string();
     body.challenge_id = compute_challenge_id(&body)?;
-    let challenge = SignedExportEnvelope::sign(body, &world.audit_authority)?;
+    let challenge = sign_as(body, &world.audit_authority)?;
     let input = world.input(&challenge, &evidence);
     let evaluation = evaluate_finding_challenge(&input);
 
@@ -479,7 +488,7 @@ fn venue_audit_evidence_cannot_select_its_own_trust_roots() -> TestResult {
     let world = world()?;
     let case = venue_digest_case(&world, &DenyShape::seller_origin())?;
     let evidence = case.evidence();
-    let interloper = keypair(9).public_key();
+    let interloper = keypair(9).public_key().id();
 
     let mut governance_input = world.input(&case.challenge, &evidence);
     governance_input
@@ -511,13 +520,11 @@ fn venue_audit_epoch_must_match_the_admission_fee_schedule() -> TestResult {
     let case = venue_digest_case(&world, &DenyShape::seller_origin())?;
     let evidence = case.evidence();
     let mut input = world.input(&case.challenge, &evidence);
-    input.pinned_admission_fee_schedule_envelope_sha256 = support::HEX64_ALT;
+    input.pinned_admission_fee_schedule_ref = support::fixed_ref(support::HEX64_ALT);
 
     expect_inadmissible(
         &evaluate_finding_challenge(&input),
-        &FindingChallengeInadmissible::VenueAuditSelectionNotEstablished(
-            "fee_schedule_envelope_sha256",
-        ),
+        &FindingChallengeInadmissible::VenueAuditSelectionNotEstablished("fee_schedule_ref"),
     )?;
     Ok(())
 }
@@ -530,15 +537,17 @@ fn the_finding_artifact_must_verify_as_its_issuer_signed_it() -> TestResult {
     let tampered = tampered_finding(&world)?;
     let input = FindingChallengeEvaluationInput {
         challenge: &case.challenge,
+        keys: &world.keys,
+        pinned_challenger: Some(&world.buyer_key),
         pinned_audit_authority: &world.audit_authority_key,
         pinned_audit_randomness_witness: &world.audit_randomness_witness_key,
-        pinned_admission_fee_schedule_envelope_sha256: support::HEX64,
+        pinned_admission_fee_schedule_ref: support::fixed_ref(support::HEX64),
         raw_finding: &tampered,
         profile: &world.profile,
         governance_authority: &world.governance_key,
         pinned_governance_policy: world.retained_governance_policy(),
         governance_authority_status: &world.governance_authority_status,
-        pinned_admission_profile_envelope_sha256: &world.profile_envelope_sha256,
+        pinned_admission_profile_ref: world.profile_ref,
         pinned_purchase_authority: &world.profile.body.purchase_authority,
         pinned_failed_delivery_authority: &world.profile.body.failed_delivery_authority,
         purchase_authority_status: Some(&world.purchase_authority_status),
@@ -587,7 +596,7 @@ fn standing_uses_the_exact_admission_purchase_authority_after_rotation() -> Test
     let evidence = case.evidence(&proofs);
     let mut admission_policy = world.profile.body.purchase_authority.clone();
     admission_policy.authority_id = "purchase-rotated".to_owned();
-    admission_policy.key = keypair(43).public_key();
+    admission_policy.key = keypair(43).public_key().id();
     admission_policy.key_epoch += 1;
     let admission_status = world.status_for_policy(&admission_policy, None)?;
     let mut input = world.input(&case.challenge, &evidence);
@@ -619,7 +628,7 @@ fn standing_must_be_the_record_the_challenge_names() -> TestResult {
 
     expect_inadmissible(
         &evaluation,
-        &FindingChallengeInadmissible::StandingBindingMismatch("purchase_record_envelope_sha256"),
+        &FindingChallengeInadmissible::StandingBindingMismatch("purchase_record_ref"),
     )?;
     Ok(())
 }
@@ -679,7 +688,7 @@ fn standing_must_settle_under_the_challenged_backing() -> TestResult {
 
     expect_inadmissible(
         &evaluation,
-        &FindingChallengeInadmissible::StandingBindingMismatch("seller_backing_envelope_sha256"),
+        &FindingChallengeInadmissible::StandingBindingMismatch("seller_backing_ref"),
     )?;
     Ok(())
 }
@@ -694,7 +703,7 @@ fn standing_must_settle_under_the_challenged_admission() -> TestResult {
 
     expect_inadmissible(
         &evaluation,
-        &FindingChallengeInadmissible::StandingBindingMismatch("venue_admission_envelope_sha256"),
+        &FindingChallengeInadmissible::StandingBindingMismatch("venue_admission_ref"),
     )?;
     Ok(())
 }
@@ -817,5 +826,103 @@ fn the_reason_vocabulary_partitions_the_three_verdicts() -> TestResult {
     assert_eq!(fraud, 6);
     assert_eq!(clean, 6);
     assert_eq!(unestablished, 13);
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// w4-trust card: purchase standing role separation and consent
+// ---------------------------------------------------------------------------
+
+#[test]
+fn valid_bid_pair_from_foreign_subject_refused() -> TestResult {
+    let world = world()?;
+    let case = evidence_case_with_standing(&world, StandingShape::ForeignBidSigner)?;
+    let proofs = case.revocation_proofs();
+    let evidence = case.evidence(&proofs);
+    let evaluation = evaluate_finding_challenge(&world.input(&case.challenge, &evidence));
+
+    expect_inadmissible(
+        &evaluation,
+        &FindingChallengeInadmissible::StandingSettlementNotEstablished,
+    )
+}
+
+#[test]
+fn reservation_key_cannot_authorize_purchase_record() -> TestResult {
+    let world = world()?;
+    let case = evidence_case_with_standing(&world, StandingShape::RecordSignedByReservationKey)?;
+    let proofs = case.revocation_proofs();
+    let evidence = case.evidence(&proofs);
+    let evaluation = evaluate_finding_challenge(&world.input(&case.challenge, &evidence));
+
+    match &evaluation {
+        FindingChallengeEvaluation::Inadmissible(
+            FindingChallengeInadmissible::StandingRejected(_),
+        ) => {}
+        other => panic!("expected the reservation-signed record to be rejected, got {other:?}"),
+    }
+    assert!(evaluation.verdict().is_none());
+    Ok(())
+}
+
+#[test]
+fn record_key_cannot_authorize_reservation() -> TestResult {
+    let world = world()?;
+    let case = evidence_case_with_standing(&world, StandingShape::ReservationSignedByRecordKey)?;
+    let proofs = case.revocation_proofs();
+    let evidence = case.evidence(&proofs);
+    let evaluation = evaluate_finding_challenge(&world.input(&case.challenge, &evidence));
+
+    expect_inadmissible(
+        &evaluation,
+        &FindingChallengeInadmissible::StandingSettlementNotEstablished,
+    )
+}
+
+#[test]
+fn missing_buyer_or_payer_consent_refused() -> TestResult {
+    for shape in [StandingShape::ForeignBidSigner, StandingShape::ForeignPayer] {
+        let world = world()?;
+        let case = evidence_case_with_standing(&world, shape)?;
+        let proofs = case.revocation_proofs();
+        let evidence = case.evidence(&proofs);
+        let evaluation = evaluate_finding_challenge(&world.input(&case.challenge, &evidence));
+
+        expect_inadmissible(
+            &evaluation,
+            &FindingChallengeInadmissible::StandingSettlementNotEstablished,
+        )
+        .map_err(|error| format!("{shape:?}: {error}"))?;
+    }
+    Ok(())
+}
+
+#[test]
+fn resigned_valid_bid_preserves_standing_identity() -> TestResult {
+    let world = world()?;
+    let mut case = evidence_case(&world, EvidenceShape::Sound)?;
+    let before = case.purchase_standing.accepted_bid.body_ref()?;
+    // The same buyer signs the same bodies again. The signatures differ, the
+    // body references do not, so the purchase key and record still bind.
+    case.purchase_standing.bid_request = sign_as(
+        case.purchase_standing.bid_request.body.clone(),
+        &world.buyer,
+    )?;
+    case.purchase_standing.accepted_bid = sign_as(
+        case.purchase_standing.accepted_bid.body.clone(),
+        &world.buyer,
+    )?;
+    assert_eq!(case.purchase_standing.accepted_bid.body_ref()?, before);
+    let proofs = case.revocation_proofs();
+    let evidence = case.evidence(&proofs);
+    let evaluation = evaluate_finding_challenge(&world.input(&case.challenge, &evidence));
+
+    let adjudication = evaluation
+        .adjudication()
+        .ok_or("a re-signed bid pair keeps its standing")?;
+    assert_eq!(
+        adjudication.reason(),
+        FindingChallengeReason::ChallengedEvidenceValid
+    );
     Ok(())
 }

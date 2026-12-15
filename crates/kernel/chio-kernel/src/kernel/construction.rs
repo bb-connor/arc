@@ -882,6 +882,7 @@ impl ChioKernel {
 
     /// For a request already admitted under a specific snapshot, preserve
     /// that selection through queueing, backpressure and signature creation.
+    /// This path holds no verified capability, so it refuses a subject.
     pub(crate) async fn sign_receipt_via_channel_with_snapshot(
         &self,
         snapshot: Arc<KernelAuthoritySnapshot>,
@@ -889,7 +890,7 @@ impl ChioKernel {
         canonical_content: Vec<u8>,
     ) -> Result<ChioReceipt, KernelError> {
         self.signing_task
-            .sign(snapshot, body, canonical_content)
+            .sign(snapshot, body, canonical_content, None)
             .await
     }
 

@@ -17,4 +17,4 @@ rules:
     max_additions: 10000
     max_deletions: 5000
     require_balance: false
-    max_imbalance_ratio: 50.0
+    max_imbalance_ratio_millis: 50000

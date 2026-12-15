@@ -144,7 +144,7 @@ impl ChioKernel {
         let canonical_content = std::mem::take(&mut params.canonical_content);
         let body = self.prepare_receipt_body(params, receipt.key_id(), verified)?;
         // The same boundary consumes the content preimage for direct and queued signing.
-        sign_one(snapshot, body, canonical_content)
+        sign_one(snapshot, body, canonical_content, verified)
     }
 
     /// The caller must supply the original selection retained for this
