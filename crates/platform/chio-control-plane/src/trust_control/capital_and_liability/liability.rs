@@ -1,10 +1,5 @@
 use super::*;
 
-/// Refusal code for liability issuance outside a running trust service.
-/// Nested artifacts verify only against the runtime authority, so local
-/// issuance refuses and points to `--control-url`.
-pub const LOCAL_LIABILITY_REQUIRES_TRUST_SERVICE: &str = "LOCAL_LIABILITY_REQUIRES_TRUST_SERVICE";
-
 /// Operator-supplied predeclared roster policy for liability adjudication.
 ///
 /// `roster_anchor` is the id or hash of the signed roster artifact that
@@ -38,8 +33,7 @@ pub fn resolve_liability_provider(
 
 pub fn issue_signed_liability_quote_request(
     receipt_store: &SqliteReceiptStore,
-    authority_seed_path: Option<&Path>,
-    authority_db_path: Option<&Path>,
+    signers: &ExportSigners<'_>,
     request: &LiabilityQuoteRequestIssueRequest,
     keys: &LiabilityVerificationKeys<'_>,
 ) -> Result<SignedLiabilityQuoteRequest, CliError> {
@@ -52,11 +46,10 @@ pub fn issue_signed_liability_quote_request(
             currency: request.requested_coverage_amount.currency.clone(),
         })
         .map_err(|error| CliError::cli_other_error(error.to_string()))?;
-    let keypair =
-        keys.signer::<LiabilityQuoteRequestArtifact>(authority_seed_path, authority_db_path)?;
+    let keypair = signers.signer::<LiabilityQuoteRequestArtifact>()?;
     let issued_at = clock_now;
     let artifact = build_liability_quote_request_artifact(request, &resolution, issued_at, keys)?;
-    let signed = SignedLiabilityQuoteRequest::sign(artifact, &keypair).map_err(|error| {
+    let signed = keypair.sign(artifact).map_err(|error| {
         CliError::cli_other_error(format!(
             "failed to sign liability quote request artifact: {error}"
         ))
@@ -69,8 +62,7 @@ pub fn issue_signed_liability_quote_request(
 
 pub fn issue_signed_liability_quote_response(
     receipt_store: &SqliteReceiptStore,
-    authority_seed_path: Option<&Path>,
-    authority_db_path: Option<&Path>,
+    signers: &ExportSigners<'_>,
     request: &LiabilityQuoteResponseIssueRequest,
     keys: &LiabilityVerificationKeys<'_>,
 ) -> Result<SignedLiabilityQuoteResponse, CliError> {
@@ -110,11 +102,10 @@ pub fn issue_signed_liability_quote_response(
                 .provider_record_id
         )));
     }
-    let keypair =
-        keys.signer::<LiabilityQuoteResponseArtifact>(authority_seed_path, authority_db_path)?;
+    let keypair = signers.signer::<LiabilityQuoteResponseArtifact>()?;
     let issued_at = clock_now;
     let artifact = build_liability_quote_response_artifact(request, issued_at, keys)?;
-    let signed = SignedLiabilityQuoteResponse::sign(artifact, &keypair).map_err(|error| {
+    let signed = keypair.sign(artifact).map_err(|error| {
         CliError::cli_other_error(format!(
             "failed to sign liability quote response artifact: {error}"
         ))
@@ -127,8 +118,7 @@ pub fn issue_signed_liability_quote_response(
 
 pub fn issue_signed_liability_placement(
     receipt_store: &SqliteReceiptStore,
-    authority_seed_path: Option<&Path>,
-    authority_db_path: Option<&Path>,
+    signers: &ExportSigners<'_>,
     request: &LiabilityPlacementIssueRequest,
     keys: &LiabilityVerificationKeys<'_>,
 ) -> Result<SignedLiabilityPlacement, CliError> {
@@ -194,11 +184,10 @@ pub fn issue_signed_liability_placement(
                 .provider_record_id
         )));
     }
-    let keypair =
-        keys.signer::<LiabilityPlacementArtifact>(authority_seed_path, authority_db_path)?;
+    let keypair = signers.signer::<LiabilityPlacementArtifact>()?;
     let issued_at = clock_now;
     let artifact = build_liability_placement_artifact(request, issued_at, keys)?;
-    let signed = SignedLiabilityPlacement::sign(artifact, &keypair).map_err(|error| {
+    let signed = keypair.sign(artifact).map_err(|error| {
         CliError::cli_other_error(format!(
             "failed to sign liability placement artifact: {error}"
         ))
@@ -211,8 +200,7 @@ pub fn issue_signed_liability_placement(
 
 pub fn issue_signed_liability_pricing_authority(
     receipt_store: &SqliteReceiptStore,
-    authority_seed_path: Option<&Path>,
-    authority_db_path: Option<&Path>,
+    signers: &ExportSigners<'_>,
     request: &LiabilityPricingAuthorityIssueRequest,
     keys: &LiabilityVerificationKeys<'_>,
 ) -> Result<SignedLiabilityPricingAuthority, CliError> {
@@ -252,11 +240,10 @@ pub fn issue_signed_liability_pricing_authority(
                 .provider_record_id
         )));
     }
-    let keypair =
-        keys.signer::<LiabilityPricingAuthorityArtifact>(authority_seed_path, authority_db_path)?;
+    let keypair = signers.signer::<LiabilityPricingAuthorityArtifact>()?;
     let issued_at = clock_now;
     let artifact = build_liability_pricing_authority_artifact(request, issued_at, keys)?;
-    let signed = SignedLiabilityPricingAuthority::sign(artifact, &keypair).map_err(|error| {
+    let signed = keypair.sign(artifact).map_err(|error| {
         CliError::cli_other_error(format!(
             "failed to sign liability pricing authority artifact: {error}"
         ))
@@ -269,8 +256,7 @@ pub fn issue_signed_liability_pricing_authority(
 
 pub fn issue_signed_liability_bound_coverage(
     receipt_store: &SqliteReceiptStore,
-    authority_seed_path: Option<&Path>,
-    authority_db_path: Option<&Path>,
+    signers: &ExportSigners<'_>,
     request: &LiabilityBoundCoverageIssueRequest,
     keys: &LiabilityVerificationKeys<'_>,
 ) -> Result<SignedLiabilityBoundCoverage, CliError> {
@@ -350,11 +336,10 @@ pub fn issue_signed_liability_bound_coverage(
                 .provider_record_id
         )));
     }
-    let keypair =
-        keys.signer::<LiabilityBoundCoverageArtifact>(authority_seed_path, authority_db_path)?;
+    let keypair = signers.signer::<LiabilityBoundCoverageArtifact>()?;
     let issued_at = clock_now;
     let artifact = build_liability_bound_coverage_artifact(request, issued_at, keys)?;
-    let signed = SignedLiabilityBoundCoverage::sign(artifact, &keypair).map_err(|error| {
+    let signed = keypair.sign(artifact).map_err(|error| {
         CliError::cli_other_error(format!(
             "failed to sign liability bound coverage artifact: {error}"
         ))
@@ -367,8 +352,7 @@ pub fn issue_signed_liability_bound_coverage(
 
 pub fn issue_signed_liability_auto_bind(
     receipt_store: &SqliteReceiptStore,
-    authority_seed_path: Option<&Path>,
-    authority_db_path: Option<&Path>,
+    signers: &ExportSigners<'_>,
     request: &LiabilityAutoBindIssueRequest,
     keys: &LiabilityVerificationKeys<'_>,
 ) -> Result<SignedLiabilityAutoBindDecision, CliError> {
@@ -488,12 +472,9 @@ pub fn issue_signed_liability_auto_bind(
                 .to_string(),
         ));
     }
-    let placement_signer =
-        keys.signer::<LiabilityPlacementArtifact>(authority_seed_path, authority_db_path)?;
-    let bound_signer =
-        keys.signer::<LiabilityBoundCoverageArtifact>(authority_seed_path, authority_db_path)?;
-    let decision_signer =
-        keys.signer::<LiabilityAutoBindDecisionArtifact>(authority_seed_path, authority_db_path)?;
+    let placement_signer = signers.signer::<LiabilityPlacementArtifact>()?;
+    let bound_signer = signers.signer::<LiabilityBoundCoverageArtifact>()?;
+    let decision_signer = signers.signer::<LiabilityAutoBindDecisionArtifact>()?;
     let issued_at = clock_now;
     let placement_request = LiabilityPlacementIssueRequest {
         quote_response: request.quote_response.clone(),
@@ -516,12 +497,11 @@ pub fn issue_signed_liability_auto_bind(
     };
     let placement_artifact =
         build_liability_placement_artifact(&placement_request, issued_at, keys)?;
-    let signed_placement = SignedLiabilityPlacement::sign(placement_artifact, &placement_signer)
-        .map_err(|error| {
-            CliError::cli_other_error(format!(
-                "failed to sign liability placement artifact: {error}"
-            ))
-        })?;
+    let signed_placement = placement_signer.sign(placement_artifact).map_err(|error| {
+        CliError::cli_other_error(format!(
+            "failed to sign liability placement artifact: {error}"
+        ))
+    })?;
     let bound_request = LiabilityBoundCoverageIssueRequest {
         placement: signed_placement.clone(),
         policy_number: request.policy_number.clone(),
@@ -543,12 +523,11 @@ pub fn issue_signed_liability_auto_bind(
         premium_amount: quoted_terms.quoted_premium_amount.clone(),
     };
     let bound_artifact = build_liability_bound_coverage_artifact(&bound_request, issued_at, keys)?;
-    let signed_bound =
-        SignedLiabilityBoundCoverage::sign(bound_artifact, &bound_signer).map_err(|error| {
-            CliError::cli_other_error(format!(
-                "failed to sign liability bound coverage artifact: {error}"
-            ))
-        })?;
+    let signed_bound = bound_signer.sign(bound_artifact).map_err(|error| {
+        CliError::cli_other_error(format!(
+            "failed to sign liability bound coverage artifact: {error}"
+        ))
+    })?;
     let decision_artifact = build_liability_auto_bind_decision_artifact(
         request,
         issued_at,
@@ -556,12 +535,11 @@ pub fn issue_signed_liability_auto_bind(
         signed_bound,
         keys,
     )?;
-    let signed = SignedLiabilityAutoBindDecision::sign(decision_artifact, &decision_signer)
-        .map_err(|error| {
-            CliError::cli_other_error(format!(
-                "failed to sign liability auto-bind decision artifact: {error}"
-            ))
-        })?;
+    let signed = decision_signer.sign(decision_artifact).map_err(|error| {
+        CliError::cli_other_error(format!(
+            "failed to sign liability auto-bind decision artifact: {error}"
+        ))
+    })?;
     receipt_store
         .record_liability_auto_bind_decision(&signed)
         .map_err(|error| CliError::cli_other_error(error.to_string()))?;
@@ -579,17 +557,15 @@ pub fn list_liability_market_workflows(
 
 pub fn issue_signed_liability_claim_package(
     receipt_store: &SqliteReceiptStore,
-    authority_seed_path: Option<&Path>,
-    authority_db_path: Option<&Path>,
+    signers: &ExportSigners<'_>,
     request: &LiabilityClaimPackageIssueRequest,
     keys: &LiabilityVerificationKeys<'_>,
 ) -> Result<SignedLiabilityClaimPackage, CliError> {
     let clock_now = unix_timestamp_now()?;
-    let keypair =
-        keys.signer::<LiabilityClaimPackageArtifact>(authority_seed_path, authority_db_path)?;
+    let keypair = signers.signer::<LiabilityClaimPackageArtifact>()?;
     let issued_at = clock_now;
     let artifact = build_liability_claim_package_artifact(request, issued_at, keys)?;
-    let signed = SignedLiabilityClaimPackage::sign(artifact, &keypair).map_err(|error| {
+    let signed = keypair.sign(artifact).map_err(|error| {
         CliError::cli_other_error(format!(
             "failed to sign liability claim package artifact: {error}"
         ))
@@ -602,17 +578,15 @@ pub fn issue_signed_liability_claim_package(
 
 pub fn issue_signed_liability_claim_response(
     receipt_store: &SqliteReceiptStore,
-    authority_seed_path: Option<&Path>,
-    authority_db_path: Option<&Path>,
+    signers: &ExportSigners<'_>,
     request: &LiabilityClaimResponseIssueRequest,
     keys: &LiabilityVerificationKeys<'_>,
 ) -> Result<SignedLiabilityClaimResponse, CliError> {
     let clock_now = unix_timestamp_now()?;
-    let keypair =
-        keys.signer::<LiabilityClaimResponseArtifact>(authority_seed_path, authority_db_path)?;
+    let keypair = signers.signer::<LiabilityClaimResponseArtifact>()?;
     let issued_at = clock_now;
     let artifact = build_liability_claim_response_artifact(request, issued_at, keys)?;
-    let signed = SignedLiabilityClaimResponse::sign(artifact, &keypair).map_err(|error| {
+    let signed = keypair.sign(artifact).map_err(|error| {
         CliError::cli_other_error(format!(
             "failed to sign liability claim response artifact: {error}"
         ))
@@ -625,17 +599,15 @@ pub fn issue_signed_liability_claim_response(
 
 pub fn issue_signed_liability_claim_dispute(
     receipt_store: &SqliteReceiptStore,
-    authority_seed_path: Option<&Path>,
-    authority_db_path: Option<&Path>,
+    signers: &ExportSigners<'_>,
     request: &LiabilityClaimDisputeIssueRequest,
     keys: &LiabilityVerificationKeys<'_>,
 ) -> Result<SignedLiabilityClaimDispute, CliError> {
     let clock_now = unix_timestamp_now()?;
-    let keypair =
-        keys.signer::<LiabilityClaimDisputeArtifact>(authority_seed_path, authority_db_path)?;
+    let keypair = signers.signer::<LiabilityClaimDisputeArtifact>()?;
     let issued_at = clock_now;
     let artifact = build_liability_claim_dispute_artifact(request, issued_at, keys)?;
-    let signed = SignedLiabilityClaimDispute::sign(artifact, &keypair).map_err(|error| {
+    let signed = keypair.sign(artifact).map_err(|error| {
         CliError::cli_other_error(format!(
             "failed to sign liability claim dispute artifact: {error}"
         ))
@@ -648,18 +620,16 @@ pub fn issue_signed_liability_claim_dispute(
 
 pub fn issue_signed_liability_claim_adjudication(
     receipt_store: &SqliteReceiptStore,
-    authority_seed_path: Option<&Path>,
-    authority_db_path: Option<&Path>,
+    signers: &ExportSigners<'_>,
     request: &LiabilityClaimAdjudicationIssueRequest,
     policy: &RosterPolicy,
     keys: &LiabilityVerificationKeys<'_>,
 ) -> Result<SignedLiabilityClaimAdjudication, CliError> {
     let clock_now = unix_timestamp_now()?;
-    let keypair =
-        keys.signer::<LiabilityClaimAdjudicationArtifact>(authority_seed_path, authority_db_path)?;
+    let keypair = signers.signer::<LiabilityClaimAdjudicationArtifact>()?;
     let issued_at = clock_now;
     let artifact = build_liability_claim_adjudication_artifact(request, issued_at, policy, keys)?;
-    let signed = SignedLiabilityClaimAdjudication::sign(artifact, &keypair).map_err(|error| {
+    let signed = keypair.sign(artifact).map_err(|error| {
         CliError::cli_other_error(format!(
             "failed to sign liability claim adjudication artifact: {error}"
         ))
@@ -672,26 +642,21 @@ pub fn issue_signed_liability_claim_adjudication(
 
 pub fn issue_signed_liability_claim_payout_instruction(
     receipt_store: &SqliteReceiptStore,
-    authority_seed_path: Option<&Path>,
-    authority_db_path: Option<&Path>,
+    signers: &ExportSigners<'_>,
     request: &LiabilityClaimPayoutInstructionIssueRequest,
     policy: &RosterPolicy,
     keys: &LiabilityVerificationKeys<'_>,
 ) -> Result<SignedLiabilityClaimPayoutInstruction, CliError> {
     let clock_now = unix_timestamp_now()?;
-    let keypair = keys.signer::<LiabilityClaimPayoutInstructionArtifact>(
-        authority_seed_path,
-        authority_db_path,
-    )?;
+    let keypair = signers.signer::<LiabilityClaimPayoutInstructionArtifact>()?;
     let issued_at = clock_now;
     let artifact =
         build_liability_claim_payout_instruction_artifact(request, issued_at, policy, keys)?;
-    let signed =
-        SignedLiabilityClaimPayoutInstruction::sign(artifact, &keypair).map_err(|error| {
-            CliError::cli_other_error(format!(
-                "failed to sign liability claim payout instruction artifact: {error}"
-            ))
-        })?;
+    let signed = keypair.sign(artifact).map_err(|error| {
+        CliError::cli_other_error(format!(
+            "failed to sign liability claim payout instruction artifact: {error}"
+        ))
+    })?;
     receipt_store
         .record_liability_claim_payout_instruction(&signed)
         .map_err(|error| CliError::cli_other_error(error.to_string()))?;
@@ -700,17 +665,15 @@ pub fn issue_signed_liability_claim_payout_instruction(
 
 pub fn issue_signed_liability_claim_payout_receipt(
     receipt_store: &SqliteReceiptStore,
-    authority_seed_path: Option<&Path>,
-    authority_db_path: Option<&Path>,
+    signers: &ExportSigners<'_>,
     request: &LiabilityClaimPayoutReceiptIssueRequest,
     keys: &LiabilityVerificationKeys<'_>,
 ) -> Result<SignedLiabilityClaimPayoutReceipt, CliError> {
     let clock_now = unix_timestamp_now()?;
-    let keypair =
-        keys.signer::<LiabilityClaimPayoutReceiptArtifact>(authority_seed_path, authority_db_path)?;
+    let keypair = signers.signer::<LiabilityClaimPayoutReceiptArtifact>()?;
     let issued_at = clock_now;
     let artifact = build_liability_claim_payout_receipt_artifact(request, issued_at, keys)?;
-    let signed = SignedLiabilityClaimPayoutReceipt::sign(artifact, &keypair).map_err(|error| {
+    let signed = keypair.sign(artifact).map_err(|error| {
         CliError::cli_other_error(format!(
             "failed to sign liability claim payout receipt artifact: {error}"
         ))
@@ -723,18 +686,14 @@ pub fn issue_signed_liability_claim_payout_receipt(
 
 pub fn issue_signed_liability_claim_settlement_instruction(
     receipt_store: &SqliteReceiptStore,
-    authority_seed_path: Option<&Path>,
-    authority_db_path: Option<&Path>,
+    signers: &ExportSigners<'_>,
     request: &LiabilityClaimSettlementInstructionIssueRequest,
     policy: &RosterPolicy,
     capital_authority: &TrustedCapitalAuthority,
     keys: &LiabilityVerificationKeys<'_>,
 ) -> Result<SignedLiabilityClaimSettlementInstruction, CliError> {
     let clock_now = unix_timestamp_now()?;
-    let keypair = keys.signer::<LiabilityClaimSettlementInstructionArtifact>(
-        authority_seed_path,
-        authority_db_path,
-    )?;
+    let keypair = signers.signer::<LiabilityClaimSettlementInstructionArtifact>()?;
     let issued_at = clock_now;
     let artifact = build_liability_claim_settlement_instruction_artifact(
         request,
@@ -743,12 +702,11 @@ pub fn issue_signed_liability_claim_settlement_instruction(
         capital_authority,
         keys,
     )?;
-    let signed =
-        SignedLiabilityClaimSettlementInstruction::sign(artifact, &keypair).map_err(|error| {
-            CliError::cli_other_error(format!(
-                "failed to sign liability claim settlement instruction artifact: {error}"
-            ))
-        })?;
+    let signed = keypair.sign(artifact).map_err(|error| {
+        CliError::cli_other_error(format!(
+            "failed to sign liability claim settlement instruction artifact: {error}"
+        ))
+    })?;
     receipt_store
         .record_liability_claim_settlement_instruction(&signed)
         .map_err(|error| CliError::cli_other_error(error.to_string()))?;
@@ -757,24 +715,19 @@ pub fn issue_signed_liability_claim_settlement_instruction(
 
 pub fn issue_signed_liability_claim_settlement_receipt(
     receipt_store: &SqliteReceiptStore,
-    authority_seed_path: Option<&Path>,
-    authority_db_path: Option<&Path>,
+    signers: &ExportSigners<'_>,
     request: &LiabilityClaimSettlementReceiptIssueRequest,
     keys: &LiabilityVerificationKeys<'_>,
 ) -> Result<SignedLiabilityClaimSettlementReceipt, CliError> {
     let clock_now = unix_timestamp_now()?;
-    let keypair = keys.signer::<LiabilityClaimSettlementReceiptArtifact>(
-        authority_seed_path,
-        authority_db_path,
-    )?;
+    let keypair = signers.signer::<LiabilityClaimSettlementReceiptArtifact>()?;
     let issued_at = clock_now;
     let artifact = build_liability_claim_settlement_receipt_artifact(request, issued_at, keys)?;
-    let signed =
-        SignedLiabilityClaimSettlementReceipt::sign(artifact, &keypair).map_err(|error| {
-            CliError::cli_other_error(format!(
-                "failed to sign liability claim settlement receipt artifact: {error}"
-            ))
-        })?;
+    let signed = keypair.sign(artifact).map_err(|error| {
+        CliError::cli_other_error(format!(
+            "failed to sign liability claim settlement receipt artifact: {error}"
+        ))
+    })?;
     receipt_store
         .record_liability_claim_settlement_receipt(&signed)
         .map_err(|error| CliError::cli_other_error(error.to_string()))?;
@@ -1545,7 +1498,6 @@ mod roster_enforcement {
             .test_unwrap("capability pins");
             LiabilityVerificationKeys::new(
                 Box::new(capability),
-                &self.attestation_signer,
                 &self.attestation,
                 &self.capital_principals,
             )
@@ -2230,6 +2182,84 @@ mod roster_enforcement {
             artifact_anchor_a.adjudication_id, ADJUDICATION_ID_GOLDEN_ANCHOR_A,
             "adjudication_id derivation changed for fixed inputs",
         );
+    }
+
+    fn capability_only() -> DisjointRoleKeys {
+        DisjointRoleKeys::from_pins([(
+            AuthorityRole::Capability,
+            Keypair::from_seed(&[CAPABILITY_SEED; 32]).public_key(),
+        )])
+        .test_unwrap("capability pins")
+    }
+
+    #[test]
+    fn attestation_facts_sign_with_the_state_attestation_key_only() {
+        let authority = TestAuthority::new(Vec::new());
+        let signers = ExportSigners::new(Some(&authority.attestation_signer), None);
+        let exposure = stub_exposure_report().body;
+        let signer = signers
+            .signer::<ExposureLedgerReport>()
+            .test_unwrap("exposure-ledger signs with the attestation signer");
+        let signed = signer.sign(exposure).test_unwrap("sign exposure");
+        assert_eq!(signed.signer, authority.attestation.id());
+        assert!(signed.clone().verify(&authority.keys()).is_ok());
+        assert!(signed.verify(&capability_only()).is_err());
+
+        let bond = stub_credit_bond().body;
+        let signed = signers
+            .signer::<CreditBondArtifact>()
+            .test_unwrap("bond signs with the attestation signer")
+            .sign(bond)
+            .test_unwrap("sign bond");
+        assert!(signed.clone().verify(&authority.keys()).is_ok());
+        assert!(signed.verify(&capability_only()).is_err());
+    }
+
+    #[test]
+    fn a_missing_attestation_signer_refuses_attestation_exports_with_503() {
+        let signers = ExportSigners::new(None, None);
+        let error = signers
+            .signer::<ExposureLedgerReport>()
+            .err()
+            .test_unwrap("no attestation signer");
+        assert!(error
+            .to_string()
+            .starts_with(TRUST_SERVICE_ATTESTATION_UNAVAILABLE));
+        assert_eq!(
+            TrustHttpError::from(error).status,
+            StatusCode::SERVICE_UNAVAILABLE
+        );
+        let capability = signers
+            .signer::<CreditLossLifecycleArtifact>()
+            .err()
+            .test_unwrap("no Capability issuance source");
+        assert!(capability
+            .to_string()
+            .starts_with(CAPABILITY_AUTHORITY_UNAVAILABLE));
+        assert_eq!(
+            TrustHttpError::from(capability).status,
+            StatusCode::SERVICE_UNAVAILABLE
+        );
+    }
+
+    #[derive(serde::Serialize)]
+    struct SubjectStatement;
+
+    impl SignedExportPayload for SubjectStatement {
+        const SCHEMA_ID: &'static str = "chio.credit.capital-authority-step-proof.v1";
+    }
+
+    #[test]
+    fn a_role_the_service_does_not_hold_is_refused() {
+        let authority = TestAuthority::new(Vec::new());
+        let signers = ExportSigners::new(Some(&authority.attestation_signer), None);
+        let error = signers
+            .signer::<SubjectStatement>()
+            .err()
+            .test_unwrap("Subject is not a service role");
+        assert!(error
+            .to_string()
+            .starts_with(EXPORT_ROLE_NOT_SERVICE_SIGNED));
     }
 }
 

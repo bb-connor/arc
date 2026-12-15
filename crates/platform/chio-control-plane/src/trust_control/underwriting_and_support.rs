@@ -994,14 +994,13 @@ where
 pub fn build_signed_underwriting_policy_input(
     receipt_store: &SqliteReceiptStore,
     budget_db_path: Option<&Path>,
-    authority_seed_path: Option<&Path>,
-    authority_db_path: Option<&Path>,
+    signers: &ExportSigners<'_>,
     certification_registry_file: Option<&Path>,
     query: &UnderwritingPolicyInputQuery,
     receipt_trust: &ReceiptTrustSource,
 ) -> Result<SignedUnderwritingPolicyInput, CliError> {
     let enrollment = ReportReceiptTrust::select(receipt_store, receipt_trust)?;
-    let keypair = load_report_signer::<UnderwritingPolicyInput>(authority_seed_path, authority_db_path)?;
+    let keypair = signers.signer::<UnderwritingPolicyInput>()?;
     let report = build_underwriting_policy_input(
         receipt_store,
         budget_db_path,
@@ -1011,7 +1010,7 @@ pub fn build_signed_underwriting_policy_input(
         receipt_trust,
     )
     .map_err(CliError::from)?;
-    enrollment.checked(|| SignedUnderwritingPolicyInput::sign(report, &keypair).map_err(Into::into))
+    enrollment.checked(|| keypair.sign(report).map_err(Into::into))
 }
 
 pub fn build_underwriting_decision_report(
@@ -1115,8 +1114,7 @@ pub(crate) fn build_underwriting_simulation_report_from_store(
 pub fn issue_signed_underwriting_decision(
     receipt_store: &SqliteReceiptStore,
     budget_db_path: Option<&Path>,
-    authority_seed_path: Option<&Path>,
-    authority_db_path: Option<&Path>,
+    signers: &ExportSigners<'_>,
     certification_registry_file: Option<&Path>,
     query: &UnderwritingPolicyInputQuery,
     supersedes_decision_id: Option<&str>,
@@ -1125,8 +1123,7 @@ pub fn issue_signed_underwriting_decision(
     issue_signed_underwriting_decision_detailed(
         receipt_store,
         budget_db_path,
-        authority_seed_path,
-        authority_db_path,
+        signers,
         certification_registry_file,
         query,
         supersedes_decision_id,
@@ -1140,8 +1137,7 @@ pub fn issue_signed_underwriting_decision(
 pub(crate) fn issue_signed_underwriting_decision_detailed(
     receipt_store: &SqliteReceiptStore,
     budget_db_path: Option<&Path>,
-    authority_seed_path: Option<&Path>,
-    authority_db_path: Option<&Path>,
+    signers: &ExportSigners<'_>,
     certification_registry_file: Option<&Path>,
     query: &UnderwritingPolicyInputQuery,
     supersedes_decision_id: Option<&str>,
@@ -1151,8 +1147,7 @@ pub(crate) fn issue_signed_underwriting_decision_detailed(
 ) -> Result<SignedUnderwritingDecision, TrustHttpError> {
     let enrollment = ReportReceiptTrust::select(receipt_store, receipt_trust)?;
     let clock_now = unix_timestamp_now()?;
-    let keypair = load_report_signer::<chio_underwriting::UnderwritingDecisionArtifact>(authority_seed_path, authority_db_path)
-        .map_err(|error| TrustHttpError::internal(error.to_string()))?;
+    let keypair = signers.signer::<chio_underwriting::UnderwritingDecisionArtifact>()?;
     let report = build_underwriting_decision_report_from_store(
         receipt_store,
         budget_db_path,
@@ -1187,7 +1182,8 @@ pub(crate) fn issue_signed_underwriting_decision_detailed(
     };
     quoted_exposure.apply_to_artifact(&mut artifact);
     let signed = enrollment.checked(|| {
-        SignedUnderwritingDecision::sign(artifact, &keypair)
+        keypair
+            .sign(artifact)
             .map_err(|error| TrustHttpError::internal(error.to_string()))
     })?;
     receipt_store
@@ -1497,6 +1493,7 @@ fn underwriting_simulation_reason_key(
 mod policy_support;
 
 pub(crate) use self::policy_support::*;
+pub use self::policy_support::{ExportSigners, LOCAL_EXPORT_REQUIRES_TRUST_SERVICE};
 
 #[cfg(all(test, target_os = "linux"))]
 #[path = "underwriting_and_support/behavioral_signing_custody_tests.rs"]
@@ -1675,8 +1672,7 @@ mod underwriting_and_support_tests {
         let error = build_signed_underwriting_policy_input(
             &store,
             None,
-            config.authority_seed_path.as_deref(),
-            config.authority_db_path.as_deref(),
+            &ExportSigners::new(None, None),
             None,
             &query,
             &config.receipt_trust,
@@ -1712,8 +1708,7 @@ mod underwriting_and_support_tests {
         let error = build_signed_underwriting_policy_input(
             &store,
             None,
-            None,
-            config.authority_db_path.as_deref(),
+            &ExportSigners::new(None, None),
             None,
             &UnderwritingPolicyInputQuery {
                 capability_id: Some("cap-underwriting-read".into()),
@@ -1741,8 +1736,7 @@ mod underwriting_and_support_tests {
         let report_error = build_signed_underwriting_policy_input(
             &store,
             None,
-            config.authority_seed_path.as_deref(),
-            None,
+            &ExportSigners::new(None, None),
             None,
             &UnderwritingPolicyInputQuery {
                 capability_id: Some("cap-underwriting-read".into()),
@@ -1766,8 +1760,7 @@ mod underwriting_and_support_tests {
         let error = build_signed_underwriting_policy_input(
             &store,
             None,
-            config.authority_seed_path.as_deref(),
-            config.authority_db_path.as_deref(),
+            &ExportSigners::new(None, None),
             None,
             &UnderwritingPolicyInputQuery {
                 capability_id: Some("cap-underwriting-read".into()),

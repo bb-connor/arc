@@ -437,8 +437,7 @@ pub(crate) fn build_credit_loss_lifecycle_report_from_store(
 
 pub(crate) fn issue_signed_credit_loss_lifecycle_detailed(
     receipt_store: &SqliteReceiptStore,
-    authority_seed_path: Option<&Path>,
-    authority_db_path: Option<&Path>,
+    signers: &ExportSigners<'_>,
     request: &CreditLossLifecycleIssueRequest,
     capital_authority: Option<&TrustedCapitalAuthority>,
 ) -> Result<SignedCreditLossLifecycle, TrustHttpError> {
@@ -606,9 +605,9 @@ pub(crate) fn issue_signed_credit_loss_lifecycle_detailed(
         description,
         report,
     };
-    let keypair =
-        load_report_signer::<CreditLossLifecycleArtifact>(authority_seed_path, authority_db_path)?;
-    let signed = SignedCreditLossLifecycle::sign(event, &keypair)
+    let keypair = signers.signer::<CreditLossLifecycleArtifact>()?;
+    let signed = keypair
+        .sign(event)
         .map_err(|error| TrustHttpError::internal(error.to_string()))?;
     receipt_store
         .record_credit_loss_lifecycle(&signed)

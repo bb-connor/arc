@@ -18,18 +18,14 @@ pub(crate) async fn handle_exposure_ledger_report(
         Ok(store) => store,
         Err(response) => return response,
     };
-    let keypair = match load_report_signer::<ExposureLedgerReport>(
-        state.config.authority_seed_path.as_deref(),
-        state.config.authority_db_path.as_deref(),
-    ) {
-        Ok(keypair) => keypair,
-        Err(error) => {
-            return plain_http_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
-        }
+    let signers = ExportSigners::from_state(&state);
+    let keypair = match signers.signer::<ExposureLedgerReport>() {
+        Ok(signer) => signer,
+        Err(error) => return error.into_response(),
     };
 
     match build_exposure_ledger_report_with_context(&receipt_store, &query, read_context) {
-        Ok(report) => match SignedExposureLedgerReport::sign(report, &keypair) {
+        Ok(report) => match keypair.sign(report) {
             Ok(signed) => Json::<SignedExposureLedgerReport>(signed).into_response(),
             Err(error) => plain_http_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
         },

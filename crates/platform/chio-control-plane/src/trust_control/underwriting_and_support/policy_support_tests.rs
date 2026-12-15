@@ -97,12 +97,7 @@ mod liability_verification_keys {
         let attestation = attestation_signer.public_key()?;
         let principal = key(2);
         let pins = [principal.clone()];
-        let keys = LiabilityVerificationKeys::new(
-            own_capability(&own)?,
-            &attestation_signer,
-            &attestation,
-            &pins,
-        );
+        let keys = LiabilityVerificationKeys::new(own_capability(&own)?, &attestation, &pins);
         assert_eq!(check_principal(&keys, &principal)?, principal);
         assert!(keys
             .resolve(AuthorityRole::Capability, &principal.id())
@@ -123,19 +118,9 @@ mod liability_verification_keys {
         let attestation_signer = attestation_signer();
         let attestation = attestation_signer.public_key()?;
         let pins = [key(2)];
-        let keys = LiabilityVerificationKeys::new(
-            own_capability(&own)?,
-            &attestation_signer,
-            &attestation,
-            &pins,
-        );
+        let keys = LiabilityVerificationKeys::new(own_capability(&own)?, &attestation, &pins);
         assert!(not_pinned(check_principal(&keys, &key(3))));
-        let unconfigured = LiabilityVerificationKeys::new(
-            own_capability(&own)?,
-            &attestation_signer,
-            &attestation,
-            &[],
-        );
+        let unconfigured = LiabilityVerificationKeys::new(own_capability(&own)?, &attestation, &[]);
         assert!(not_pinned(check_principal(&unconfigured, &key(2))));
         Ok(())
     }
@@ -145,20 +130,10 @@ mod liability_verification_keys {
         let own = key(1);
         let attestation_signer = attestation_signer();
         let attestation = attestation_signer.public_key()?;
-        let unpinned = LiabilityVerificationKeys::new(
-            own_capability(&own)?,
-            &attestation_signer,
-            &attestation,
-            &[],
-        );
+        let unpinned = LiabilityVerificationKeys::new(own_capability(&own)?, &attestation, &[]);
         assert!(not_pinned(check_principal(&unpinned, &own)));
         let pins = [own.clone()];
-        let pinned_own = LiabilityVerificationKeys::new(
-            own_capability(&own)?,
-            &attestation_signer,
-            &attestation,
-            &pins,
-        );
+        let pinned_own = LiabilityVerificationKeys::new(own_capability(&own)?, &attestation, &pins);
         assert!(not_pinned(check_principal(&pinned_own, &own)));
         Ok(())
     }
@@ -170,12 +145,7 @@ mod liability_verification_keys {
         let attestation = attestation_signer.public_key()?;
         let principal = key(2);
         let pins = [principal.clone()];
-        let keys = LiabilityVerificationKeys::new(
-            own_capability(&own)?,
-            &attestation_signer,
-            &attestation,
-            &pins,
-        );
+        let keys = LiabilityVerificationKeys::new(own_capability(&own)?, &attestation, &pins);
         assert!(not_pinned(check_principal(&keys, &key(3))));
         assert_eq!(check_principal(&keys, &principal)?, principal);
         Ok(())
@@ -186,12 +156,7 @@ mod liability_verification_keys {
         let own = key(1);
         let attestation_signer = attestation_signer();
         let attestation = attestation_signer.public_key()?;
-        let keys = LiabilityVerificationKeys::new(
-            own_capability(&own)?,
-            &attestation_signer,
-            &attestation,
-            &[],
-        );
+        let keys = LiabilityVerificationKeys::new(own_capability(&own)?, &attestation, &[]);
         assert_eq!(
             keys.resolve(AuthorityRole::TrustServiceAttestation, &attestation.id()),
             Some(attestation.clone())
@@ -214,12 +179,7 @@ mod liability_verification_keys {
         let attestation_signer = attestation_signer();
         let attestation = attestation_signer.public_key()?;
         let pins = [attestation.clone()];
-        let keys = LiabilityVerificationKeys::new(
-            own_capability(&own)?,
-            &attestation_signer,
-            &attestation,
-            &pins,
-        );
+        let keys = LiabilityVerificationKeys::new(own_capability(&own)?, &attestation, &pins);
         assert!(not_pinned(check_principal(&keys, &attestation)));
         Ok(())
     }

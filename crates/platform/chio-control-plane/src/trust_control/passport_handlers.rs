@@ -2036,10 +2036,8 @@ mod issuer_authority;
 mod trusted_partner_issuers;
 pub(crate) use trusted_partner_issuers::load_trusted_partner_issuers;
 pub(crate) use trusted_partner_issuers::PresentationIssuerKeys;
-use trusted_partner_issuers::{
-    issuer_key_set, own_capability_lineage,
-    CAPABILITY_AUTHORITY_UNAVAILABLE,
-};
+pub(crate) use trusted_partner_issuers::CAPABILITY_AUTHORITY_UNAVAILABLE;
+use trusted_partner_issuers::{issuer_key_set, own_capability_lineage};
 
 #[cfg(test)]
 pub(crate) use issuer_authority::provisional_test_observer::observe_provisional_issuer_once;

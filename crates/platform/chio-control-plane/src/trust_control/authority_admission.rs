@@ -426,6 +426,33 @@ impl CapabilityAuthority for AdmittedCapabilityAuthority {
             )
         })
     }
+
+    fn sign_capability_export(
+        &self,
+        schema_id: &str,
+        canonical: &chio_core::canonical::CanonicalBytes<
+            chio_core::canonical::CanonicalJsonWitness,
+        >,
+    ) -> Result<chio_core::crypto::SigningOutcome, chio_kernel::KernelError> {
+        chio_kernel::ensure_capability_export_schema(schema_id)?;
+        self.check()?;
+        let outcome = self.inner.sign_capability_export(schema_id, canonical)?;
+        if outcome.public_key.as_bytes() != self.key.as_bytes()
+            || chio_core::crypto::verify_wrapped_bytes(
+                &self.key,
+                schema_id,
+                canonical,
+                &outcome.signature,
+            )
+            .is_err()
+        {
+            return Err(chio_kernel::KernelError::CapabilityIssuanceDenied(
+                "export signer differs from admitted live authority head".to_string(),
+            ));
+        }
+        self.check()?;
+        Ok(outcome)
+    }
 }
 
 #[cfg(test)]
