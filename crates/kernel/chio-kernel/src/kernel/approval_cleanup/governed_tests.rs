@@ -1,7 +1,7 @@
 use super::*;
 use crate::approval::{
     ApprovalDecision, ApprovalFilter, ApprovalRequest, ApprovalReservationCancelOutcome,
-    ApprovalReservationCommitOutcome, ApprovalReservationCreateOutcome, ApprovalReservationMember,
+    ApprovalReservationCommitOutcome, ApprovalReservationInsertOutcome, ApprovalReservationMember,
     ApprovalStoreError, ApprovalStoreProfile, ResolvedApproval,
 };
 use crate::security_admission_operation::{AdmissionOperationState, PreparedAdmissionOperation};
@@ -130,11 +130,11 @@ impl ApprovalStore for Store {
         &self,
         id: &str,
         input: &ApprovalSetReservationInput,
-    ) -> StoreResult<ApprovalReservationCreateOutcome> {
+    ) -> StoreResult<ApprovalReservationInsertOutcome> {
         self.calls.lock().unwrap().push("reserve");
         assert_eq!(id, self.expected.operation_id);
         assert_eq!(input, &self.expected.approval_set);
-        Ok(ApprovalReservationCreateOutcome::Created(
+        Ok(ApprovalReservationInsertOutcome::Created(
             ApprovalReservation::new(id.into(), input.clone())?,
         ))
     }
