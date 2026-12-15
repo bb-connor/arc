@@ -254,17 +254,29 @@ impl KernelRoleSeedFiles {
     }
 
     /// The local kernel authority set: Receipt, Dispatch and Capability, each
-    /// from its file and checked against its enrolled key.
+    /// from its file and checked against its enrolled key, plus the
+    /// Checkpoint slot when its pair is supplied (a checkpointing kernel).
+    /// Half a Checkpoint pair is refused with KERNEL_CHECKPOINT_ROLE_REQUIRED.
     pub(crate) fn authorities(&self, purpose: &str) -> Result<KernelAuthorities, CliError> {
         let receipt = self.receipt(purpose)?;
         let dispatch = self.dispatch(purpose)?;
         let capability = self.capability(purpose)?;
-        let enrolled = DisjointRoleKeys::from_pins([
+        let checkpointing = self.checkpoint_seed_file.is_some() || self.checkpoint_key.is_some();
+        let checkpoint = checkpointing
+            .then(|| self.checkpoint_signer(purpose))
+            .transpose()?;
+        let mut pins = vec![
             (AuthorityRole::Receipt, receipt.key.clone()),
             (AuthorityRole::Dispatch, dispatch.key.clone()),
             (AuthorityRole::Capability, capability.key.clone()),
-        ])
-        .map_err(|error| {
+        ];
+        pins.extend(
+            self.checkpoint_key
+                .clone()
+                .filter(|_| checkpointing)
+                .map(|key| (AuthorityRole::Checkpoint, key)),
+        );
+        let enrolled = DisjointRoleKeys::from_pins(pins).map_err(|error| {
             CliError::policy_error(format!(
                 "the kernel role keys must be distinct for each role: {error}"
             ))
@@ -277,11 +289,15 @@ impl KernelRoleSeedFiles {
                 receipt: load(&receipt, AuthorityRole::Receipt)?,
                 dispatch: load(&dispatch, AuthorityRole::Dispatch)?,
                 capability: load(&capability, AuthorityRole::Capability)?,
-                checkpoint: None,
+                checkpoint,
                 finding_pool: None,
                 exempt_dsse: None,
             },
-            AuthorityProfile::Local,
+            if checkpointing {
+                AuthorityProfile::Checkpointing
+            } else {
+                AuthorityProfile::Local
+            },
         )
         .map_err(|error| CliError::cli_other_error(format!("kernel authority error: {error}")))
     }
@@ -397,6 +413,45 @@ mod tests {
         assert_eq!(
             error.to_string(),
             refusal(KERNEL_CHECKPOINT_ROLE_REQUIRED, "checkpoint", purpose)
+        );
+    }
+
+    #[test]
+    fn the_checkpoint_pair_installs_the_checkpoint_slot() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let base = KernelRoleSeedFiles::fresh_for_tests(dir.path());
+        let local = base.authorities("chio check").expect("local authorities");
+        assert_eq!(local.key_id(AuthorityRole::Checkpoint), None);
+
+        let path = dir.path().join("kernel-checkpoint.seed");
+        let seed = chio_keyring::write_new_seed_file(
+            &path,
+            chio_keyring::seed_file::SeedBinding::Role(AuthorityRole::Checkpoint),
+        )
+        .expect("checkpoint seed");
+        let checkpointing = KernelRoleSeedFiles {
+            checkpoint_seed_file: Some(path),
+            checkpoint_key: Some(seed.public_key()),
+            ..base.clone()
+        };
+        let authorities = checkpointing
+            .authorities("chio check")
+            .expect("checkpointing authorities");
+        assert_eq!(
+            authorities.key_id(AuthorityRole::Checkpoint),
+            Some(seed.public_key().id())
+        );
+
+        let half = KernelRoleSeedFiles {
+            checkpoint_key: Some(seed.public_key()),
+            ..base
+        };
+        let Err(error) = half.authorities("chio check") else {
+            panic!("half a Checkpoint pair was accepted");
+        };
+        assert_eq!(
+            error.to_string(),
+            refusal(KERNEL_CHECKPOINT_ROLE_REQUIRED, "checkpoint", "chio check")
         );
     }
 

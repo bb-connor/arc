@@ -99,6 +99,20 @@ fn generate_refuses_an_existing_file_and_leaves_it_unchanged() -> Outcome {
 }
 
 #[test]
+fn generate_creates_a_missing_parent_directory_owner_only() -> Outcome {
+    let dir = private_dir()?;
+    let keys = dir.path().join("keys");
+    let out = keys.join("receipt.seed");
+    generate_seed_file(SeedBinding::Role(AuthorityRole::Receipt), &out)?;
+    assert_eq!(
+        std::fs::metadata(&keys)?.permissions().mode() & 0o777,
+        0o700
+    );
+    assert_eq!(std::fs::metadata(&out)?.permissions().mode() & 0o777, 0o600);
+    Ok(())
+}
+
+#[test]
 fn show_public_key_prints_its_key_id_and_no_role_without_a_log() -> Outcome {
     let public_key = Keypair::from_seed(&[3; 32]).public_key();
     let report = show_public_key(&public_key.to_text(), None)?;
