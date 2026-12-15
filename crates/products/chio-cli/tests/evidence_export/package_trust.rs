@@ -14,7 +14,8 @@ impl Fixture {
         let db = directory.path().join("receipts.sqlite3");
         let seed = directory.path().join("kernel.seed");
         let package = directory.path().join("package");
-        let signer = chio_control_plane::load_or_create_authority_keypair(&seed).test_unwrap();
+        let signer =
+            chio_control_plane::test_keys::write_authority_seed_file(&seed, 0x55).test_unwrap();
         let store = SqliteReceiptStore::open(&db).test_unwrap();
         for timestamp in [100, 101] {
             store

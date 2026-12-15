@@ -133,6 +133,9 @@ pub fn write_authority_seed_file(
     seed: u8,
 ) -> Result<Keypair, TestKeysError> {
     let keypair = keypair(seed);
-    crate::write_private_file_atomically(path, format!("{}\n", keypair.seed_hex()).as_bytes())?;
+    crate::durable_admission::write_private_file_atomically(
+        path,
+        format!("{}\n", keypair.seed_hex()).as_bytes(),
+    )?;
     Ok(keypair)
 }

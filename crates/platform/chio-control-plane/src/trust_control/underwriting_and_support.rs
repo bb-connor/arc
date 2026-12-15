@@ -1727,7 +1727,8 @@ mod underwriting_and_support_tests {
         let directory = chio_test_support::private_tempdir().test_unwrap();
         let (mut config, _, store) = minimal_trust_service_config(directory.path());
         let path = directory.path().join("bad.seed");
-        crate::write_private_file_atomically(&path, b"invalid-seed").test_unwrap();
+        crate::durable_admission::write_private_file_atomically(&path, b"invalid-seed")
+            .test_unwrap();
         config.authority_seed_path = Some(path);
         let selection = ReportReceiptTrust::select(&store, &config.receipt_trust).test_unwrap();
         let error =
