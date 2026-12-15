@@ -1740,14 +1740,15 @@ mod config_and_public_tests {
         let different: Arc<dyn Clock> = Arc::new(chio_security_types::clock::SystemClock);
         let clock_error = public_authority_status(&config, &different).test_unwrap_err();
         assert!(clock_error.to_string().contains("enrolled host clock"));
-        assert!(
-            public_replicated_authority_verification_status(&path, &config, &different).is_err()
-        );
+assert!(matches!(
+            public_replicated_authority_verification_status(&path, &config, &different),
+            Err(error) if error.to_string().contains("public authority inspection requires the enrolled host clock")
+        ));
         let other_path = directory.path().join("other.sqlite3");
-        assert!(
-            public_authority_verification_status(&other_path, &config, &observer.host.clock())
-                .is_err()
-        );
+assert!(matches!(
+            public_authority_verification_status(&other_path, &config, &observer.host.clock()),
+            Err(error) if error.to_string().contains("requested database has no matching SQLite authority host")
+        ));
         let denial = resolve_oid4vp_verifier_signing_key(&config).test_unwrap_err();
         assert!(matches!(denial, CliError::Chio(_)));
         assert!(denial
@@ -1766,8 +1767,14 @@ mod config_and_public_tests {
             .to_string()
             .contains("database its owner has initialized"));
         config.authority_seed_path = Some(directory.path().join("unused.seed"));
-        assert!(resolve_oid4vp_verifier_signing_key(&config).is_err());
-        assert!(resolve_public_registry_signing_key(&config, &observer.host.clock()).is_err());
+        assert!(matches!(
+            resolve_oid4vp_verifier_signing_key(&config),
+            Err(error) if error.to_string().contains("SQLite authority cannot share seed or keyring custody")
+        ));
+        assert!(matches!(
+            resolve_public_registry_signing_key(&config, &observer.host.clock()),
+            Err(error) if error.to_string().contains("behavioral feed export requires either --authority-seed-file or --authority-db, not both")
+        ));
         assert_eq!(std::fs::read_dir(directory.path()).test_unwrap().count(), 0);
     }
 
@@ -1794,7 +1801,10 @@ mod config_and_public_tests {
         let public_error =
             public_authority_status(&config, &config.authority_clock()).test_unwrap_err();
         assert_eq!(error.to_string(), public_error.to_string());
-        assert!(resolve_oid4vp_verifier_signing_key(&config).is_err());
+        assert!(matches!(
+            resolve_oid4vp_verifier_signing_key(&config),
+            Err(error) if error.to_string().contains("public authority inspection requires a configured authority signing seed that already exists")
+        ));
         assert_eq!(std::fs::read_dir(directory.path()).test_unwrap().count(), 0);
     }
 

@@ -76,7 +76,10 @@ fn nested_admission_keeps_the_same_publication_until_the_last_read() -> Test {
     assert_eq!(counter.counts.signer_requests.load(SeqCst), 0);
     installation.check(&source.view, &snapshot)?;
     counter.counts.retired.store(true, SeqCst);
-    assert!(installation.check(&source.view, &snapshot).is_err());
+    assert!(matches!(
+        installation.check(&source.view, &snapshot),
+        Err(KernelError::UntrustedIssuer)
+    ));
     drop(installation);
     assert!(counter.counts.held.load(SeqCst));
     drop(nested);
@@ -92,13 +95,15 @@ fn wrong_clock_or_installed_issuer_never_reaches_the_backend() -> Test {
     let other = issuer(43)?;
     let other_counter = &other.host;
     let spare = slots.clone();
-    assert!(CapabilityIssuanceSource::new_sqlite(
-        &kernel,
-        |_| other.build(Arc::new(chio_security_types::clock::FixedClock::new(10))),
-        move || Ok(spare.clone()),
-        None
-    )
-    .is_err());
+    assert!(matches!(
+        CapabilityIssuanceSource::new_sqlite(
+            &kernel,
+            |_| other.build(Arc::new(chio_security_types::clock::FixedClock::new(10))),
+            move || Ok(spare.clone()),
+            None
+        ),
+        Err(KernelError::UntrustedIssuer)
+    ));
     assert_eq!(other_counter.counts.observations.load(SeqCst), 0);
     let source = CapabilityIssuanceSource::new_sqlite(
         &kernel,
@@ -106,10 +111,16 @@ fn wrong_clock_or_installed_issuer_never_reaches_the_backend() -> Test {
         move || Ok(slots.clone()),
         None,
     )?;
-    assert!(source.rotate_sqlite().is_err());
+    assert!(matches!(
+        source.rotate_sqlite(),
+        Err(KernelError::UntrustedIssuer)
+    ));
     assert_eq!(counter.counts.observations.load(SeqCst), 0);
-    assert!(source.select().is_err());
-    assert!(source.observe_sqlite_startup().is_err());
+    assert!(matches!(source.select(), Err(KernelError::UntrustedIssuer)));
+    assert!(matches!(
+        source.observe_sqlite_startup(),
+        Err(KernelError::UntrustedIssuer)
+    ));
     assert_eq!(counter.counts.observations.load(SeqCst), 2);
     assert_eq!(counter.counts.signer_requests.load(SeqCst), 0);
     assert!(!counter.counts.held.load(SeqCst));
@@ -122,11 +133,14 @@ fn an_unrelated_kernel_cannot_select_this_publication() -> Test {
     let (other, unrelated) = kernel()?;
     let view = first.capability_issuer_view();
     let lease = view.acquire(&slots)?;
-    assert!(view.acquire(&unrelated).is_err());
-    assert!(other
-        .capability_issuer_view()
-        .require_current(&lease)
-        .is_err());
+    assert!(matches!(
+        view.acquire(&unrelated),
+        Err(chio_kernel::KernelBuildError::Stale)
+    ));
+    assert!(matches!(
+        other.capability_issuer_view().require_current(&lease),
+        Err(chio_kernel::KernelBuildError::Stale)
+    ));
     Ok(())
 }
 
@@ -245,7 +259,10 @@ fn cluster_selection_retains_one_elected_head_and_detects_lost_kernel() -> Test 
     selected.bound.enrollment().require_held_head(&nested)?;
     selected.check(&source.view, &snapshot)?;
     drop(kernel);
-    assert!(selected.check(&source.view, &snapshot).is_err());
+    assert!(matches!(
+        selected.check(&source.view, &snapshot),
+        Err(KernelError::UntrustedIssuer)
+    ));
     assert_eq!(fixture.host.counts.observations.load(SeqCst), 1);
     assert_eq!(fixture.host.counts.signer_requests.load(SeqCst), 0);
     drop((selected, snapshot));

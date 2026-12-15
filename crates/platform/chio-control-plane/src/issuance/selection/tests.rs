@@ -173,11 +173,12 @@ fn a_capability_export_verifies_under_the_lease() -> TestResult {
     let lease = source.verification_keys()?;
     assert_eq!(envelope.verify(&lease)?.body().decision, "approve");
     host.live.store(false, SeqCst);
-    assert!(source
-        .sign_export(Decision {
+    assert!(matches!(
+        source.sign_export(Decision {
             decision: "approve"
-        })
-        .is_err());
+        }),
+        Err(KernelError::UntrustedIssuer)
+    ));
     assert_eq!(host.exports.load(SeqCst), 1);
     Ok(())
 }
@@ -225,17 +226,23 @@ fn wrong_allocation_zero_stale_and_unenrolled_heads_never_reach_backend() -> Tes
         let source = CapabilityIssuanceSource::new(&kernel, move || {
             active.select(generation, active.expected.id(), Arc::clone(&active.slots))
         });
-        assert!(source.select().is_err());
+        assert!(matches!(source.select(), Err(KernelError::UntrustedIssuer)));
         let mut drops = host.drops.lock().map_err(|_| "drop history unavailable")?;
         assert_eq!(&*drops, &["backend", "guard"]);
         drops.clear();
     }
     let copy = inputs(Keypair::from_seed(&[41; 32]))?.authorities;
     let foreign = TestHead::new(copy);
-    assert!(foreign.source(&kernel).select().is_err());
+    assert!(matches!(
+        foreign.source(&kernel).select(),
+        Err(KernelError::UntrustedIssuer)
+    ));
     assert_eq!(foreign.reads.load(SeqCst), 0);
     host.live.store(false, SeqCst);
-    assert!(host.source(&kernel).select().is_err());
+    assert!(matches!(
+        host.source(&kernel).select(),
+        Err(KernelError::UntrustedIssuer)
+    ));
     assert_eq!(host.reads.load(SeqCst), 0);
     Ok(())
 }
@@ -249,9 +256,12 @@ fn failed_backend_or_rotation_during_identity_read_refuses_selection() -> TestRe
     let source = CapabilityIssuanceSource::new(&kernel, move || {
         active.select(1, wrong, Arc::clone(&active.slots))
     });
-    assert!(source.select().is_err());
+    assert!(matches!(source.select(), Err(KernelError::UntrustedIssuer)));
     host.retire_on_read.store(true, SeqCst);
-    assert!(host.source(&kernel).select().is_err());
+    assert!(matches!(
+        host.source(&kernel).select(),
+        Err(KernelError::UntrustedIssuer)
+    ));
     assert_eq!(host.released.load(SeqCst), 2);
     Ok(())
 }
@@ -263,9 +273,15 @@ fn changed_head_or_different_kernel_cannot_finish_the_original_batch() -> TestRe
     let host = TestHead::new(slots);
     let source = host.source(&live);
     let selection = source.select()?;
-    assert!(host.source(&other).require_current(&selection).is_err());
+    assert!(matches!(
+        host.source(&other).require_current(&selection),
+        Err(KernelError::UntrustedIssuer)
+    ));
     host.live.store(false, SeqCst);
-    assert!(source.require_current(&selection).is_err());
+    assert!(matches!(
+        source.require_current(&selection),
+        Err(KernelError::UntrustedIssuer)
+    ));
     assert_eq!(host.released.load(SeqCst), 0);
     drop(selection);
     assert_eq!(host.released.load(SeqCst), 1);
@@ -297,7 +313,10 @@ fn admission_receives_one_verified_selection_and_cannot_replace_it() -> TestResu
             head: Arc::clone(&other),
         }))
     });
-    assert!(replaced.select().is_err());
+    assert!(matches!(
+        replaced.select(),
+        Err(KernelError::UntrustedIssuer)
+    ));
     assert_eq!(host.released.load(SeqCst), 2);
     Ok(())
 }
@@ -308,14 +327,17 @@ fn admission_refusal_or_retirement_cannot_return_a_live_batch() -> TestResult {
     let host = TestHead::new(slots);
     let source = Arc::new(host.source(&kernel));
     let denied = source.with_admission(|_, _, _, _| Err(KernelError::UntrustedIssuer));
-    assert!(denied.select().is_err());
+    assert!(matches!(denied.select(), Err(KernelError::UntrustedIssuer)));
     assert_eq!(host.released.load(SeqCst), 1);
     let retired = Arc::clone(&host);
     let changed = source.with_admission(move |backend, _, _, _| {
         retired.live.store(false, SeqCst);
         Ok(backend)
     });
-    assert!(changed.select().is_err());
+    assert!(matches!(
+        changed.select(),
+        Err(KernelError::UntrustedIssuer)
+    ));
     assert_eq!(host.released.load(SeqCst), 2);
     assert_eq!(host.reads.load(SeqCst), 2);
     Ok(())
@@ -333,17 +355,24 @@ fn startup_observes_only_verified_heads_under_both_guards() -> TestResult {
     })?;
     assert_eq!(observed, host.generation);
     assert!(source.sqlite_host().is_none());
-    assert!(source.observe_sqlite_startup().is_err());
-    assert!(source.rotate_sqlite().is_err());
+    assert!(matches!(
+        source.observe_sqlite_startup(),
+        Err(KernelError::UntrustedIssuer)
+    ));
+    assert!(matches!(
+        source.rotate_sqlite(),
+        Err(KernelError::UntrustedIssuer)
+    ));
     assert_eq!(host.released.load(SeqCst), 1);
     let admitted = source.with_admission(|backend, _, _, _| Ok(backend));
     assert!(Arc::ptr_eq(&source.clock(), &admitted.clock()));
     let result = admitted.with_current_head(|_, _| host.live.store(false, SeqCst));
-    assert!(result.is_err());
+    assert!(matches!(result, Err(KernelError::UntrustedIssuer)));
     let invoked = AtomicBool::new(false);
-    assert!(source
-        .with_current_head(|_, _| invoked.store(true, SeqCst))
-        .is_err());
+    assert!(matches!(
+        source.with_current_head(|_, _| invoked.store(true, SeqCst)),
+        Err(KernelError::UntrustedIssuer)
+    ));
     assert!(!invoked.load(SeqCst));
     Ok(())
 }
