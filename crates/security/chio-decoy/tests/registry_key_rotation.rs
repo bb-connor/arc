@@ -18,9 +18,8 @@ use chio_security_types::ports::{
     TenantId,
 };
 use chio_security_types::{
-    DecoyArtifactLookup, DecoyScan, DecoySurface,
-    DecoyVersion, EncryptedDecoyEnvelope, SealedDecoyCasRequest, SealedDecoyPage,
-    SealedDecoyRecord, SealedMarkerLookup,
+    DecoyArtifactLookup, DecoyScan, DecoySurface, DecoyVersion, EncryptedDecoyEnvelope,
+    SealedDecoyCasRequest, SealedDecoyPage, SealedDecoyRecord, SealedMarkerLookup,
 };
 use chio_test_support::prelude::*;
 

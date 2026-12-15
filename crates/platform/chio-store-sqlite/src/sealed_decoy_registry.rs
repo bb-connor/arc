@@ -374,11 +374,7 @@ fn verify_runtime_configuration(connection: &Connection) -> PortResult<()> {
         return Err(PortError::unavailable());
     }
 
-    for table in [
-        RECORDS_TABLE,
-        OPERATIONS_TABLE,
-        TRANSITIONS_TABLE,
-    ] {
+    for table in [RECORDS_TABLE, OPERATIONS_TABLE, TRANSITIONS_TABLE] {
         let flags: Option<(i64, i64)> = connection
             .query_row(
                 "SELECT wr, strict FROM pragma_table_list \
