@@ -117,6 +117,11 @@ pub struct TrustServiceConfig {
     /// Revocation partner registry. Every passport door re-reads it, and the
     /// mirror of each partner's revocation feed sits beside it.
     pub revocation_partners_file: Option<PathBuf>,
+    /// Pinned trusted-partner issuer keys (pk1, Capability role) per partner
+    /// id. The challenge and federated-issue doors accept credentials from
+    /// these keys besides the service's own authority keys. `None` accepts
+    /// the own authority keys only; an unreadable or malformed file refuses.
+    pub trusted_partner_issuers_file: Option<PathBuf>,
     pub passport_issuance_offers_file: Option<PathBuf>,
     pub certification_registry_file: Option<PathBuf>,
     pub certification_discovery_file: Option<PathBuf>,
@@ -537,6 +542,7 @@ mod service_config_tests {
             verifier_challenge_db_path: None,
             passport_statuses_file: None,
             revocation_partners_file: None,
+            trusted_partner_issuers_file: None,
             passport_issuance_offers_file: None,
             certification_registry_file: None,
             certification_discovery_file: None,
