@@ -595,7 +595,7 @@ fn issuable_passport(issued_at: u64) -> Result<AgentPassport, Box<dyn std::error
         &chio_reputation::ReputationConfig::default(),
     );
     let credential = chio_credentials::issue_reputation_credential(
-        &crate::passport_verifier::test_fixtures::reputation_issuer(94),
+        &crate::test_keys::capability_signer(94),
         scorecard,
         chio_credentials::ChioCredentialEvidence {
             query: chio_credentials::AttestationWindow {

@@ -21,7 +21,7 @@ fn passport() -> Result<AgentPassport, Box<dyn std::error::Error>> {
         &chio_reputation::ReputationConfig::default(),
     );
     let credential = issue_reputation_credential(
-        &crate::passport_verifier::test_fixtures::reputation_issuer(94),
+        &crate::test_keys::capability_signer(94),
         scorecard,
         ChioCredentialEvidence {
             query: AttestationWindow {
