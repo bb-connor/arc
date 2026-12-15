@@ -10,6 +10,7 @@ use super::report_validation::{
     load_capability_authority_with_deferred_lineage, validate_caller,
 };
 use super::*;
+use chio_core::crypto::KeySet;
 
 #[path = "passport_handlers/public_authority_trust.rs"]
 mod public_authority_trust;
@@ -1174,11 +1175,12 @@ fn get_public_oid4vp_request(
         Ok(keys) => keys,
         Err(error) => return plain_http_error(StatusCode::CONFLICT, &error.to_string()),
     };
-    if let Err(error) = verify_signed_oid4vp_request_object_with_any_key(
-        &request_jwt,
-        &trusted_public_keys,
-        clock_now,
-    ) {
+    let verifier_keys = match KeySet::from_untrusted_keys(trusted_public_keys) {
+        Ok(keys) => keys,
+        Err(error) => return plain_http_error(StatusCode::CONFLICT, &error.to_string()),
+    };
+    if let Err(error) = verify_signed_oid4vp_request_object(&request_jwt, &verifier_keys, clock_now)
+    {
         return plain_http_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
     }
     if request.jti != request_id {
