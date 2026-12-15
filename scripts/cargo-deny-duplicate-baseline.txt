@@ -16,9 +16,6 @@ clap 2.34.0 4.6.0
 const-oid 0.9.6 0.10.2
 cpufeatures 0.2.17 0.3.0
 crypto-common 0.1.7 0.2.2
-darling 0.20.11 0.23.0
-darling_core 0.20.11 0.23.0
-darling_macro 0.20.11 0.23.0
 dashmap 5.5.3 6.1.0
 der 0.7.10 0.8.2
 digest 0.9.0 0.10.7 0.11.2
