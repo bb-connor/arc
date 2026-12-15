@@ -937,7 +937,7 @@ fn catch_up_rejects_divergent_chain_root_before_advancing_head(
         Some(chio_core::hashing::Hash::zero())
     );
     forged.body.chain_root = Some(chio_core::hashing::Hash::zero());
-    forged.signature = keypair.sign_wrapped(
+    forged.signature = checkpoint_test_keypair().sign_wrapped(
         chio_core::receipt::checkpoint::CHECKPOINT_SCHEMA,
         &chio_core::CanonicalBytes::from_serializable(&forged.body)?,
     )?;
@@ -1065,10 +1065,12 @@ fn tampered_checkpoint_signature_column_denies_append() -> Result<(), Box<dyn st
     // Corrupt ONLY the persisted signature column (statement_json/body intact),
     // bypassing the immutability trigger. A DIFFERENT but well-formed ML-DSA
     // signature (over unrelated bytes) keeps the row parseable.
-    let tampered_signature_hex = keypair
-        .sign_exempt(
-            chio_core::crypto::ExemptFormat::JwsSigningInput,
-            b"unrelated-bytes-for-a-different-valid-signature",
+    let tampered_signature_hex = checkpoint_test_keypair()
+        .sign_wrapped(
+            chio_core::receipt::checkpoint::CHECKPOINT_SCHEMA,
+            &chio_core::CanonicalBytes::from_serializable(&serde_json::json!({
+                "unrelated": "bytes for a different valid signature"
+            }))?,
         )?
         .to_text();
     {

@@ -49,8 +49,8 @@ fn synthetic_anchor(label: &str, federated_parent: Option<String>) -> Capability
     let issuer = Keypair::generate();
     CapabilitySnapshot {
         capability_id: format!("fed-del-{}", sha256_hex(label.as_bytes())),
-        subject_key: subject.public_key().id().to_hex(),
-        issuer_key: issuer.public_key().id().to_hex(),
+        subject_key: subject.public_key().to_text(),
+        issuer_key: issuer.public_key().to_text(),
         issued_at: 100,
         expires_at: 1_000,
         grants_json: serde_json::to_string(&ChioScope::default()).test_unwrap(),
