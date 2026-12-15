@@ -392,12 +392,14 @@ fn normalize_declared_evidence_graph_node_ids(
         refresh_graph_node_hashes(&artifact_root, &mut evidence_graph)?;
         write_json_line_file(&evidence_graph_path, &evidence_graph)?;
         let passport_path = evidence_graph_path.with_file_name("transaction-passport.json");
-        if passport_path.is_file()
-            && !preserves_evidence_graph_digest_mismatch(descriptor, out, &evidence_graph_path)
-        {
+        if passport_path.is_file() {
+            // Every passport is re-signed by the fixture issuer; a digest
+            // mismatch negative keeps only its deliberately stale digest.
             let mut passport = read_json_value(&passport_path)?;
-            passport["evidence_graph_sha256"] =
-                serde_json::Value::String(sha256_file(&evidence_graph_path)?);
+            if !preserves_evidence_graph_digest_mismatch(descriptor, out, &evidence_graph_path) {
+                passport["evidence_graph_sha256"] =
+                    serde_json::Value::String(sha256_file(&evidence_graph_path)?);
+            }
             write_fixture_signed_transaction_passport(&passport_path, passport)?;
         }
     }
