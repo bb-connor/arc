@@ -80,6 +80,8 @@ const OTHER_ROLE_ROWS: &[(&str, AuthorityRole)] = &[
     ("chio.mcp.session-credential-call.v1", Receipt),
     ("chio.mcp.session-credential.v1", Receipt),
     ("chio.process.container-launch.v1", Receipt),
+    // Ship blocker 3 (lead, 2026-12-15): the kernel-signed workflow receipt.
+    ("chio.workflow-receipt.v1", Receipt),
     // Dispatch: Execution nonces and caller dispatch authorization.
     ("chio.execution_nonce.v1", Dispatch),
     ("chio.operation_execution_nonce.v1", Dispatch),

@@ -124,6 +124,11 @@ impl LoopbackRoleSeeds {
         role_signer(AuthorityRole::ExemptDsse, &self.buyer_dsse)
     }
 
+    /// The buyer kernel's Receipt signer: it signs the workflow receipt.
+    pub fn buyer_receipt_signer(&self) -> RoleSigner {
+        role_signer(AuthorityRole::Receipt, &self.buyer_receipt)
+    }
+
     /// The vendor's ExemptDsse passport signer for bilateral envelopes.
     pub fn vendor_dsse_signer(&self, step_index: usize) -> Result<RoleSigner, ChioPackageError> {
         Ok(role_signer(

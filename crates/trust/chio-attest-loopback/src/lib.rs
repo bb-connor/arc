@@ -635,9 +635,11 @@ fn resign_workflow_receipt(
     seeds: &LoopbackRoleSeeds,
     package: &mut ChioProofPackage,
 ) -> Result<(), ChioPackageError> {
-    let buyer_key = keypair(&seeds.lease_authority);
-    let mut workflow = WorkflowReceipt::sign(package.workflow_receipt.body(), &buyer_key)
-        .map_err(|error| ChioPackageError::Workflow(error.to_string()))?;
+    let mut workflow = WorkflowReceipt::sign(
+        package.workflow_receipt.body(),
+        &seeds.buyer_receipt_signer(),
+    )
+    .map_err(|error| ChioPackageError::Workflow(error.to_string()))?;
     for (index, vendor) in VENDORS.iter().enumerate() {
         let key = keypair(&seeds.vendor(index)?.dsse);
         workflow
