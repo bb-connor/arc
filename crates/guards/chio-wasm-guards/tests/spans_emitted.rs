@@ -11,7 +11,7 @@ use chio_wasm_guards::{
     guard_fetch_blob_span, guard_host_call_span, guard_verify_span, Engine, GuardRequest,
     GuardVerdict, WasmGuard, WasmGuardAbi, WasmGuardError, HOST_FETCH_BLOB, SPAN_GUARD_EVALUATE,
     SPAN_GUARD_FETCH_BLOB, SPAN_GUARD_HOST_CALL, SPAN_GUARD_RELOAD, SPAN_GUARD_VERIFY,
-    VERIFY_MODE_ED25519, VERIFY_RESULT_OK,
+    VERIFY_MODE_ML_DSA_87, VERIFY_RESULT_OK,
 };
 use tracing::field::{Field, Visit};
 use tracing::span::Attributes;
@@ -168,15 +168,15 @@ fn make_test_request() -> ToolCallRequest {
     let capability = match CapabilityToken::sign(
         CapabilityTokenBody {
             id: "cap-1".to_string(),
-            issuer: issuer.public_key(),
-            subject: subject.public_key(),
+            issuer: issuer.public_key().id(),
+            subject: subject.public_key().id(),
             scope: ChioScope::default(),
             issued_at: 0,
             expires_at: u64::MAX,
             delegation_chain: vec![],
             aggregate_invocation_budget: None,
         },
-        &issuer,
+        &chio_core::crypto::RoleSigner::new(chio_core::crypto::AuthorityRole::Capability, std::sync::Arc::new(issuer.clone())),
     ) {
         Ok(token) => token,
         Err(err) => panic!("capability signing failed: {err}"),
@@ -291,7 +291,7 @@ fn host_fetch_blob_and_verify_helpers_emit_exact_fields() {
         let fetch_span = guard_fetch_blob_span("bundle-1", 128);
         let _fetch_guard = fetch_span.enter();
 
-        let verify_span = guard_verify_span(VERIFY_MODE_ED25519, Some(VERIFY_RESULT_OK));
+        let verify_span = guard_verify_span(VERIFY_MODE_ML_DSA_87, Some(VERIFY_RESULT_OK));
         let _verify_guard = verify_span.enter();
     });
 
@@ -304,7 +304,7 @@ fn host_fetch_blob_and_verify_helpers_emit_exact_fields() {
     assert_eq!(field(fetch, "bytes"), "128");
 
     let verify = span_by_name(&spans, SPAN_GUARD_VERIFY);
-    assert_eq!(field(verify, "mode"), "ed25519");
+    assert_eq!(field(verify, "mode"), "ml_dsa_87");
     assert_eq!(field(verify, "result"), "ok");
 }
 

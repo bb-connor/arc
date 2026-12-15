@@ -31,8 +31,6 @@ pub(crate) use self::reputation::{
 };
 
 #[cfg(test)]
-use self::attestation::verify_runtime_attestation_for_issuance;
-#[cfg(test)]
 use chio_test_support::clock::unix_seconds as unix_now;
 
 #[cfg(test)]

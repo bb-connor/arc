@@ -1,6 +1,6 @@
 [package]
 name = "chio-guard-registry"
-description = "Chio guard OCI registry client with local Sigstore bundle verification and offline cache support"
+description = "Chio guard OCI registry client with ML-DSA-87 guard module admission and offline cache support"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -15,16 +15,20 @@ name = "chio_guard_registry"
 default = []
 # Marketplace: gates the optional `price: GuardPrice` and
 # `reputation_floor: ReputationTier` manifest fields. Default-off so the
-# local Sigstore bundle verification and pull paths keep working unchanged. Enabling
-# this feature wires the marketplace discovery surface.
+# module admission and pull paths keep working unchanged. Enabling this
+# feature wires the marketplace discovery surface.
 marketplace = ["dep:chio-reputation"]
 
 [dependencies]
-chio-attest-verify = { workspace = true }
 chio-core-types = { workspace = true }
 chio-egress-contract = { workspace = true, features = ["reqwest-egress"] }
 chio-reputation = { workspace = true, optional = true }
-oci-distribution = { version = "0.11", default-features = false, features = ["rustls-tls"] }
+# The one guard module verifier: the registry admits cached modules only
+# through `chio_wasm_guards::verify_signed_module`.
+chio-wasm-guards = { workspace = true }
+# OCI reference parsing only. Every registry request, publish and pull,
+# goes through chio-egress-contract, whose TLS comes from chio-tls.
+oci-spec = { version = "0.9", default-features = false, features = ["distribution"] }
 reqwest = { workspace = true, features = ["json", "query", "rustls"] }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }

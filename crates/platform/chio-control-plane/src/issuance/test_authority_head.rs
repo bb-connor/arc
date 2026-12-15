@@ -111,7 +111,7 @@ impl AuthoritySignerSource for TestAuthorityHead {
         {
             return Err(AuthorityStoreError::Fence("different test issuer".into()));
         }
-        Ok(RoleSigner::new(AuthorityRole::Capability, Arc::clone(backend)))
+        Ok(RoleSigner::new(AuthorityRole::Capability, backend.clone()))
     }
 }
 
@@ -141,4 +141,56 @@ pub(crate) fn single_key_enrollment(
     let enrollment = AuthorityEnrollment::new(anchor, pins)?;
     let publication = AuthorityPublication::new(&enrollment, key_id, NonZeroU64::MIN)?;
     Ok((enrollment, publication))
+}
+
+/// Provisions a one-key SQLite Capability authority at `path` whose enrolled
+/// head is `capability` (activated at `at`, signing through a
+/// [`TestAuthorityHead`]), over a test kernel built on `clock` whose
+/// Capability slot is that key. Installs the authority path, the host and
+/// the issuance source in `config`. The source holds only a weak view of
+/// the returned kernel: keep it alive for the test.
+pub(crate) fn install_single_key_authority(
+    config: &mut crate::trust_control::TrustServiceConfig,
+    path: &std::path::Path,
+    capability: Keypair,
+    clock: Arc<dyn chio_security_types::clock::Clock>,
+    at: u64,
+) -> Result<chio_kernel::ChioKernel, Box<dyn std::error::Error>> {
+    use crate::issuance::{CapabilityIssuanceSource, SqliteAuthorityHost};
+    let issuer = capability.public_key();
+    let inputs = crate::kernel_builder::tests::inputs_with_capability(
+        crate::test_keys::keypair(41),
+        capability.clone(),
+    )?;
+    let slots = Arc::clone(&inputs.authorities);
+    let kernel = crate::build_kernel_with_clock(
+        crate::kernel_builder::tests::policy_fixture(),
+        inputs,
+        clock,
+    )?;
+    config.authority_db_path = Some(path.to_path_buf());
+    let policy = config.authority_replication_clock_policy()?;
+    let (enrollment, publication) = single_key_enrollment("test-authority", &issuer, at)?;
+    let owner = TestAuthorityHead::new(publication, Some(Arc::new(capability)), false);
+    let enrollment = Arc::new(enrollment.with_local_head(owner.clone()));
+    let host_path = path.to_path_buf();
+    let issuance = Arc::new(CapabilityIssuanceSource::new_sqlite(
+        &kernel,
+        |clock| SqliteAuthorityHost::issuer(host_path, clock, policy, enrollment, owner.clone()),
+        move || Ok(Arc::clone(&slots)),
+        None,
+    )?);
+    let host = issuance
+        .sqlite_host()
+        .ok_or("issuance source has no SQLite host")?;
+    chio_store_sqlite::authority::SqliteCapabilityAuthority::provision(
+        host.path(),
+        host.clock(),
+        host.policy(),
+        host.enrollment(),
+        Some(owner),
+    )?;
+    config.sqlite_authority = Some(Arc::clone(host));
+    config.capability_issuance = Some(issuance);
+    Ok(kernel)
 }

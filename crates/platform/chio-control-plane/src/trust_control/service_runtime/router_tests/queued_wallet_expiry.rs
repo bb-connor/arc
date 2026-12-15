@@ -18,6 +18,8 @@ const HANG_GUARD: Duration = Duration::from_secs(15);
 struct Wallet {
     _directory: tempfile::TempDir,
     _issuers: PinnedPassportIssuers,
+    /// The kernel behind a SQLite signing authority, when one is installed.
+    _authority: Option<chio_kernel::ChioKernel>,
     state: TrustServiceState,
     path: PathBuf,
     passport: AgentPassport,
@@ -27,14 +29,14 @@ struct Wallet {
 }
 
 fn passport(now: u64) -> TestResult<AgentPassport> {
-    let subject = Keypair::from_seed(&[93; 32]);
     let scorecard = chio_reputation::compute_local_scorecard(
-        &subject.public_key().id().to_hex(),
+        &crate::test_keys::key_id(93).to_hex(),
         now,
         &chio_reputation::LocalReputationCorpus::default(),
         &chio_reputation::ReputationConfig::default(),
     );
     let credential = chio_credentials::issue_reputation_credential(
+        // A pinned passport fixture issuer.
         &crate::test_keys::capability_signer(94),
         scorecard,
         chio_credentials::ChioCredentialEvidence {
@@ -73,24 +75,27 @@ impl Wallet {
         let mut state = metrics_state("service-secret");
         state.finding_challenge_clock = chio_test_support::clock::clock();
         state.config.advertise_url = Some("https://wallet.example.test".to_string());
-        if sqlite {
-            // A verification-only SQLite authority on the service clock.
-            let database = directory.path().join("authority.sqlite3");
-            let enrollment = chio_store_sqlite::TestAuthorityHost::new(0x4b, 1)?;
-            let host = crate::issuance::SqliteAuthorityHost::observer(
-                database.clone(),
-                Arc::clone(&state.finding_challenge_clock),
-                state.config.authority_replication_clock_policy()?,
-                enrollment.observer(),
-            )?;
-            state.config.authority_db_path = Some(database);
-            state.config.sqlite_authority = Some(host);
-        } else {
+        if !sqlite {
             state.config.authority_seed_path = Some(seed);
         }
         state.config.passport_issuance_offers_file = Some(path.clone());
         let issuers = pin_passport_fixture_issuers(&mut state)?;
         let now = state.finding_challenge_clock.unix_millis()?.as_secs();
+        // The SQLite signing authority replaces the verify-only lineage the
+        // fixture issuers were pinned against; its key is no fixture issuer.
+        let authority = if sqlite {
+            let kernel = crate::issuance::test_authority_head::install_single_key_authority(
+                &mut state.config,
+                &directory.path().join("authority.sqlite3"),
+                crate::test_keys::keypair(95),
+                Arc::clone(&state.finding_challenge_clock),
+                now,
+            )?;
+            state.finding_challenge_clock = state.config.authority_clock();
+            Some(kernel)
+        } else {
+            None
+        };
         let passport = passport(now)?;
         let metadata = configured_passport_credential_issuer(&state.config)?;
         let mut registry = PassportIssuanceOfferRegistry::default();
@@ -128,6 +133,7 @@ impl Wallet {
         Ok(Self {
             _directory: directory,
             _issuers: issuers,
+            _authority: authority,
             state,
             path,
             passport,

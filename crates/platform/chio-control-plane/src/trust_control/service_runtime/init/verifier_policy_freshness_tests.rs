@@ -8,7 +8,6 @@ use chio_credentials::{
     AttestationWindow, ChioCredentialEvidence, PassportPresentationVerification,
     PassportVerifierPolicy,
 };
-use chio_test_support::prelude::*;
 use std::path::PathBuf;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -19,6 +18,9 @@ const POLICY_ID: &str = "admission";
 
 struct RunningService {
     _directory: tempfile::TempDir,
+    /// The kernel behind the service's Capability issuance lineage; the
+    /// issuance source holds only a weak view of it.
+    _kernel: chio_kernel::ChioKernel,
     policies: PathBuf,
     base: String,
     client: reqwest::Client,
@@ -41,19 +43,32 @@ impl RunningService {
                 "signerPublicKeys": [policy_signer_key().to_text()],
             }))?,
         )?;
+        let partner_issuers = directory.path().join("trusted-partner-issuers.json");
+        std::fs::write(
+            &partner_issuers,
+            serde_json::to_vec(&serde_json::json!({
+                "partners": [{
+                    "partnerId": "reputation-issuer",
+                    "issuerPublicKeys": [crate::test_keys::pk1(CREDENTIAL_ISSUER_SEED)],
+                }],
+            }))?,
+        )?;
         let reservation = std::net::TcpListener::bind("127.0.0.1:0")?;
         let address = reservation.local_addr()?;
         drop(reservation);
-        let config = service_config(
+        let mut config = service_config(
             address,
             directory.path().join("revocations.db"),
             policies.clone(),
             directory.path().join("verifier-challenges.sqlite3"),
             policy_signers,
         );
+        config.trusted_partner_issuers_file = Some(partner_issuers);
+        let kernel = install_service_authority(&mut config, directory.path())?;
         let server = tokio::spawn(serve_async(config, None, None, None, None, None, None));
         let service = Self {
             _directory: directory,
+            _kernel: kernel,
             policies,
             base: format!("http://127.0.0.1:{}", address.port()),
             // CHIO_EGRESS_LINT_ALLOW_DIRECT_REQWEST: loopback harness for the spawned service.
@@ -136,10 +151,10 @@ impl RunningService {
         challenge: &chio_credentials::PassportPresentationChallenge,
     ) -> Result<reqwest::Response, Box<dyn std::error::Error>> {
         let presentation = respond_to_passport_presentation_challenge(
-            &holder.holder,
+            &holder.signer,
             &holder.passport,
             challenge,
-            &crate::test_keys::pins(&[(chio_core::crypto::AuthorityRole::Capability, ISSUER_SEED)]),
+            &credential_issuer_pins(),
             unix_timestamp_now()?,
         )?;
         Ok(self
@@ -162,19 +177,18 @@ impl Drop for RunningService {
     }
 }
 
-const HOLDER_SEED: u8 = 71;
-const ISSUER_SEED: u8 = 72;
-
 struct Holder {
-    holder: chio_core::crypto::RoleSigner,
+    signer: chio_core::crypto::RoleSigner,
     passport: AgentPassport,
 }
 
 impl Holder {
     fn new() -> Result<Self, Box<dyn std::error::Error>> {
         let now = unix_timestamp_now()?;
-        let holder =
-            crate::test_keys::role_signer(HOLDER_SEED, chio_core::crypto::AuthorityRole::Subject);
+        let signer = crate::test_keys::role_signer(
+            HOLDER_SEED,
+            chio_core::crypto::AuthorityRole::Subject,
+        );
         let scorecard = chio_reputation::compute_local_scorecard(
             &crate::test_keys::key_id(HOLDER_SEED).to_hex(),
             now,
@@ -182,7 +196,7 @@ impl Holder {
             &chio_reputation::ReputationConfig::default(),
         );
         let credential = issue_reputation_credential(
-            &crate::test_keys::capability_signer(ISSUER_SEED),
+            &crate::test_keys::capability_signer(CREDENTIAL_ISSUER_SEED),
             scorecard,
             ChioCredentialEvidence {
                 query: AttestationWindow {
@@ -202,7 +216,7 @@ impl Holder {
         )?;
         let subject = credential.unsigned.credential_subject.id.clone();
         let passport = build_agent_passport(&subject, vec![credential])?;
-        Ok(Self { holder, passport })
+        Ok(Self { signer, passport })
     }
 }
 
@@ -261,19 +275,51 @@ fn service_config(
     }
 }
 
+/// The passport holder.
+const HOLDER_SEED: u8 = 71;
+/// The reputation credential issuer, pinned as a trusted partner issuer.
+const CREDENTIAL_ISSUER_SEED: u8 = 72;
+/// The pinned Subject signer of every registry policy in these tests.
+const POLICY_SIGNER_SEED: u8 = 73;
+/// The service's own Capability authority key.
+const SERVICE_CAPABILITY_SEED: u8 = 74;
+
 /// The pinned Subject signer of every registry policy in these tests.
 fn policy_signer_key() -> chio_core::PublicKey {
-    Keypair::from_seed(&[73; 32]).public_key()
+    crate::test_keys::public_key(POLICY_SIGNER_SEED)
 }
 
 /// The pin set the service loads from its signer file.
 fn policy_pins() -> std::sync::Arc<chio_core::crypto::DisjointRoleKeys> {
-    std::sync::Arc::new(
-        chio_core::crypto::DisjointRoleKeys::from_pins([(
-            chio_core::crypto::AuthorityRole::Subject,
-            policy_signer_key(),
-        )])
-        .test_unwrap(),
+    std::sync::Arc::new(crate::test_keys::pins(&[(
+        chio_core::crypto::AuthorityRole::Subject,
+        POLICY_SIGNER_SEED,
+    )]))
+}
+
+/// The Capability pin for the credential issuer, as the holder and the
+/// local policy evaluation resolve it.
+fn credential_issuer_pins() -> chio_core::crypto::DisjointRoleKeys {
+    crate::test_keys::pins(&[(
+        chio_core::crypto::AuthorityRole::Capability,
+        CREDENTIAL_ISSUER_SEED,
+    )])
+}
+
+/// Installs the service's own Capability authority: a one-key SQLite
+/// authority for `SERVICE_CAPABILITY_SEED` in `directory`, so the passport
+/// doors have an own issuer lineage beside the pinned partner issuer. The
+/// returned kernel must outlive the service.
+fn install_service_authority(
+    config: &mut TrustServiceConfig,
+    directory: &std::path::Path,
+) -> Result<chio_kernel::ChioKernel, Box<dyn std::error::Error>> {
+    crate::issuance::test_authority_head::install_single_key_authority(
+        config,
+        &directory.join("authority.sqlite3"),
+        crate::test_keys::keypair(SERVICE_CAPABILITY_SEED),
+        Arc::new(chio_security_types::clock::SystemClock),
+        unix_timestamp_now()?,
     )
 }
 
@@ -282,9 +328,9 @@ fn signed_policy(
 ) -> Result<SignedPassportVerifierPolicy, Box<dyn std::error::Error>> {
     let now = unix_timestamp_now()?;
     Ok(chio_credentials::create_signed_passport_verifier_policy(
-        &chio_core::crypto::RoleSigner::new(
+        &crate::test_keys::role_signer(
+            POLICY_SIGNER_SEED,
             chio_core::crypto::AuthorityRole::Subject,
-            std::sync::Arc::new(Keypair::from_seed(&[73; 32])),
         ),
         POLICY_ID,
         VERIFIER,
@@ -380,7 +426,7 @@ async fn a_policy_tightened_after_startup_denies_the_next_verification() -> Test
     assert_eq!(denied.policy_source.as_deref(), Some("registry:admission"));
     let expected = chio_credentials::evaluate_agent_passport(
         &holder.passport,
-        &crate::test_keys::pins(&[(chio_core::crypto::AuthorityRole::Capability, ISSUER_SEED)]),
+        &credential_issuer_pins(),
         denied.verified_at,
         &tightened,
     )?;

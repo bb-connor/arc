@@ -16,7 +16,17 @@ fn unattached_kernel(
     runtime: &DurableAdmissionRuntime,
     clock: Arc<dyn Clock>,
 ) -> Result<ChioKernel, Box<dyn std::error::Error>> {
-    let inputs = crate::kernel_builder::tests::inputs(runtime.kernel_keypair())?;
+    kernel_from_inputs(
+        crate::kernel_builder::tests::inputs(runtime.kernel_keypair())?,
+        clock,
+    )
+}
+
+/// A kernel with no durable store attached, installed with `inputs`.
+pub(super) fn kernel_from_inputs(
+    inputs: crate::kernel_builder::KernelAuthorityInputs,
+    clock: Arc<dyn Clock>,
+) -> Result<ChioKernel, Box<dyn std::error::Error>> {
     Ok(ChioKernel::new_with_clock(
         KernelConfig {
             authorities: inputs.authorities,

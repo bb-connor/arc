@@ -1835,7 +1835,7 @@ mod config_and_public_tests {
     fn verifier_metadata_and_jwks_can_be_built_from_seed_authority() {
         let seed_path = unique_temp_path("chio-trust-control-authority", "seed");
         let authority_keypair =
-            load_or_create_authority_keypair(&seed_path).test_expect("create authority seed file");
+            crate::load_or_create_authority_keypair(&seed_path).test_expect("create authority seed file");
 
         let mut config = base_config();
         config.advertise_url = Some("https://trust.example.com".to_string());

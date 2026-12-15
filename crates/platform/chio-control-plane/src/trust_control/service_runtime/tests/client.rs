@@ -673,7 +673,7 @@ fn trust_control_post_wrappers_send_json_bodies_and_encoded_paths() {
         &chio_credentials::PortableNegativeEventIssueRequest {
             subject_key: "subject-post".to_string(),
             kind: chio_credentials::PortableNegativeEventKind::FraudSignal,
-            severity: 0.9,
+            severity_ppm: chio_core::ppm::Ppm::from_const(900_000),
             observed_at: 300,
             published_at: Some(310),
             expires_at: Some(320),
@@ -693,12 +693,14 @@ fn trust_control_post_wrappers_send_json_bodies_and_encoded_paths() {
             negative_events: Vec::new(),
             weighting_profile: chio_credentials::PortableReputationWeightingProfile {
                 profile_id: "profile-1".to_string(),
-                allowed_issuer_operator_ids: vec!["https://issuer.example".to_string()],
-                issuer_weights: BTreeMap::from([("https://issuer.example".to_string(), 1.0)]),
+                allowed_issuers: std::collections::BTreeSet::from([
+                    crate::test_keys::key_id(91),
+                ]),
+                issuer_weights: BTreeMap::from([(crate::test_keys::key_id(91), 1)]),
                 max_summary_age_secs: 3600,
                 max_event_age_secs: 3600,
                 reject_probationary: false,
-                negative_event_weight: 0.5,
+                negative_event_weight_ppm: chio_core::ppm::Ppm::from_const(500_000),
                 blocking_event_kinds: vec![
                     chio_credentials::PortableNegativeEventKind::FraudSignal,
                 ],
@@ -754,7 +756,7 @@ fn trust_control_post_wrappers_send_json_bodies_and_encoded_paths() {
         &[
             "\"subjectKey\":\"subject-post\"",
             "\"referenceId\":\"case-1\"",
-            "\"severity\":0.9",
+            "\"severityPpm\":900000",
         ],
     );
     assert_json_post(
@@ -763,7 +765,7 @@ fn trust_control_post_wrappers_send_json_bodies_and_encoded_paths() {
         &[
             "\"subjectKey\":\"subject-post\"",
             "\"profileId\":\"profile-1\"",
-            "\"negativeEventWeight\":0.5",
+            "\"negativeEventWeightPpm\":500000",
         ],
     );
     assert_bearer_request(
@@ -953,12 +955,11 @@ fn queued_remote_receipt_write_is_skipped_after_its_budget() {
 }
 
 fn sample_capability_token() -> chio_core::capability::token::CapabilityToken {
-    let issuer = Keypair::generate();
-    let subject = Keypair::generate();
+    let (issuer, subject) = (92, 93);
     let body = chio_core::capability::token::CapabilityTokenBody {
         id: "cap-snapshot-budget".to_string(),
-        issuer: issuer.public_key(),
-        subject: subject.public_key(),
+        issuer: crate::test_keys::key_id(issuer),
+        subject: crate::test_keys::key_id(subject),
         scope: chio_core::capability::scope::ChioScope {
             grants: Vec::new(),
             resource_grants: Vec::new(),
@@ -969,12 +970,15 @@ fn sample_capability_token() -> chio_core::capability::token::CapabilityToken {
         delegation_chain: Vec::new(),
         aggregate_invocation_budget: None,
     };
-    chio_core::capability::token::CapabilityToken::sign(body, &issuer)
+    chio_core::capability::token::CapabilityToken::sign(
+        body,
+        &crate::test_keys::capability_signer(issuer),
+    )
         .test_expect("sign sample capability")
 }
 
 fn sample_tool_receipt(id: &str) -> ChioReceipt {
-    let keypair = Keypair::generate();
+    let keypair = crate::test_keys::keypair(94);
     ChioReceipt::sign(
         ChioReceiptBody {
             id: id.to_string(),
@@ -1006,7 +1010,7 @@ fn sample_tool_receipt(id: &str) -> ChioReceipt {
 }
 
 fn sample_child_receipt(id: &str) -> ChildRequestReceipt {
-    let keypair = Keypair::generate();
+    let keypair = crate::test_keys::keypair(95);
     ChildRequestReceipt::sign(
         chio_core::receipt::lineage::ChildRequestReceiptBody {
             id: id.to_string(),
