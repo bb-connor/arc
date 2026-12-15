@@ -1,6 +1,6 @@
 # Verifying Chio Release Artifacts
 
-The release signer policy is **`backbay-labs/chio`**, with the GitHub Actions OIDC
+The release signer policy is **`bb-connor/arc`**, with the GitHub Actions OIDC
 issuer **`https://token.actions.githubusercontent.com`**. Releases are built and
 signed by the release workflow in that repository. A fork,
 renamed repository or future organization transfer requires a reviewed policy
@@ -29,7 +29,7 @@ consumer**, including prerelease and build metadata when present:
 For example, the native tag `v0.2.0` requires this literal certificate SAN:
 
 ```text
-https://github.com/backbay-labs/chio/.github/workflows/release-binaries.yml@refs/tags/v0.2.0
+https://github.com/bb-connor/arc/.github/workflows/release-binaries.yml@refs/tags/v0.2.0
 ```
 
 A certificate for another tag, source commit, branch, owner, repository or
@@ -100,7 +100,7 @@ TAG=v0.2.0
 : "${SOURCE_SHA:?Set the independently accepted full source commit}"
 ARTIFACT=chio-0.2.0-x86_64-unknown-linux-gnu.tar.gz
 
-gh release download "$TAG" --repo backbay-labs/chio \
+gh release download "$TAG" --repo bb-connor/arc \
   --pattern "$ARTIFACT" --pattern "${ARTIFACT}.sig" --pattern "${ARTIFACT}.pem"
 python3 "${CHIO_CHECKOUT}/scripts/verify-release-identity.py" verify \
   --channel "$CHANNEL" --tag "$TAG" --source-sha "$SOURCE_SHA" --artifact "$ARTIFACT"
@@ -119,7 +119,7 @@ TAG=py/chio-crewai-v0.2.0
 ARTIFACT=chio_crewai-0.2.0-py3-none-any.whl
 
 pip download --no-deps --dest . 'chio-crewai==0.2.0'
-gh release download "$TAG" --repo backbay-labs/chio \
+gh release download "$TAG" --repo bb-connor/arc \
   --pattern "${ARTIFACT}.sig" --pattern "${ARTIFACT}.pem"
 python3 "${CHIO_CHECKOUT}/scripts/verify-release-identity.py" verify \
   --channel "$CHANNEL" --tag "$TAG" --source-sha "$SOURCE_SHA" --artifact "$ARTIFACT"
@@ -137,7 +137,7 @@ TAG=ts/express-v0.2.0
 : "${SOURCE_SHA:?Set the independently accepted full source commit}"
 ARTIFACT=chio-protocol-express-0.2.0.tgz
 
-gh release download "$TAG" --repo backbay-labs/chio \
+gh release download "$TAG" --repo bb-connor/arc \
   --pattern "$ARTIFACT" --pattern "${ARTIFACT}.sig" --pattern "${ARTIFACT}.pem"
 python3 "${CHIO_CHECKOUT}/scripts/verify-release-identity.py" verify \
   --channel "$CHANNEL" --tag "$TAG" --source-sha "$SOURCE_SHA" --artifact "$ARTIFACT"

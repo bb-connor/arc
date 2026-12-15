@@ -6,14 +6,16 @@ on:
       - 'project/pq-cutover'  # pq-cutover: removed in wave 9
       - 'project/pq-contracts'  # pq-cutover: removed in wave 9
     paths:
-      - 'docs/install/**'
+      - 'docs/start-here/install/**'
+      - 'docs/internal/release/PUBLISHING.md'
       - 'scripts/verify-release-identity.py'
       - 'scripts/tests/release-identity.test.py'
       - '.github/workflows/release-*.yml'
   push:
     branches: [main]
     paths:
-      - 'docs/install/**'
+      - 'docs/start-here/install/**'
+      - 'docs/internal/release/PUBLISHING.md'
       - 'scripts/verify-release-identity.py'
       - 'scripts/tests/release-identity.test.py'
       - '.github/workflows/release-*.yml'

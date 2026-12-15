@@ -8,7 +8,7 @@ chio --help
 ```
 
 The installer downloads the release archive for your platform from the
-`backbay-labs/chio` GitHub release and checks its SHA-256 checksum. To
+`bb-connor/arc` GitHub release and checks its SHA-256 checksum. To
 authenticate the signature as well, follow [VERIFY.md](VERIFY.md). Pin a version
 with `CHIO_VERSION`, for example `CHIO_VERSION=0.2.0`.
 
@@ -17,7 +17,7 @@ Buffers compiler (`protoc`) first; the checkout's `rust-toolchain.toml` selects
 Rust.
 
 ```bash
-git clone https://github.com/backbay-labs/chio.git
+git clone https://github.com/bb-connor/arc.git
 cd chio
 cargo build --locked --release -p chio-cli --bin chio
 export PATH="$PWD/target/release:$PATH"
@@ -30,7 +30,7 @@ For the process host with Python and Node workers, use the
 ## Release status
 
 The current release is `v0.2.0`, the post-quantum release: every Chio signature
-is ML-DSA-87. It is published as a signed GitHub release on `backbay-labs/chio`,
+is ML-DSA-87. It is published as a signed GitHub release on `bb-connor/arc`,
 and the website installer serves it. Releases before 1.0 carry no format
 compatibility with each other; see
 [Format Stability](../../release/FORMAT_STABILITY.md).
