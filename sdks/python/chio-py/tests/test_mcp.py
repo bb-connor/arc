@@ -8,16 +8,20 @@ from unittest.mock import AsyncMock
 import pytest
 from chio.invariants.hashing import sha256_hex_utf8
 from chio.invariants.json import canonicalize_json
-from chio.invariants.receipt import (
-    RECEIPT_SCHEMA,
-    _content_addressed_receipt_id,
-    receipt_signing_body_canonical_json,
+from chio.invariants.receipt import RECEIPT_SCHEMA
+from chio.invariants.signing import (
+    TrustedKeys,
+    key_id,
+    public_key_from_seed,
+    sign_wrapped_json,
 )
-from chio.invariants.signing import public_key_from_seed_ed25519, sign_wrapped_json_ed25519
 from chio.mcp import McpEvidenceError, VerifiedMcpSession, verify_mcp_result
 
-SEED = "43" * 32
-KEY = public_key_from_seed_ed25519(SEED)
+SEED = bytearray([0x43] * 32)
+KEY = public_key_from_seed(SEED)
+KEY_ID = key_id(KEY)
+TRUST = TrustedKeys.pinned("receipt", [KEY])
+OTHER_TRUST = TrustedKeys.pinned("receipt", [public_key_from_seed(bytearray([0x44] * 32))])
 ARGS = {"message": "Hello 世界", "threshold": 0.000001}
 OUTPUT = {"content": [{"type": "text", "text": "actual signed output"}]}
 
@@ -40,17 +44,21 @@ def signed_receipt(*, verdict, request_id, arguments, content_hash, admission=No
         "content_hash": content_hash,
         "policy_hash": "policy",
         "trust_level": "mediated",
-        "kernel_key": KEY,
+        "signer": KEY_ID,
         "metadata": {"receipt_context": {"request_id": request_id}},
     }
     if admission is not None:
         receipt["metadata"]["admission_operation"] = admission
     if verdict == "deny":
         receipt["decision"]["reason"] = "budget exhausted"
-    receipt["id"] = _content_addressed_receipt_id(receipt)
-    receipt["signature"] = sign_wrapped_json_ed25519(
-        RECEIPT_SCHEMA, receipt_signing_body_canonical_json(receipt), SEED
-    )["signature_hex"]
+    # The receipt id is the SHA-256 of the canonical body; the signature
+    # covers {"id", "body"} (tests/bindings/vectors/receipt/v1.json).
+    body = dict(receipt)
+    receipt["id"] = sha256_hex_utf8(canonicalize_json(body))
+    signing_body = canonicalize_json({"id": receipt["id"], "body": body})
+    receipt["signature"] = sign_wrapped_json(RECEIPT_SCHEMA, signing_body, "receipt", SEED)[
+        "signature"
+    ]
     return receipt
 
 
@@ -90,7 +98,7 @@ def tool_result(
 
 def verify(value, **overrides):
     options = {
-        "trusted_signers": [KEY],
+        "trust": TRUST,
         "request_id": "request-1",
         "server_id": "workspace",
         "tool_name": "echo",
@@ -206,8 +214,7 @@ def test_unsigned_projection_cannot_stand_in_for_evidence():
 @pytest.mark.parametrize(
     "overrides",
     [
-        {"trusted_signers": []},
-        {"trusted_signers": ["00" * 32]},
+        {"trust": OTHER_TRUST},
         {"tool_name": "different"},
         {"server_id": "different"},
     ],
@@ -217,10 +224,10 @@ def test_signer_and_tool_identity_must_match_operator_configuration(overrides):
         verify(tool_result(), **overrides)
 
 
-@pytest.mark.parametrize("signers", [[], ["not-a-key"]])
-def test_session_requires_a_valid_signer_pin(signers):
+def test_session_requires_a_receipt_pin():
+    capability_only = TrustedKeys.pinned("capability", [KEY])
     with pytest.raises(ValueError):
-        VerifiedMcpSession(None, trusted_signers=signers, server_id="workspace")
+        VerifiedMcpSession(None, trust=capability_only, server_id="workspace")
 
 
 def test_session_binds_fresh_request_ids_and_snapshots_arguments():
@@ -240,7 +247,7 @@ def test_session_binds_fresh_request_ids_and_snapshots_arguments():
 
         session = VerifiedMcpSession(
             SimpleNamespace(call_tool=call_tool),
-            trusted_signers=[KEY],
+            trust=TRUST,
             server_id="workspace",
         )
         arguments = deepcopy(ARGS)
@@ -260,7 +267,7 @@ def test_session_binds_fresh_request_ids_and_snapshots_arguments():
 def test_session_does_not_retry_an_uncertain_effect():
     invoke = AsyncMock(side_effect=TimeoutError("response lost after possible effect"))
     session = VerifiedMcpSession(
-        SimpleNamespace(call_tool=invoke), trusted_signers=[KEY], server_id="workspace"
+        SimpleNamespace(call_tool=invoke), trust=TRUST, server_id="workspace"
     )
     with pytest.raises(TimeoutError):
         asyncio.run(session.call_tool("echo", ARGS))
