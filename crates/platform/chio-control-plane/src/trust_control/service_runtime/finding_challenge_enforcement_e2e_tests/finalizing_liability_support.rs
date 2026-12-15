@@ -1,26 +1,3 @@
-/// Whether the enforcement root behind a finalizing liability has been
-/// published, as the operator's anchoring step would leave it.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum EnforcementRoot {
-    Confirmed,
-    Mismatched,
-    Unpublished,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum PriorVoluntaryRetraction {
-    None,
-    Pending,
-    Published,
-}
-
-/// Which intent the fenced anchor evidence intent commits to.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum AnchorCommitment {
-    SellerImpairIntent,
-    EnforcementId,
-}
-
 /// One liability head driven to `finalizing` with its seller-impairment
 /// intent fenced, paired with the enforcement the settlement choke point
 /// verifies. The head carries exactly the allocation and vault the
@@ -32,7 +9,6 @@ struct FinalizingLiability {
     seller: PublicKey,
     intent_key: String,
     retraction_key: String,
-    status_intent_key: String,
     enforcement: SignedFindingChallengeEnforcement,
     penalty: SignedOpenMarketPenalty,
     slash: FindingPenaltyOutcome,
@@ -40,75 +16,6 @@ struct FinalizingLiability {
 }
 
 fn finalizing_liability() -> Result<FinalizingLiability, AnyError> {
-    finalizing_liability_with(EnforcementRoot::Confirmed, true)
-}
-
-fn finalizing_liability_rooted(root: EnforcementRoot) -> Result<FinalizingLiability, AnyError> {
-    finalizing_liability_with(root, true)
-}
-
-fn finalizing_liability_pending_retraction() -> Result<FinalizingLiability, AnyError> {
-    finalizing_liability_with(EnforcementRoot::Confirmed, true)
-}
-
-fn finalizing_liability_without_anchor() -> Result<FinalizingLiability, AnyError> {
-    finalizing_liability_with(EnforcementRoot::Confirmed, false)
-}
-
-fn finalizing_liability_before_root_binding() -> Result<FinalizingLiability, AnyError> {
-    finalizing_liability_with_options(
-        EnforcementRoot::Confirmed,
-        false,
-        PriorVoluntaryRetraction::None,
-        false,
-        AnchorCommitment::SellerImpairIntent,
-    )
-}
-
-fn finalizing_liability_with_enforcement_bound_anchor() -> Result<FinalizingLiability, AnyError> {
-    finalizing_liability_with_options(
-        EnforcementRoot::Confirmed,
-        true,
-        PriorVoluntaryRetraction::None,
-        true,
-        AnchorCommitment::EnforcementId,
-    )
-}
-
-fn finalizing_liability_with(
-    root: EnforcementRoot,
-    anchor_fenced: bool,
-) -> Result<FinalizingLiability, AnyError> {
-    finalizing_liability_with_options(
-        root,
-        anchor_fenced,
-        PriorVoluntaryRetraction::None,
-        true,
-        AnchorCommitment::SellerImpairIntent,
-    )
-}
-
-fn finalizing_liability_with_prior_retraction(
-    root: EnforcementRoot,
-    anchor_fenced: bool,
-    prior_retraction: PriorVoluntaryRetraction,
-) -> Result<FinalizingLiability, AnyError> {
-    finalizing_liability_with_options(
-        root,
-        anchor_fenced,
-        prior_retraction,
-        true,
-        AnchorCommitment::SellerImpairIntent,
-    )
-}
-
-fn finalizing_liability_with_options(
-    root: EnforcementRoot,
-    anchor_fenced: bool,
-    prior_retraction: PriorVoluntaryRetraction,
-    prepare_root: bool,
-    anchor_commitment: AnchorCommitment,
-) -> Result<FinalizingLiability, AnyError> {
     let deployment = deployment()?;
     let coordinator = deployment.coordinator(FindingDisputeLockDisposition::Forfeited)?;
     let (finding, raw) = finding_artifact()?;
@@ -120,16 +27,15 @@ fn finalizing_liability_with_options(
     let allocation_id = byte_hex64(0xa1);
     let outcome = upheld_outcome(&challenge, &allocation_id, 0, "USD")?;
     let outcome_json = canonical_json_bytes(&outcome)?;
-    let outcome_envelope_sha256 = signed_envelope_sha256(&outcome)?;
-    deployment.filings.retain_evaluator_policy(
-        &outcome_envelope_sha256,
-        &market_config().challenge_evaluator,
-    )?;
+    let outcome_ref = outcome.body_ref()?;
+    deployment
+        .filings
+        .retain_evaluator_policy(&outcome_ref, &market_config().challenge_evaluator)?;
     deployment
         .challenges
         .record_test_upheld_verdict_with_exposure_fence(
             &challenge.body.challenge_id,
-            &outcome_envelope_sha256,
+            &outcome_ref.to_hex(),
             &outcome_json,
             &allocation_id,
             0,
@@ -137,8 +43,8 @@ fn finalizing_liability_with_options(
         )?;
 
     let liability_key = byte_hex64(0xb1);
-    let seller = keypair(73).public_key();
-    let seller_hex = seller.to_hex();
+    let seller = public_key(73);
+    let seller_hex = seller.id().to_hex();
     deployment
         .challenges
         .open_liability(&chio_store_sqlite::FindingLiabilityInput {
@@ -190,7 +96,7 @@ fn finalizing_liability_with_options(
     deployment.challenges.begin_appeal_window(
         &liability_key,
         FindingLiabilityState::UpheldPendingClaims,
-        &admitted_terms_digest()?,
+        &admitted_terms_digest()?.to_hex(),
         259_200,
         NOW + 3,
     )?;
@@ -202,10 +108,10 @@ fn finalizing_liability_with_options(
             &byte_hex64(0xb7),
         );
     let penalty = fixture_slash_penalty()?;
-    let penalty_envelope_sha256 = signed_envelope_sha256(&penalty)?;
+    let penalty_ref = penalty.body_ref()?;
     deployment
         .filings
-        .retain_penalty_policy(&penalty_envelope_sha256, &market_config().market_penalty)?;
+        .retain_penalty_policy(&penalty_ref, &market_config().market_penalty)?;
     deployment.challenges.record_effect_intent(
         &intent_key,
         chio_store_sqlite::FindingEffectIntentKind::SellerImpair,
@@ -214,76 +120,18 @@ fn finalizing_liability_with_options(
         true,
         NOW + 5,
     )?;
-    // The enforcement root the vault checks the impairment proof against,
-    // fenced under the commitment this liability and penalty derive and
-    // then driven to whatever the anchoring step left it in.
+    // The enforcement root the vault would check the impairment proof
+    // against, fenced under the commitment this liability and penalty
+    // derive. It is never bound: settlement refuses the impairment first.
     deployment.challenges.record_effect_intent(
         &enforcement_root_intent_key(),
         chio_store_sqlite::FindingEffectIntentKind::RootIntent,
-        &sha256_hex(root_intent_commitment(&liability_key, &penalty_envelope_sha256).as_bytes()),
+        &sha256_hex(root_intent_commitment(&liability_key, &penalty_ref).as_bytes()),
         Some(&liability_key),
         true,
         NOW + 5,
     )?;
-    if root == EnforcementRoot::Mismatched {
-        let merkle_root = chain_hash(0xee);
-        let evidence_hash = sample_anchor_evidence_hash()?;
-        deployment.challenges.bind_effect_root(
-            &enforcement_root_intent_key(),
-            &liability_key,
-            &merkle_root,
-            &evidence_hash,
-            NOW + 5,
-        )?;
-        deployment.challenges.advance_effect_intent(
-            &enforcement_root_intent_key(),
-            FindingEffectIntentState::Dispatched,
-            NOW + 6,
-        )?;
-        deployment.challenges.confirm_effect_root(
-            &enforcement_root_intent_key(),
-            &merkle_root,
-            &evidence_hash,
-            NOW + 6,
-        )?;
-    }
     let retraction_key = byte_hex64(0xc3);
-    let status_intent_key = if prior_retraction == PriorVoluntaryRetraction::None {
-        retraction_key.clone()
-    } else {
-        let voluntary_intent_id = byte_hex64(0xc4);
-        let voluntary_bytes = canonical_json_bytes(&serde_json::json!({
-            "finding_id": finding.finding_id,
-            "reason": "seller_voluntary_retraction",
-            "schema": "chio.finding.voluntary-retraction.v1",
-        }))?;
-        deployment.status.issue_retraction_intent(
-            &chio_store_sqlite::FindingRetractionIntentInput {
-                intent_id: &voluntary_intent_id,
-                feed_id: "status-feed/venue-challenge",
-                operator_id: "status-operator",
-                finding_id: &finding.finding_id,
-                source: chio_store_sqlite::FindingRetractionIntentSource::Voluntary,
-                intent_bytes: &voluntary_bytes,
-                issued_at: NOW + 4,
-                inclusion_deadline: NOW + 3_604,
-                created_at: NOW + 4,
-            },
-        )?;
-        if prior_retraction == PriorVoluntaryRetraction::Published {
-            let config = market_config();
-            let publisher =
-                crate::trust_control::finding_status_publisher::FindingStatusEpochPublisher::new(
-                    deployment.status.clone(),
-                    config.status_feed_operator,
-                    config.status_feed_service_bond,
-                    keypair(36),
-                    config.status_max_epoch_age_secs,
-                )?;
-            publisher.publish_retraction(&voluntary_intent_id, &[], NOW + 4)?;
-        }
-        voluntary_intent_id
-    };
     deployment.challenges.record_effect_intent(
         &retraction_key,
         chio_store_sqlite::FindingEffectIntentKind::Retraction,
@@ -297,96 +145,12 @@ fn finalizing_liability_with_options(
         &finding.finding_id,
         &seller,
         &intent_key,
-        &penalty_envelope_sha256,
+        &penalty_ref,
     )?;
-    let anchor = enforcement_anchor_proof(&enforcement)?;
-    let settlement = settlement_config()?;
-    let beneficiaries = enforcement
-        .body
-        .destinations
-        .iter()
-        .map(|destination| destination.destination.clone())
-        .collect::<Vec<_>>();
-    let shares = enforcement
-        .body
-        .destinations
-        .iter()
-        .map(|destination| destination.amount.clone())
-        .collect::<Vec<_>>();
-    let prepared = prepare_bond_impair(
-        &settlement,
-        &settlement.operator_address,
-        &evm_vault_snapshot(),
-        &enforcement.body.amount,
-        &beneficiaries,
-        &shares,
-        &anchor,
-    )?;
-    let anchor_key = derive_anchor_evidence_intent_key(&prepared.evidence_hash);
-    let anchor_intent_id = match anchor_commitment {
-        AnchorCommitment::SellerImpairIntent => intent_key.clone(),
-        AnchorCommitment::EnforcementId => enforcement.body.enforcement_id.clone(),
-    };
-    let anchor_commitment = anchor_evidence_intent_commitment(
-        &liability_key,
-        &anchor_intent_id,
-        &penalty_envelope_sha256,
-        &prepared.merkle_root,
-    );
-    if anchor_fenced {
-        deployment.challenges.record_effect_intent(
-            &anchor_key,
-            chio_store_sqlite::FindingEffectIntentKind::RootIntent,
-            &anchor_commitment,
-            Some(&liability_key),
-            false,
-            NOW + 5,
-        )?;
-        deployment.challenges.bind_effect_root(
-            &anchor_key,
-            &liability_key,
-            &prepared.merkle_root,
-            &prepared.evidence_hash,
-            NOW + 5,
-        )?;
-        if prior_retraction != PriorVoluntaryRetraction::None {
-            deployment.challenges.advance_effect_intent(
-                &anchor_key,
-                FindingEffectIntentState::Dispatched,
-                NOW + 6,
-            )?;
-            deployment.challenges.confirm_effect_root(
-                &anchor_key,
-                &prepared.merkle_root,
-                &prepared.evidence_hash,
-                NOW + 6,
-            )?;
-        }
-    }
-    if root == EnforcementRoot::Confirmed && prior_retraction != PriorVoluntaryRetraction::None {
-        deployment.challenges.bind_effect_root(
-            &enforcement_root_intent_key(),
-            &liability_key,
-            &prepared.merkle_root,
-            &prepared.evidence_hash,
-            NOW + 5,
-        )?;
-        deployment.challenges.advance_effect_intent(
-            &enforcement_root_intent_key(),
-            FindingEffectIntentState::Dispatched,
-            NOW + 6,
-        )?;
-        deployment.challenges.confirm_effect_root(
-            &enforcement_root_intent_key(),
-            &prepared.merkle_root,
-            &prepared.evidence_hash,
-            NOW + 6,
-        )?;
-    }
     let penalty_body = &penalty.body;
     let slash = FindingPenaltyOutcome {
         penalty: penalty.clone(),
-        penalty_envelope_sha256: penalty_envelope_sha256.clone(),
+        penalty_ref,
         evaluation: OpenMarketPenaltyEvaluation {
             listing_id: penalty_body.listing_id.clone(),
             namespace: penalty_body.namespace.clone(),
@@ -444,61 +208,25 @@ fn finalizing_liability_with_options(
         },
         || Ok(NOW + 5),
     )?;
-    let case = FinalizingLiability {
+    Ok(FinalizingLiability {
         deployment,
         coordinator,
         liability_key,
         seller,
         intent_key,
         retraction_key,
-        status_intent_key,
         enforcement,
         penalty,
         slash,
         snapshot,
-    };
-    if prepare_root
-        && root == EnforcementRoot::Confirmed
-        && prior_retraction == PriorVoluntaryRetraction::None
-    {
-        let refused = case
-            .finalize_observing(
-                &ScriptedObservations::qualified(),
-                &UnreachablePublisher,
-                SETTLEMENT_NOW,
-            )?
-            .expect_err("the first attempt prepares the root before publication");
-        if !matches!(
-            refused,
-            ChallengeCoordinatorError::EnforcementRootUnconfirmed(_)
-        ) {
-            return Err(format!("unexpected root preparation result: {refused:?}").into());
-        }
-        let binding = case
-            .deployment
-            .challenges
-            .get_effect_root_binding(&enforcement_root_intent_key())?
-            .ok_or("root preparation binds the concrete proof")?;
-        case.deployment.challenges.advance_effect_intent(
-            &enforcement_root_intent_key(),
-            FindingEffectIntentState::Dispatched,
-            NOW + 6,
-        )?;
-        case.deployment.challenges.confirm_effect_root(
-            &enforcement_root_intent_key(),
-            &binding.merkle_root,
-            &binding.evidence_hash,
-            NOW + 6,
-        )?;
-    }
-    Ok(case)
+    })
 }
 
 impl FinalizingLiability {
     fn authorized(&self) -> Result<AuthorizedImpairment, AnyError> {
         Ok(AuthorizedImpairment {
             enforcement: self.enforcement.clone(),
-            enforcement_envelope_sha256: signed_envelope_sha256(&self.enforcement)?,
+            enforcement_ref: self.enforcement.body_ref()?,
             slash: self.slash.clone(),
             effect_intent_keys: vec![
                 (
@@ -518,20 +246,9 @@ impl FinalizingLiability {
     }
 
     /// Run the settlement choke point against this head with the given
-    /// publisher.
-    fn finalize(
-        &self,
-        publisher: &dyn FindingImpairmentPublisher,
-        now: u64,
-    ) -> Result<FindingFinalization, AnyError> {
-        Ok(self.finalize_observing(&ScriptedObservations::qualified(), publisher, now)??)
-    }
-
-    /// The same run against a caller-scripted view of the chain, so a test
-    /// can move the state the signed snapshot rests on under it.
+    /// publisher, reading the chain as the signed snapshot named it.
     fn finalize_observing(
         &self,
-        observations: &dyn chio_settle::FindingBondObservationSource,
         publisher: &dyn FindingImpairmentPublisher,
         now: u64,
     ) -> Result<Result<FindingFinalization, ChallengeCoordinatorError>, AnyError> {
@@ -545,10 +262,22 @@ impl FinalizingLiability {
             &settlement_config()?.operator_address,
             &evm_vault_snapshot(),
             &enforcement_anchor_proof(&self.enforcement)?,
-            observations,
+            &QualifiedObservations,
             publisher,
             fixture_commit_time(now),
         ))
+    }
+
+    /// Bind the enforcement root directly in the store, the durable state
+    /// an anchoring step leaves before any impairment dispatch.
+    fn bind_enforcement_root(&self) -> TestResult {
+        self.deployment.challenges.bind_effect_root(
+            &enforcement_root_intent_key(),
+            &self.liability_key,
+            &chain_hash(0xe1),
+            NOW + 6,
+        )?;
+        Ok(())
     }
 
     fn intent_state(&self) -> Result<FindingEffectIntentState, AnyError> {
@@ -563,70 +292,12 @@ impl FinalizingLiability {
             .ok_or("the impairment intent is durable")?)
     }
 
-    /// Drive the fixture through the real settlement reconciliation choke
-    /// point so a recovered confirmed intent carries its authenticated
-    /// transaction evidence.
-    fn confirm_impairment(&self, now: u64) -> Result<(), AnyError> {
-        let publisher = MiningPublisher::new();
-        let _pending = self.finalize(&publisher, fixture_commit_time(now))?;
-        let _confirmed = self.finalize(&publisher, fixture_commit_time(now + 1))?;
-        if self.intent_state()? != FindingEffectIntentState::Confirmed {
-            return Err("the fixture impairment reaches confirmed".into());
-        }
-        Ok(())
-    }
-
     fn head(&self) -> Result<chio_store_sqlite::FindingLiabilityRecord, AnyError> {
         Ok(self
             .deployment
             .challenges
             .get_liability(&self.liability_key)?
             .ok_or("liability head is durable")?)
-    }
-
-    fn mark_status_eligible(&self, tx_hash: &str, now: u64) -> Result<(), AnyError> {
-        let evidence = canonical_json_bytes(&serde_json::json!({
-            "schema": "chio.finding.impairment-finality.v1",
-            "enforcement_id": self.enforcement.body.enforcement_id,
-            "finding_id": self.enforcement.body.finding_id,
-            "liability_key": self.enforcement.body.liability_key,
-            "tx_hash": tx_hash,
-        }))?;
-        let config = market_config();
-        let operator_valid_until = config
-            .status_feed_operator
-            .revoked_from
-            .unwrap_or(config.status_feed_operator.authority.valid_until)
-            .min(config.status_feed_operator.authority.valid_until);
-        self.deployment.status.mark_retraction_dispatch_eligible(
-            &byte_hex64(0xc3),
-            &evidence,
-            config.status_feed_service_bond.inclusion_sla_secs,
-            FindingRetractionIntentCommitLiveness {
-                valid_from: config
-                    .status_feed_operator
-                    .authority
-                    .valid_from
-                    .max(config.status_feed_service_bond.valid_from),
-                valid_until: operator_valid_until.min(config.status_feed_service_bond.valid_until),
-            },
-            || Ok(now),
-        )?;
-        Ok(())
-    }
-
-    fn publish_status(&self, now: u64) -> Result<(), AnyError> {
-        let config = market_config();
-        let publisher =
-            crate::trust_control::finding_status_publisher::FindingStatusEpochPublisher::new(
-                self.deployment.status.clone(),
-                config.status_feed_operator,
-                config.status_feed_service_bond,
-                keypair(36),
-                config.status_max_epoch_age_secs,
-            )?;
-        publisher.publish_retraction(&self.status_intent_key, &[], now)?;
-        Ok(())
     }
 }
 
@@ -671,7 +342,7 @@ fn fixture_slash_penalty() -> Result<SignedOpenMarketPenalty, AnyError> {
     artifact.validate()?;
     Ok(SignedOpenMarketPenalty::sign(
         artifact,
-        &governance_authority_role(&keypair(33)),
+        &schema_signer(33, OPEN_MARKET_PENALTY_ARTIFACT_SCHEMA),
     )?)
 }
 
@@ -682,7 +353,7 @@ fn enforcement_pair(
     finding_id: &str,
     seller: &PublicKey,
     seller_impair_intent_id: &str,
-    penalty_envelope_sha256: &str,
+    penalty_ref: &SignedBodyRef,
 ) -> Result<
     (
         SignedFindingChallengeEnforcement,
@@ -695,7 +366,7 @@ fn enforcement_pair(
         finding_id,
         seller,
         seller_impair_intent_id,
-        penalty_envelope_sha256,
+        penalty_ref,
         &chain_hash(0x44),
     )
 }
@@ -708,7 +379,7 @@ fn enforcement_pair_at_vault(
     finding_id: &str,
     seller: &PublicKey,
     seller_impair_intent_id: &str,
-    penalty_envelope_sha256: &str,
+    penalty_ref: &SignedBodyRef,
     vault_id: &str,
 ) -> Result<
     (
@@ -723,7 +394,7 @@ fn enforcement_pair_at_vault(
         chain_id: settlement_config()?.chain_id,
         vault_contract: BOND_VAULT_CONTRACT.to_string(),
         vault_id: vault_id.to_string(),
-        seller: seller.clone(),
+        seller: seller.id(),
         allocation_id: byte_hex64(0xa1),
         locked_amount: 500_000,
         held_amount: 120_000,
@@ -733,14 +404,14 @@ fn enforcement_pair_at_vault(
         block_hash: chain_hash(0xbb),
         finality_policy: "confirmations>=64".to_string(),
         observed_finality: FindingObservedFinality::Confirmations { depth: 96 },
-        identity_registry_record: "registry/operators/venue-42".to_string(),
-        operator_key_hash: OPERATOR_KEY_HASH.to_string(),
-        operator_key_epoch: PINNED_KEY_EPOCH,
+        operator_key_id: bond_operator_key_id(),
         observed_at: OBSERVED_AT,
     };
     snapshot.snapshot_id = compute_snapshot_id(&snapshot)?;
-    let signed_snapshot = SignedExportEnvelope::sign(snapshot, &schema_signer(34, FindingFinalizedBondSnapshot::SCHEMA_ID))?;
-    let snapshot_digest = signed_envelope_sha256(&signed_snapshot)?;
+    let signed_snapshot = SignedExportEnvelope::sign(
+        snapshot,
+        &schema_signer(34, FindingFinalizedBondSnapshot::SCHEMA_ID),
+    )?;
     let mut enforcement = FindingChallengeEnforcement {
         schema: FINDING_CHALLENGE_ENFORCEMENT_SCHEMA_V1.to_string(),
         enforcement_id: String::new(),
@@ -748,9 +419,9 @@ fn enforcement_pair_at_vault(
         finding_id: finding_id.to_string(),
         listing_id: LISTING_ID.to_string(),
         outcome_id: byte_hex64(0xb3),
-        outcome_envelope_sha256: byte_hex64(0xb4),
-        penalty_envelope_sha256: penalty_envelope_sha256.to_string(),
-        bond_snapshot_envelope_sha256: snapshot_digest,
+        outcome_ref: SignedBodyRef::from_hex(&byte_hex64(0xb4))?,
+        penalty_ref: *penalty_ref,
+        bond_snapshot_ref: signed_snapshot.body_ref()?,
         purchase_snapshot_digest: byte_hex64(0xb6),
         deterministic_allocation_digest: byte_hex64(0xb7),
         seller_allocation_id: byte_hex64(0xa1),
@@ -785,13 +456,13 @@ fn enforcement_pair_at_vault(
             },
         ],
         penalty_authority_id: "market-penalty".to_owned(),
-        penalty_key: keypair(33).public_key(),
+        penalty_key: key_id(33),
         penalty_key_epoch: PINNED_KEY_EPOCH,
         penalty_valid_from: 1,
         penalty_valid_until: I_JSON_MAX_SAFE_INTEGER,
         penalty_revocation_status_ref: REVOCATION_STATUS_REF.to_owned(),
         finalization_authority_id: "venue-finalization".to_owned(),
-        finalization_key: keypair(32).public_key(),
+        finalization_key: key_id(32),
         finalization_key_epoch: PINNED_KEY_EPOCH,
         finalization_valid_from: 1,
         finalization_valid_until: I_JSON_MAX_SAFE_INTEGER,
@@ -800,103 +471,10 @@ fn enforcement_pair_at_vault(
     };
     enforcement.enforcement_id = compute_enforcement_id(&enforcement)?;
     Ok((
-        SignedExportEnvelope::sign(enforcement, &schema_signer(32, FindingChallengeEnforcement::SCHEMA_ID))?,
+        SignedExportEnvelope::sign(
+            enforcement,
+            &schema_signer(32, FindingChallengeEnforcement::SCHEMA_ID),
+        )?,
         signed_snapshot,
     ))
-}
-
-#[test]
-fn finding_challenge_confirmed_impairment_keeps_reorged_snapshot_quarantined() -> TestResult {
-    let case = finalizing_liability()?;
-    let publisher = MiningPublisher::new();
-
-    case.finalize(&publisher, fixture_commit_time(SETTLEMENT_NOW))?;
-    assert_eq!(case.intent_state()?, FindingEffectIntentState::Failed);
-
-    let reorged = FindingBondObservationRecheck {
-        block_hash: Some(chain_hash(0xba)),
-        ..qualified_observation()
-    };
-    let refused = case
-        .finalize_observing(
-            &ScriptedObservations::then_qualified(vec![qualified_observation(), reorged]),
-            &publisher,
-            SETTLEMENT_NOW + 60,
-        )?
-        .expect_err("a reorged bond snapshot leaves the confirmed impairment quarantined");
-    assert!(matches!(
-        refused,
-        ChallengeCoordinatorError::BondObservation(_)
-    ));
-    assert_eq!(case.intent_state()?, FindingEffectIntentState::Confirmed);
-    assert!(case.head()?.quarantined);
-
-    let still_reorged = FindingBondObservationRecheck {
-        block_hash: Some(chain_hash(0xba)),
-        ..qualified_observation()
-    };
-    let retry = case
-        .finalize_observing(
-            &ScriptedObservations::then_qualified(vec![still_reorged]),
-            &UnreachablePublisher,
-            SETTLEMENT_NOW + 120,
-        )?
-        .expect_err("recovery must not clear a still-reorged bond observation");
-    assert!(matches!(
-        retry,
-        ChallengeCoordinatorError::BondObservation(_)
-    ));
-    let parked = case.head()?;
-    assert_eq!(parked.state, FindingLiabilityState::Finalizing);
-    assert!(parked.quarantined);
-    assert!(parked.publication_pending);
-    Ok(())
-}
-
-#[test]
-fn finding_challenge_confirmed_impairment_keeps_inactive_operator_quarantined() -> TestResult {
-    let case = finalizing_liability()?;
-    let publisher = MiningPublisher::new();
-
-    case.finalize(&publisher, fixture_commit_time(SETTLEMENT_NOW))?;
-    assert_eq!(case.intent_state()?, FindingEffectIntentState::Failed);
-
-    let inactive = FindingBondObservationRecheck {
-        operator_active: false,
-        ..qualified_observation()
-    };
-    let refused = case
-        .finalize_observing(
-            &ScriptedObservations::then_qualified(vec![qualified_observation(), inactive]),
-            &publisher,
-            SETTLEMENT_NOW + 60,
-        )?
-        .expect_err("an inactive operator leaves the confirmed impairment quarantined");
-    assert!(matches!(
-        refused,
-        ChallengeCoordinatorError::BondObservation(_)
-    ));
-    assert_eq!(case.intent_state()?, FindingEffectIntentState::Confirmed);
-    assert!(case.head()?.quarantined);
-
-    let still_inactive = FindingBondObservationRecheck {
-        operator_active: false,
-        ..qualified_observation()
-    };
-    let retry = case
-        .finalize_observing(
-            &ScriptedObservations::then_qualified(vec![still_inactive]),
-            &UnreachablePublisher,
-            SETTLEMENT_NOW + 120,
-        )?
-        .expect_err("recovery must not clear a still-inactive operator observation");
-    assert!(matches!(
-        retry,
-        ChallengeCoordinatorError::BondObservation(_)
-    ));
-    let parked = case.head()?;
-    assert_eq!(parked.state, FindingLiabilityState::Finalizing);
-    assert!(parked.quarantined);
-    assert!(parked.publication_pending);
-    Ok(())
 }

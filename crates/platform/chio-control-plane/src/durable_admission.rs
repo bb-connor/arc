@@ -1336,6 +1336,21 @@ fn write_durable_admission_kernel_identity(path: &Path, key_id: &str) -> Result<
 mod tests {
     use super::*;
 
+    /// Returns one fixed installation for every identity path.
+    struct FixedBindings(Arc<chio_kernel::KernelAuthorities>);
+
+    impl DurableAuthorityBindings for FixedBindings {
+        fn load_bound_authorities(
+            &self,
+            _identity_path: &Path,
+        ) -> Result<
+            (u64, Arc<chio_kernel::KernelAuthorities>),
+            chio_kernel::admission_operation::AdmissionOperationStoreError,
+        > {
+            Ok((1, self.0.clone()))
+        }
+    }
+
     #[cfg(unix)]
     #[test]
     fn unchecked_relocation_validates_seed_before_any_import_mutation(
@@ -1346,14 +1361,31 @@ mod tests {
         fs::create_dir(&original)?;
         fs::set_permissions(&original, fs::Permissions::from_mode(0o700))?;
         let database = original.join("authority.db");
-        drop(DurableAdmissionRuntime::open(&database)?);
-        DurableAdmissionRuntime::export_relocation(&database)?;
+        let receipt = DurableAdmissionRuntime::open(&database)?.kernel_keypair();
+        let inputs = crate::kernel_builder::tests::inputs(receipt)?;
+        let bindings: Arc<dyn DurableAuthorityBindings> =
+            Arc::new(FixedBindings(inputs.authorities.clone()));
+        let originals = chio_kernel::test_support::RetainedTestOrigins::new();
+        let custody = || DurableAdmissionCustody::file_backed(bindings.clone(), originals.clone());
+        let kernel = dpop_authority_tests::kernel_from_inputs(
+            inputs,
+            Arc::new(chio_security_types::clock::SystemClock),
+        )?;
+        DurableAdmissionRuntime::export_relocation(&database, &kernel, custody())?;
+        let copy_identity = |copied: &Path| -> Result<(), CliError> {
+            fs::copy(
+                durable_admission_kernel_identity_path(&database)?,
+                durable_admission_kernel_identity_path(copied)?,
+            )?;
+            Ok(())
+        };
         for variant in ["missing", "directory", "symlink", "broad", "malformed"] {
             let destination = temp.path().join(variant);
             fs::create_dir(&destination)?;
             fs::set_permissions(&destination, fs::Permissions::from_mode(0o700))?;
             let copied = destination.join("authority.db");
             fs::copy(&database, &copied)?;
+            copy_identity(&copied)?;
             let seed = durable_admission_kernel_seed_path(&copied)?;
             match variant {
                 "missing" => {}
@@ -1371,7 +1403,7 @@ mod tests {
             }
             let before = fs::read(&copied)?;
             assert!(
-                DurableAdmissionRuntime::import_relocation(&copied).is_err(),
+                DurableAdmissionRuntime::import_relocation(&copied, &kernel, custody()).is_err(),
                 "{variant}"
             );
             assert!(fs::read(&copied)? == before, "{variant} mutated authority");
@@ -1389,6 +1421,7 @@ mod tests {
                 durable_admission_kernel_seed_path(&database)?,
                 durable_admission_kernel_seed_path(&copied)?,
             )?;
+            copy_identity(&copied)?;
             match variant {
                 "missing-database" => {}
                 "directory-database" => fs::create_dir(&copied)?,
@@ -1396,7 +1429,9 @@ mod tests {
                 _ => unreachable!(),
             }
             let original_bytes = fs::read(&database)?;
-            assert!(DurableAdmissionRuntime::import_relocation(&copied).is_err());
+            assert!(
+                DurableAdmissionRuntime::import_relocation(&copied, &kernel, custody()).is_err()
+            );
             assert!(fs::read(&database)? == original_bytes);
             assert!(!durable_admission_lock_root(&copied)?.exists());
         }
@@ -1409,9 +1444,10 @@ mod tests {
             durable_admission_kernel_seed_path(&database)?,
             durable_admission_kernel_seed_path(&copied)?,
         )?;
-        let imported = DurableAdmissionRuntime::import_relocation(&copied)?;
+        copy_identity(&copied)?;
+        let imported = DurableAdmissionRuntime::import_relocation(&copied, &kernel, custody())?;
         assert_eq!(
-            DurableAdmissionRuntime::import_relocation(&copied)?,
+            DurableAdmissionRuntime::import_relocation(&copied, &kernel, custody())?,
             imported
         );
         drop(DurableAdmissionRuntime::open(&copied)?);

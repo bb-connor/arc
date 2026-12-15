@@ -235,8 +235,12 @@ fn configured_joint_authority_hardens_an_existing_lock_root(
     Ok(())
 }
 
+/// The `Receipt` key `TrustServiceConfig::test_receipt_trust` enrolls.
+const RECEIPT_SEED: u8 = 71;
+/// The `Checkpoint` key of the startup history; never a `Receipt` key.
+const CHECKPOINT_SEED: u8 = 72;
+
 fn signed_receipt(
-    keypair: &chio_core::crypto::Keypair,
     index: usize,
 ) -> Result<chio_core::receipt::body::ChioReceipt, Box<dyn std::error::Error>> {
     use chio_core::receipt::body::{ChioReceipt, ChioReceiptBody};
@@ -262,27 +266,29 @@ fn signed_receipt(
             metadata: None,
             trust_level: chio_core::receipt::kinds::TrustLevel::default(),
             tenant_id: None,
-            signer: keypair.public_key().id(),
+            signer: crate::test_keys::key_id(RECEIPT_SEED),
             subject: None,
         },
-        keypair,
+        &crate::test_keys::role_signer(
+            RECEIPT_SEED,
+            chio_core::crypto::AuthorityRole::Receipt,
+        ),
     )?)
 }
 
 /// Persist `receipts` signed receipts under checkpoints of ten.
 fn checkpointed_history(path: &Path, receipts: usize) -> Result<(), Box<dyn std::error::Error>> {
     use chio_kernel::ReceiptStore;
-    let keypair = std::sync::Arc::new(chio_core::crypto::Keypair::generate());
-    let store = SqliteReceiptStore::open(path)?;
+    let store = SqliteReceiptStore::open(path, TrustServiceConfig::test_receipt_trust())?;
     store.enable_background_checkpoints(chio_store_sqlite::BackgroundCheckpointSigner {
-        signer: std::sync::Arc::new(chio_core::crypto::RoleSigner::new(
+        signer: crate::test_keys::shared_role_signer(
+            CHECKPOINT_SEED,
             chio_core::crypto::AuthorityRole::Checkpoint,
-            std::sync::Arc::clone(&keypair),
-        )),
+        ),
         max_batch: 10,
     })?;
     for index in 0..receipts {
-        store.append_chio_receipt(&signed_receipt(&keypair, index)?)?;
+        store.append_chio_receipt(&signed_receipt(index)?)?;
     }
     store.flush_receipt_writes()?;
     Ok(())

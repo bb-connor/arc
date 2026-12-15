@@ -5,7 +5,7 @@ use axum::body::Body;
 use axum::http::{header::AUTHORIZATION, Request};
 use chio_core::capability::scope::{ChioScope, Operation, ToolGrant};
 use chio_core::capability::token::{CapabilityToken, CapabilityTokenBody};
-use chio_core::crypto::Keypair;
+use chio_core::crypto::AuthorityRole;
 use chio_core::receipt::body::ChioReceipt;
 use chio_kernel::EvidenceExportReceiptQuery;
 use chio_store_sqlite::receipt_query_snapshot::{
@@ -31,17 +31,36 @@ async fn wait_until_ready(snapshots: Arc<ReceiptQuerySnapshots>) -> TestResult {
     Ok(())
 }
 
-/// Records a signed-token lineage row for `id` whose subject is `subject`.
+/// The pinned `Capability` issuer of every signed lineage row.
+const LINEAGE_ISSUER_SEED: u8 = 44;
+/// The pinned `Checkpoint` key of checkpointed stores.
+const CHECKPOINT_SEED: u8 = 43;
+
+/// A receipt store at `path` under the enrolled `Receipt` key, with the
+/// lineage issuer pinned for capability lineage.
+fn lineage_store(path: &std::path::Path) -> Result<SqliteReceiptStore, Box<dyn std::error::Error>> {
+    Ok(
+        SqliteReceiptStore::open(path, TrustServiceConfig::test_receipt_trust())?
+            .with_export_signer_keys(Arc::new(lineage_issuer_pins())),
+    )
+}
+
+fn lineage_issuer_pins() -> chio_core::crypto::DisjointRoleKeys {
+    crate::test_keys::pins(&[(AuthorityRole::Capability, LINEAGE_ISSUER_SEED)])
+}
+
+/// Records a signed-token lineage row for `id` whose subject is the key for
+/// `subject_seed`.
 fn record_signed_lineage(
     store: &SqliteReceiptStore,
     id: &str,
-    subject: &Keypair,
+    subject_seed: u8,
 ) -> Result<String, Box<dyn std::error::Error>> {
     let token = CapabilityToken::sign(
         CapabilityTokenBody {
             id: id.to_string(),
-            issuer: Keypair::from_seed(&[44; 32]).public_key(),
-            subject: subject.public_key(),
+            issuer: crate::test_keys::key_id(LINEAGE_ISSUER_SEED),
+            subject: crate::test_keys::key_id(subject_seed),
             scope: ChioScope {
                 grants: vec![ToolGrant {
                     server_id: "shell".to_string(),
@@ -60,10 +79,10 @@ fn record_signed_lineage(
             delegation_chain: Vec::new(),
             aggregate_invocation_budget: None,
         },
-        &Keypair::from_seed(&[44; 32]),
+        &crate::test_keys::capability_signer(LINEAGE_ISSUER_SEED),
     )?;
     store.record_capability_snapshot(&token, None)?;
-    Ok(subject.public_key().id().to_hex())
+    Ok(crate::test_keys::key_id(subject_seed).to_hex())
 }
 
 async fn export(
@@ -89,9 +108,7 @@ async fn export(
 #[tokio::test]
 async fn export_requires_an_authenticated_snapshot_instead_of_scanning_the_store() -> TestResult {
     let directory = chio_test_support::private_tempdir()?;
-    let store = Arc::new(SqliteReceiptStore::open(
-        directory.path().join("receipts.db"),
-    )?);
+    let store = Arc::new(lineage_store(&directory.path().join("receipts.db"))?);
     let mut state = metrics_state("snapshot-secret");
     state.receipt_store = Some(store);
     state.config.access = crate::trust_control::caller_credentials::tests::test_access_with_roles(
@@ -109,15 +126,11 @@ async fn export_requires_an_authenticated_snapshot_instead_of_scanning_the_store
 async fn tenant_export_does_not_reauthenticate_unselected_tenant_payloads() -> TestResult {
     let directory = chio_test_support::private_tempdir()?;
     let path = directory.path().join("receipts.db");
-    let store = Arc::new(SqliteReceiptStore::open(&path)?);
-    let signer = Arc::new(Keypair::from_seed(&[43; 32]));
-    store.enable_background_checkpoints(chio_store_sqlite::BackgroundCheckpointSigner {
-        signer: std::sync::Arc::new(chio_core::crypto::RoleSigner::new(
-            chio_core::crypto::AuthorityRole::Checkpoint,
-            Arc::clone(&signer),
-        )),
-        max_batch: 2,
-    })?;
+    let store = Arc::new(
+        super::receipt_store_ownership_tests::checkpointed_store(&path, CHECKPOINT_SEED, 2)?
+            .with_export_signer_keys(Arc::new(lineage_issuer_pins())),
+    );
+    let signer = super::receipt_store_ownership_tests::receipt_signer();
     let template = super::receipt_store_ownership_tests::signed_receipt(&signer)?.body();
     let mut other = None;
     let mut selected_id = None;
@@ -197,10 +210,8 @@ async fn tenant_export_does_not_reauthenticate_unselected_tenant_payloads() -> T
 async fn oversized_tenant_export_returns_422_without_bundle_or_snapshot_invalidation() -> TestResult
 {
     let directory = chio_test_support::private_tempdir()?;
-    let store = Arc::new(SqliteReceiptStore::open(
-        directory.path().join("receipts.db"),
-    )?);
-    let signer = Keypair::from_seed(&[43; 32]);
+    let store = Arc::new(lineage_store(&directory.path().join("receipts.db"))?);
+    let signer = super::receipt_store_ownership_tests::receipt_signer();
     let template = super::receipt_store_ownership_tests::signed_receipt(&signer)?.body();
     for index in 0..4_097_u64 {
         let mut body = template.clone();
@@ -261,8 +272,8 @@ async fn refused_lineage_router(
 > {
     let directory = chio_test_support::private_tempdir()?;
     let path = directory.path().join("receipts.db");
-    let store = Arc::new(SqliteReceiptStore::open(&path)?);
-    let signer = Keypair::from_seed(&[43; 32]);
+    let store = Arc::new(lineage_store(&path)?);
+    let signer = super::receipt_store_ownership_tests::receipt_signer();
     let template = super::receipt_store_ownership_tests::signed_receipt(&signer)?.body();
     let other = if shared {
         "cap-bad-signed"
@@ -459,9 +470,9 @@ async fn refused_lineage_shared_with_unattributed_receipts_fails_the_snapshot_af
 async fn captured_attribution_tamper_invalidates_before_export_refusal() -> TestResult {
     let directory = chio_test_support::private_tempdir()?;
     let path = directory.path().join("receipts.db");
-    let store = Arc::new(SqliteReceiptStore::open(&path)?);
-    let subject = record_signed_lineage(&store, "cap-signed", &Keypair::from_seed(&[45; 32]))?;
-    let signer = Keypair::from_seed(&[43; 32]);
+    let store = Arc::new(lineage_store(&path)?);
+    let subject = record_signed_lineage(&store, "cap-signed", 45)?;
+    let signer = super::receipt_store_ownership_tests::receipt_signer();
     let template = super::receipt_store_ownership_tests::signed_receipt(&signer)?.body();
     for (id, tenant, capability) in [
         ("signed-a", "tenant-a", "cap-signed"),
@@ -527,12 +538,12 @@ async fn signed_lineage_router(
 > {
     let directory = chio_test_support::private_tempdir()?;
     let path = directory.path().join("receipts.db");
-    let store = Arc::new(SqliteReceiptStore::open(&path)?);
+    let store = Arc::new(lineage_store(&path)?);
     for (index, (capability, _)) in capabilities.iter().enumerate() {
         let seed = u8::try_from(index)?.wrapping_add(50);
-        record_signed_lineage(&store, capability, &Keypair::from_seed(&[seed; 32]))?;
+        record_signed_lineage(&store, capability, seed)?;
     }
-    let signer = Keypair::from_seed(&[43; 32]);
+    let signer = super::receipt_store_ownership_tests::receipt_signer();
     let template = super::receipt_store_ownership_tests::signed_receipt(&signer)?.body();
     for (index, (capability, timestamp)) in capabilities.iter().enumerate() {
         let mut body = template.clone();
