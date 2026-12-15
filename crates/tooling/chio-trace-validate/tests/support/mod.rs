@@ -1,19 +1,39 @@
 #![allow(dead_code)]
 
-use chio_core_types::crypto::{Keypair, PublicKey};
+use chio_core_types::crypto::{AuthorityRole, DisjointRoleKeys, Keypair};
 use chio_core_types::receipt::{
     body::{ChioReceipt, ChioReceiptBody},
     decision::{Decision, ToolCallAction},
     kinds::{BoundaryClass, ReceiptKind, RedactionMode, ToolOrigin, TrustLevel},
 };
+use chio_kernel::receipt_store::TrustedKernelKeys;
 use chio_trace_validate::{
-    encode_observations, ObservationBody, ObservationEvent, SignedObservation, TraceError,
+    encode_observations, Observation, ObservationBody, ObservationEvent, TraceError,
     TRACE_OBSERVATION_SCHEMA,
 };
 
 pub struct TraceFixture {
     pub ndjson: Vec<u8>,
-    pub observer_key: PublicKey,
+    /// The Receipt pins for the fixture kernel, supplied by the caller and
+    /// never read from the trace.
+    pub receipt_keys: TrustedKernelKeys,
+}
+
+/// The fixture kernel's Receipt key.
+pub fn authority() -> Keypair {
+    Keypair::from_seed(&[43; 32])
+}
+
+/// Pin `keys` as the only trusted Receipt keys.
+pub fn receipt_pins(keys: &[&Keypair]) -> Result<TrustedKernelKeys, TraceError> {
+    let keys = keys.iter().map(|key| key.public_key()).collect::<Vec<_>>();
+    let enrolled = DisjointRoleKeys::from_pins(
+        keys.iter()
+            .cloned()
+            .map(|key| (AuthorityRole::Receipt, key)),
+    )?;
+    TrustedKernelKeys::new(keys, &enrolled)
+        .map_err(|error| TraceError::InvalidInput(error.to_string()))
 }
 
 impl TraceFixture {
@@ -22,7 +42,7 @@ impl TraceFixture {
             .ndjson
             .split(|byte| *byte == b'\n')
             .filter(|line| !line.is_empty())
-            .map(serde_json::from_slice::<SignedObservation>)
+            .map(serde_json::from_slice::<Observation>)
             .collect::<Result<Vec<_>, _>>()?;
         let last = values
             .last_mut()
@@ -33,7 +53,6 @@ impl TraceFixture {
             ));
         };
         receipt.tool_name = "tampered".to_string();
-        *last = SignedObservation::sign(last.body.clone(), &Keypair::from_seed(&[41; 32]))?;
         self.ndjson = encode_observations(&values)?;
         Ok(())
     }
@@ -48,10 +67,9 @@ pub fn bad_trace() -> Result<TraceFixture, TraceError> {
 }
 
 pub fn invalid_action_hash_trace() -> Result<TraceFixture, TraceError> {
-    let observer = Keypair::from_seed(&[41; 32]);
-    let authority = Keypair::from_seed(&[43; 32]);
-    let observation = SignedObservation::sign(
-        ObservationBody {
+    let authority = authority();
+    let observation = Observation {
+        body: ObservationBody {
             schema: TRACE_OBSERVATION_SCHEMA.to_string(),
             trace_id: "invalid-action-hash".to_string(),
             trace_length: 1,
@@ -59,7 +77,7 @@ pub fn invalid_action_hash_trace() -> Result<TraceFixture, TraceError> {
             runtime_event_count: 2,
             source_sequence: 2,
             delegation_depth_limit: 4,
-            authority_key: authority.public_key(),
+            authority: authority.public_key().id(),
             event: ObservationEvent::Evaluate {
                 receipt: Box::new(receipt(
                     &authority,
@@ -78,11 +96,10 @@ pub fn invalid_action_hash_trace() -> Result<TraceFixture, TraceError> {
                 revocation_admitted: true,
             },
         },
-        &observer,
-    )?;
+    };
     Ok(TraceFixture {
         ndjson: encode_observations(&[observation])?,
-        observer_key: observer.public_key(),
+        receipt_keys: receipt_pins(&[&authority])?,
     })
 }
 
@@ -91,12 +108,11 @@ fn trace(
     revoked_capability_id: &str,
     trace_id: &str,
 ) -> Result<TraceFixture, TraceError> {
-    let observer = Keypair::from_seed(&[41; 32]);
-    let authority = Keypair::from_seed(&[43; 32]);
+    let authority = authority();
     let capability_id = "cap-trace-child";
     let mut observations = Vec::new();
-    observations.push(SignedObservation::sign(
-        ObservationBody {
+    observations.push(Observation {
+        body: ObservationBody {
             schema: TRACE_OBSERVATION_SCHEMA.to_string(),
             trace_id: trace_id.to_string(),
             trace_length: 3,
@@ -104,7 +120,7 @@ fn trace(
             runtime_event_count: 5,
             source_sequence: 2,
             delegation_depth_limit: 4,
-            authority_key: authority.public_key(),
+            authority: authority.public_key().id(),
             event: ObservationEvent::Evaluate {
                 receipt: Box::new(receipt(
                     &authority,
@@ -126,10 +142,9 @@ fn trace(
                 revocation_admitted: true,
             },
         },
-        &observer,
-    )?);
-    observations.push(SignedObservation::sign(
-        ObservationBody {
+    });
+    observations.push(Observation {
+        body: ObservationBody {
             schema: TRACE_OBSERVATION_SCHEMA.to_string(),
             trace_id: trace_id.to_string(),
             trace_length: 3,
@@ -137,16 +152,15 @@ fn trace(
             runtime_event_count: 5,
             source_sequence: 3,
             delegation_depth_limit: 4,
-            authority_key: authority.public_key(),
+            authority: authority.public_key().id(),
             event: ObservationEvent::Revoke {
                 capability_id: revoked_capability_id.to_string(),
                 epoch: 2,
             },
         },
-        &observer,
-    )?);
-    observations.push(SignedObservation::sign(
-        ObservationBody {
+    });
+    observations.push(Observation {
+        body: ObservationBody {
             schema: TRACE_OBSERVATION_SCHEMA.to_string(),
             trace_id: trace_id.to_string(),
             trace_length: 3,
@@ -154,7 +168,7 @@ fn trace(
             runtime_event_count: 5,
             source_sequence: 5,
             delegation_depth_limit: 4,
-            authority_key: authority.public_key(),
+            authority: authority.public_key().id(),
             event: ObservationEvent::Evaluate {
                 receipt: Box::new(receipt(
                     &authority,
@@ -183,12 +197,11 @@ fn trace(
                 revocation_admitted: allow_after_revoke,
             },
         },
-        &observer,
-    )?);
+    });
 
     Ok(TraceFixture {
         ndjson: encode_observations(&observations)?,
-        observer_key: observer.public_key(),
+        receipt_keys: receipt_pins(&[&authority])?,
     })
 }
 

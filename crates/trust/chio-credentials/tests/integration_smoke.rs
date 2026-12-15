@@ -18,9 +18,10 @@ use chio_credentials::{
     OID4VP_RESPONSE_TYPE_VP_TOKEN,
 };
 use chio_did::DidChio;
+use chio_core::ppm::Ppm;
 use chio_reputation::{
     BoundaryPressureMetrics, DelegationHygieneMetrics, HistoryDepthMetrics,
-    IncidentCorrelationMetrics, LeastPrivilegeMetrics, LocalReputationScorecard, MetricValue, Ppm,
+    IncidentCorrelationMetrics, LeastPrivilegeMetrics, LocalReputationScorecard, MetricValue,
     ReliabilityMetrics, ResourceStewardshipMetrics, SpecializationMetrics,
 };
 

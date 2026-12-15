@@ -4,9 +4,10 @@ use chio_core::receipt::{
     body::ChioReceipt, body::ChioReceiptBody, decision::Decision, decision::ToolCallAction,
     metadata::ReceiptAttributionMetadata,
 };
+use chio_core::Ppm;
 use chio_reputation::{
     compute_local_scorecard, BudgetUsageRecord, CapabilityLineageRecord, IncidentRecord,
-    LocalReputationCorpus, MetricValue, Ppm, ReputationConfig,
+    LocalReputationCorpus, MetricValue, ReputationConfig,
 };
 use std::sync::Arc;
 

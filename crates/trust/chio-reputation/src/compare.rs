@@ -512,7 +512,7 @@ mod imported_trust_tests {
         assert!(signal.reasons.is_empty());
         assert_eq!(signal.policy, policy);
         assert_eq!(signal.scorecard.composite_score, MetricValue::Known(Ppm::ONE));
-        assert_eq!(signal.attenuated_composite_score_ppm, Some(Ppm(250_000)));
+        assert_eq!(signal.attenuated_composite_score_ppm, Some(Ppm::from_const(250_000)));
 
         let mut unproved = sample_provenance();
         unproved.require_proofs = false;
@@ -529,7 +529,7 @@ mod imported_trust_tests {
         };
         let accepted = scored_signal(unproved, &optional);
         assert!(accepted.accepted);
-        assert_eq!(accepted.attenuated_composite_score_ppm, Some(Ppm(500_000)));
+        assert_eq!(accepted.attenuated_composite_score_ppm, Some(Ppm::from_const(500_000)));
         Ok(())
     }
 
