@@ -16,6 +16,23 @@ use std::sync::{
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
+/// The one eligible threshold approver.
+const APPROVER_SEED: u8 = 78;
+/// The kernel's Capability slot seed, which signs threshold proposals.
+const KERNEL_CAPABILITY_SEED: u8 = 43;
+
+/// Verify a kernel-signed threshold proposal under the pinned Capability key.
+fn proposal_verifies(proposal: &ThresholdApprovalProposal) -> TestResult<bool> {
+    let pins = chio_control_plane::test_keys::pins(&[(
+        chio_core::crypto::AuthorityRole::Capability,
+        KERNEL_CAPABILITY_SEED,
+    )]);
+    Ok(proposal.verify_signature(
+        &chio_control_plane::test_keys::key_id(KERNEL_CAPABILITY_SEED),
+        &pins,
+    )?)
+}
+
 struct CountingServer(Arc<AtomicUsize>);
 
 #[async_trait::async_trait]
@@ -58,7 +75,7 @@ impl Fixture {
         );
         let calls = Arc::new(AtomicUsize::new(0));
         kernel.register_tool_server(Box::new(CountingServer(calls.clone())));
-        let approver = Keypair::generate();
+        let approver = chio_control_plane::test_keys::keypair(APPROVER_SEED);
         let requirement = ThresholdApprovalRequirement::new(
             chio_core::sha256_hex(b"test-runtime-policy"),
             1,
@@ -91,7 +108,7 @@ impl Fixture {
                 cumulative_approval_root_binding: None,
             });
         let capability = kernel.issue_capability(&agent.public_key(), scope, 300)?;
-        let agent_id = agent.public_key().to_hex();
+        let agent_id = agent.public_key().id().to_hex();
         let session_id = open_ready_session(&mut kernel, &agent_id, vec![capability.clone()]);
         Ok(Self {
             kernel,
@@ -173,7 +190,7 @@ impl Fixture {
         *approval_tokens = vec![GovernedApprovalToken::sign(
             GovernedApprovalTokenBody {
                 id: "pending-vote".into(),
-                approver: self.approver.public_key(),
+                approver: self.approver.public_key().id(),
                 subject: proposal.body.subject.clone(),
                 governed_intent_hash: proposal.body.governed_intent_hash.clone(),
                 request_id: proposal.body.request_id.clone(),
@@ -182,7 +199,10 @@ impl Fixture {
                 expires_at: proposal.body.proposal_deadline,
                 decision: GovernedApprovalDecision::Approved,
             },
-            &self.approver,
+            &chio_control_plane::test_keys::schema_signer(
+                APPROVER_SEED,
+                chio_core::capability::governance::GOVERNED_APPROVAL_TOKEN_SCHEMA,
+            ),
         )?];
         *threshold_approval_proposal = Some(Box::new(proposal));
         Ok(())
@@ -355,7 +375,7 @@ fn ap23_stdio_host_binds_pending_intent_before_collecting_votes() -> TestResult 
     else {
         return Err("pending response missing".into());
     };
-    assert!(proposal.verify_integrity_embedded_key()?);
+    assert!(proposal_verifies(&proposal)?);
     assert_ne!(proposal.body.governed_intent_hash, original_hash);
     assert_eq!(proposal.body.governed_intent_hash, expected.binding_hash()?);
     assert_eq!(fixture.calls.load(Ordering::SeqCst), 0);
@@ -432,7 +452,7 @@ fn pending_approval_transports_the_signed_proposal_without_dispatch() -> TestRes
     assert_eq!(wire["result"]["status"], "pending_approval");
     let proposal: ThresholdApprovalProposal =
         serde_json::from_value(wire["result"]["proposal"].clone())?;
-    assert!(proposal.verify_integrity_embedded_key()?);
+    assert!(proposal_verifies(&proposal)?);
     assert_eq!(proposal.body.request_id, "pending-request");
     assert_eq!(fixture.calls.load(Ordering::SeqCst), 0);
     let KernelMessage::ToolCallResponse {
@@ -444,11 +464,8 @@ fn pending_approval_transports_the_signed_proposal_without_dispatch() -> TestRes
         return Err("tool response missing".into());
     };
     assert!(execution_nonce.is_none());
-    assert!(receipt.verify_integrity_embedded_key()?);
-    assert_eq!(
-        receipt.kernel_key,
-        fixture.kernel.receipt_signing_public_key().unwrap()
-    );
+    assert!(receipt.verify_signature(&durable_receipt_key())?);
+    assert_eq!(receipt.signer, durable_receipt_key().id());
     assert_eq!(
         receipt.content_hash,
         chio_core::sha256_hex(&chio_core::canonical_json_bytes(&proposal)?)
@@ -499,7 +516,7 @@ fn pending_approval_round_trip_resumes_the_original_request_once() -> TestResult
         };
         assert_eq!(id, "pending-request");
         assert_eq!(value, serde_json::json!({"text": "original parameters"}));
-        assert!(receipt.verify_integrity_embedded_key()?);
+        assert!(receipt.verify_signature(&durable_receipt_key())?);
         assert_eq!(fixture.calls.load(Ordering::SeqCst), 1);
     }
     let session = fixture

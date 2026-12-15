@@ -9,6 +9,9 @@ use chio_core::receipt::kinds::{BoundaryClass, ObservationOutcome, ReceiptKind};
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
+/// The approver of the conflicting governed approval token.
+const APPROVER_SEED: u8 = 77;
+
 struct Fixture {
     kernel: ChioKernel,
     receipt_db_path: std::path::PathBuf,
@@ -40,14 +43,20 @@ impl Fixture {
         )
         .expect("build kernel");
         let receipt_db_path = unique_db_path("chio-cli-failure-receipts");
-        configure_receipt_store(&mut kernel, Some(&receipt_db_path), None, None)?;
+        configure_receipt_store(
+            &mut kernel,
+            Some(&receipt_db_path),
+            Some(&durable_receipt_trust()),
+            None,
+            None,
+        )?;
         admission.attach(&mut kernel, None)?;
         kernel.register_tool_server(Box::new(StubToolServer {
             id: "failure-server".into(),
         }));
         let agent = Keypair::generate();
         let capability = first_default_capability(&kernel, &policy, &agent);
-        let agent_id = agent.public_key().to_hex();
+        let agent_id = agent.public_key().id().to_hex();
         let session_id = open_ready_session(&mut kernel, &agent_id, vec![capability.clone()]);
         Ok(Self {
             kernel,
@@ -107,11 +116,10 @@ impl Fixture {
         else {
             return Err("tool request missing".into());
         };
-        let approver = Keypair::generate();
         approval_tokens.push(GovernedApprovalToken::sign(
             GovernedApprovalTokenBody {
                 id: "conflicting-approval".into(),
-                approver: approver.public_key(),
+                approver: chio_control_plane::test_keys::key_id(APPROVER_SEED),
                 subject: capability_token.subject.clone(),
                 governed_intent_hash: chio_core::sha256_hex(b"intent"),
                 request_id: "failure-receipt-request".into(),
@@ -120,22 +128,22 @@ impl Fixture {
                 expires_at: 2000,
                 decision: GovernedApprovalDecision::Approved,
             },
-            &approver,
+            &chio_control_plane::test_keys::schema_signer(
+                APPROVER_SEED,
+                chio_core::capability::governance::GOVERNED_APPROVAL_TOKEN_SCHEMA,
+            ),
         )?);
         assert!(self.message.authorization_conflict().is_some());
         Ok(())
     }
 
     fn assert_authority(&self, receipt: &ChioReceipt) -> TestResult {
-        assert_eq!(
-            receipt.kernel_key,
-            self.kernel.receipt_signing_public_key().unwrap()
-        );
+        assert_eq!(receipt.signer, durable_receipt_key().id());
         assert_eq!(
             receipt.policy_hash,
             chio_core::sha256_hex(b"test-runtime-policy")
         );
-        assert!(receipt.verify_integrity_embedded_key()?);
+        assert!(receipt.verify_signature(&durable_receipt_key())?);
         assert!(receipt.action.verify_hash()?);
         Ok(())
     }
@@ -156,7 +164,10 @@ impl Fixture {
     fn assert_durable_after_shutdown(self, receipts: &[ChioReceipt]) -> TestResult {
         use chio_kernel::ReceiptStore;
         drop(self.kernel);
-        let reopened = chio_store_sqlite::SqliteReceiptStore::open_existing(&self.receipt_db_path)?;
+        let reopened = chio_store_sqlite::SqliteReceiptStore::open_existing(
+            &self.receipt_db_path,
+            durable_receipt_trust(),
+        )?;
         for receipt in receipts {
             let recorded = reopened
                 .load_chio_receipt(&receipt.id)?
@@ -165,7 +176,7 @@ impl Fixture {
                 chio_core::canonical_json_bytes(receipt)?,
                 chio_core::canonical_json_bytes(&recorded)?
             );
-            assert!(recorded.verify_integrity_embedded_key()?);
+            assert!(recorded.verify_signature(&durable_receipt_key())?);
         }
         Ok(())
     }
