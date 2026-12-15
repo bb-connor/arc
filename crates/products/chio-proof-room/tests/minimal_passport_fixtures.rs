@@ -147,7 +147,7 @@ fn keypair(seed: u8) -> Keypair {
 }
 
 fn did(keypair: &Keypair) -> String {
-    format!("did:chio:{}", keypair.public_key().to_hex())
+    format!("did:chio:{}", keypair.public_key().id().to_hex())
 }
 
 fn sha256_hex(bytes: &[u8]) -> String {
@@ -169,7 +169,7 @@ fn signed(mut body: Value, keypair: &Keypair) -> TestResult<Vec<u8>> {
         .ok_or("signed artifact names no schema")?
         .to_string();
     let signature = keypair.sign_wrapped(&schema, &CanonicalBytes::from_serializable(&body)?)?;
-    body["signature"] = Value::String(signature.to_hex());
+    body["signature"] = Value::String(signature.to_text());
     canonical_line(&body)
 }
 
@@ -197,7 +197,7 @@ fn guard_decision(policy_sha256: &str) -> TestResult<Vec<u8>> {
             "id": "guard-decision-minimal-valid",
             "capability_id": "cap-tool-read-demo",
             "decision": "allow",
-            "guard_key": guard.public_key().to_hex(),
+            "guard_key": guard.public_key().id().to_hex(),
             "policy_sha256": policy_sha256,
             "request_sha256": "a".repeat(64),
             "response_sha256": "b".repeat(64),
@@ -218,7 +218,7 @@ fn kernel_receipt(policy_sha256: &str) -> TestResult<Vec<u8>> {
             "request_digest": "a".repeat(64),
             "response_digest": "b".repeat(64),
             "terminal_status": "allowed_executed",
-            "kernel_key": kernel.public_key().to_hex(),
+            "kernel_key": kernel.public_key().id().to_hex(),
         }),
         &kernel,
     )
@@ -234,8 +234,8 @@ fn trust_root() -> TestResult<Vec<u8>> {
             "authority": did(&authority),
             "roots": [
                 {"subject": did(&keypair(CAPABILITY_SEED))},
-                {"subject": keypair(GUARD_SEED).public_key().to_hex()},
-                {"subject": keypair(RECEIPT_SEED).public_key().to_hex()},
+                {"subject": keypair(GUARD_SEED).public_key().id().to_hex()},
+                {"subject": keypair(RECEIPT_SEED).public_key().id().to_hex()},
             ],
         }),
         &authority,
@@ -296,7 +296,8 @@ fn transaction_passport(
         verifier_policy_sha256,
         verifier_policy_path: "verifier-policy.json".to_string(),
         omission_policy: Vec::new(),
-        signature: String::new(),
+        // A placeholder so the body is complete; signing ignores it.
+        signature: chio_core_types::Signature::from_bytes(&[0; chio_core_types::SIGNATURE_LEN])?,
     };
     passport.signature = sign_transaction_passport(&passport, &issuer)?;
     canonical_line(&serde_json::to_value(&passport)?)

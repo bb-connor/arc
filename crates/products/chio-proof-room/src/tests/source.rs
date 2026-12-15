@@ -2,9 +2,8 @@ use super::support::*;
 use super::*;
 use crate::{
     embedded_swarm_authority_bundle, ensure_source_policy_required_claims_verified,
-    merge_source_family_verifier_reports, source_verifier_context_with_options,
+    merge_source_family_verifier_reports,
 };
-use chio_core_types::PublicKey;
 
 #[test]
 fn swarm_fixture_uses_verification_time_for_freshness() -> Result<(), Box<dyn Error>> {
