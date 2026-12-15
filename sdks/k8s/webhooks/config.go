@@ -12,8 +12,9 @@ import (
 // each must be set explicitly so that the operator cannot accidentally ship
 // a permissive configuration.
 const (
-	// EnvTrustedKernelKeys is a comma-separated list of ed25519 issuer
-	// public keys (hex) whose capability signatures the webhook trusts.
+	// EnvTrustedKernelKeys is a comma-separated list of ML-DSA-87 issuer
+	// public keys in canonical pk1. text whose capability signatures the
+	// webhook trusts.
 	// Required: empty -> fail closed.
 	EnvTrustedKernelKeys = "CHIO_WEBHOOK_TRUSTED_KERNEL_KEYS"
 
