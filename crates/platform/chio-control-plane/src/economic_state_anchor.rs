@@ -418,7 +418,7 @@ mod tests {
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
-    use chio_core::crypto::{sha256_hex, Keypair};
+    use chio_core::crypto::{sha256_hex, AuthorityRole, DisjointRoleKeys, Keypair, RoleSigner};
     use chio_core::economic_continuity::{
         qualify_generic_economic_state_batch_advance, EconomicAdmissionHandoffStateV1,
         EconomicAdmissionHandoffV1, EconomicContentV1, EconomicEffectSlotV1, EconomicEffectStateV1,
@@ -477,14 +477,38 @@ mod tests {
         }
     }
 
+    fn anchor_keypair(seed: u8) -> Keypair {
+        Keypair::from_seed(&[seed; 32])
+    }
+
+    fn anchor_signer(seed: u8) -> RoleSigner {
+        RoleSigner::new(
+            AuthorityRole::EconomicAnchor,
+            Arc::new(anchor_keypair(seed)),
+        )
+    }
+
+    fn anchor_key_id() -> chio_core::crypto::KeyId {
+        anchor_keypair(0x41).public_key().id()
+    }
+
+    fn pins_for(seed: u8, epoch: u64) -> Result<EconomicStateAnchorPins, EconomicStateAnchorError> {
+        let key = anchor_keypair(seed).public_key();
+        let id = key.id();
+        let keys = DisjointRoleKeys::from_pins([(AuthorityRole::EconomicAnchor, key)])
+            .map_err(|_| EconomicStateAnchorError::PinMismatch("test_role"))?;
+        EconomicStateAnchorPins::new(
+            "anchor-1".to_owned(),
+            "economy-prod".to_owned(),
+            id,
+            epoch,
+            &keys,
+        )
+    }
+
+    #[allow(clippy::expect_used, reason = "fixture pins are fixed and valid")]
     fn pins() -> EconomicStateAnchorPins {
-        EconomicStateAnchorPins {
-            anchor_id: "anchor-1".to_owned(),
-            namespace: "economy-prod".to_owned(),
-            signer_key_id: "anchor-key-1".to_owned(),
-            signer_key_epoch: 1,
-            signer_public_key: Keypair::from_seed(&[0x41; 32]).public_key(),
-        }
+        pins_for(0x41, 1).expect("fixture anchor pins")
     }
 
     fn digest(label: &str) -> String {
@@ -549,11 +573,11 @@ mod tests {
             request_replays: Vec::new(),
             absent_request_keys: Vec::new(),
             observed_at: 100,
-            signer_key_id: "anchor-key-1".to_owned(),
+            signer_key_id: anchor_key_id(),
             signer_key_epoch: 1,
             anchor_signature: String::new(),
         };
-        view.seal(&Keypair::from_seed(&[0x41; 32]))?;
+        view.seal(&anchor_signer(0x41), &pins())?;
         Ok(view)
     }
 
@@ -800,11 +824,11 @@ mod tests {
             request_replays: Vec::new(),
             operation_id: Some(dispatched.operation_id.clone()),
             issued_at: 102,
-            signer_key_id: "anchor-key-1".to_owned(),
+            signer_key_id: anchor_key_id(),
             signer_key_epoch: 1,
             anchor_signature: String::new(),
         };
-        batch.seal(&Keypair::from_seed(&[0x41; 32]))?;
+        batch.seal(&anchor_signer(0x41), &pins())?;
         let advance = chio_core::economic_continuity::verify_economic_state_batch_advance(
             &current,
             batch,
@@ -903,13 +927,7 @@ mod tests {
                 .validate()
                 .is_err()
         );
-        let mut invalid_pins = config(
-            "https://anchor.example",
-            "anchor-token",
-            Duration::from_secs(5),
-        );
-        invalid_pins.pins.signer_key_epoch = 0;
-        assert!(invalid_pins.validate().is_err());
+        assert!(pins_for(0x41, 0).is_err());
     }
 
     #[test]
@@ -1041,11 +1059,11 @@ mod tests {
             request_replays: Vec::new(),
             operation_id: Some(digest("operation-1")),
             issued_at: 101,
-            signer_key_id: "anchor-key-1".to_owned(),
+            signer_key_id: anchor_key_id(),
             signer_key_epoch: 1,
             anchor_signature: String::new(),
         };
-        batch.seal(&Keypair::from_seed(&[0x41; 32]))?;
+        batch.seal(&anchor_signer(0x41), &pins())?;
         let verifier = Arc::new(CountingTransitionVerifier::default());
         let advance = chio_core::economic_continuity::verify_economic_state_batch_advance(
             &current,
@@ -1124,9 +1142,8 @@ mod tests {
             &committed,
             digest("cas-nonce"),
             103,
-            "anchor-key-1",
-            1,
-            &Keypair::from_seed(&[0x41; 32]),
+            &anchor_signer(0x41),
+            &pins(),
         )?;
         let expected_commit_id = commit.commit_id.clone();
         let transport = Arc::new(FixtureTransport::default());
@@ -1262,7 +1279,9 @@ mod tests {
             "fixture unavailable".to_owned(),
         ));
         let mut wrong_key = signed_view(vec![head], Vec::new())?;
-        wrong_key.seal(&Keypair::from_seed(&[0x77; 32]))?;
+        let wrong_pins = pins_for(0x77, 1)?;
+        wrong_key.signer_key_id = wrong_pins.signer_key_id();
+        wrong_key.seal(&anchor_signer(0x77), &wrong_pins)?;
         transport.respond_with(&wrong_key)?;
         transport.respond_with(&signed_view(Vec::new(), Vec::new())?)?;
         let anchor = RemoteEconomicStateAnchor::with_fixture_transport(
