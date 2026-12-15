@@ -1,3 +1,5 @@
+#[path = "support/checkpoint_pins.rs"]
+mod checkpoint_pins;
 #[path = "support/receipt_trust.rs"]
 mod receipt_trust;
 #[path = "support/role_authorities.rs"]

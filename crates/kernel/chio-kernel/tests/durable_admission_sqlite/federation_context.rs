@@ -286,11 +286,15 @@ fn sqlite_retained_federation_context_survives_owner_restart_without_redispatch(
         )?;
         let operations = authority.admission_operation_store();
         let outcomes = authority.tool_outcome_store();
+        let receipt_store = pin_kernel_checkpoints(
+            SqliteReceiptStore::open(&receipts, receipt_trust(keys.receipt.clone())?)?,
+            &config.authorities,
+        )?;
         let mut kernel = serving_kernel(
             config,
             peer.clone(),
             &authority,
-            Arc::new(SqliteReceiptStore::open(&receipts, receipt_trust(keys.receipt.clone())?)?),
+            Arc::new(receipt_store),
             origins.clone(),
         )?;
         kernel.set_runtime_admission_hook(Arc::new(TreatyDsseAdmissionHook::new(
@@ -360,14 +364,15 @@ fn sqlite_retained_federation_context_survives_owner_restart_without_redispatch(
     assert_ne!(after.lease_id, before.lease_id);
     assert!(after.owner_epoch > before.owner_epoch);
     let outcomes = authority.tool_outcome_store();
+    let receipt_store = pin_kernel_checkpoints(
+        SqliteReceiptStore::open_existing(&receipts, receipt_trust(keys.receipt.clone())?)?,
+        &restart_config.authorities,
+    )?;
     let mut kernel = serving_kernel(
         restart_config,
         peer,
         &authority,
-        Arc::new(SqliteReceiptStore::open_existing(
-            &receipts,
-            receipt_trust(keys.receipt.clone())?,
-        )?),
+        Arc::new(receipt_store),
         origins.clone(),
     )?;
     kernel.register_tool_server(Box::new(MutationServer {
