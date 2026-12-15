@@ -32,9 +32,9 @@ mod proxy;
 mod spec_discovery;
 
 pub use error::ProtectError;
-pub use evaluator::{EvaluationResult, RequestEvaluator, RouteEntry};
+pub use evaluator::{EvaluationResult, OriginalAdmissionCustody, RequestEvaluator, RouteEntry};
 pub use proxy::{
-    ProtectApprovalConfig, ProtectConfig, ProtectProxy, ProtectRetentionConfig,
-    DEFAULT_UPSTREAM_REQUEST_TIMEOUT,
+    ProtectApprovalConfig, ProtectConfig, ProtectProxy, ProtectRetentionConfig, ProtectRoleCustody,
+    ProtectThresholdApprovals, DEFAULT_UPSTREAM_REQUEST_TIMEOUT,
 };
 pub use spec_discovery::{discover_spec, load_spec_from_file};

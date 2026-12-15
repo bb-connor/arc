@@ -66,6 +66,5 @@ or persistent store, and its validators do not establish deployment acceptance.
 - [Architecture](ARCHITECTURE.md)
 - [Canonical JSON contract](../../../spec/PROTOCOL.md#41-canonical-json)
 - [Kernel adapters](../chio-security-kernel/README.md)
-- [Authority service](../chio-active-response-authority/README.md)
 
 License: [Apache-2.0](../../../LICENSE).

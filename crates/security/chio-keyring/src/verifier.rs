@@ -8,7 +8,7 @@ use rusqlite::{params, Connection, OpenFlags, OptionalExtension, TransactionBeha
 use sha2::{Digest, Sha512};
 
 use crate::gossip::Archive;
-use crate::seal::SealTable;
+use crate::seal::{retain_page_seal, SealTable};
 use crate::{
     ArtifactTimeAnchorKind, ArtifactTimeEvidence, CheckpointConflictKind,
     CheckpointEquivocationEvidence, CheckpointGossip, Clock, KeyLogPin, KeyLogPolicy, KeyLogState,
@@ -59,6 +59,10 @@ CREATE TABLE IF NOT EXISTS verifier_conflicts (
     conflict_hash TEXT PRIMARY KEY,
     canonical_evidence BLOB NOT NULL CHECK (typeof(canonical_evidence) = 'blob' AND length(canonical_evidence) <= 1048576)
 );
+CREATE TABLE IF NOT EXISTS verifier_dropped_branches (
+    conflict_hash TEXT PRIMARY KEY,
+    canonical_evidence BLOB NOT NULL CHECK (typeof(canonical_evidence) = 'blob' AND length(canonical_evidence) <= 1048576)
+);
 CREATE TABLE IF NOT EXISTS verifier_gossip (
     checkpoint_hash TEXT NOT NULL,
     witness_id TEXT NOT NULL,
@@ -73,6 +77,20 @@ CREATE TABLE IF NOT EXISTS verifier_witness_identities (
     highest_checkpoint_sequence INTEGER CHECK (highest_checkpoint_sequence >= 0)
 );
 "#;
+
+/// The outcome of a seal import inside a transaction.
+enum SealImport {
+    Stored(Option<DroppedCheckpoints>),
+    /// A conflict was persisted; the caller commits it and refuses.
+    Halted(KeyringError),
+}
+
+/// The retained checkpoint range a sealed head discarded, inclusive.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DroppedCheckpoints {
+    pub first_sequence: u64,
+    pub last_sequence: u64,
+}
 
 pub struct SqlitePinnedKeyLogVerifier {
     connection: Mutex<Connection>,
@@ -124,7 +142,7 @@ impl SqlitePinnedKeyLogVerifier {
         )?;
         connection.execute_batch(VERIFIER_SCHEMA)?;
         let durable_state_exists = connection.query_row(
-            "SELECT EXISTS(SELECT 1 FROM verifier_events UNION ALL SELECT 1 FROM verifier_checkpoints UNION ALL SELECT 1 FROM verifier_activation_commits UNION ALL SELECT 1 FROM verifier_pin UNION ALL SELECT 1 FROM verifier_conflicts UNION ALL SELECT 1 FROM verifier_gossip UNION ALL SELECT 1 FROM verifier_witness_identities LIMIT 1)",
+            "SELECT EXISTS(SELECT 1 FROM verifier_events UNION ALL SELECT 1 FROM verifier_checkpoints UNION ALL SELECT 1 FROM verifier_activation_commits UNION ALL SELECT 1 FROM verifier_pin UNION ALL SELECT 1 FROM verifier_conflicts UNION ALL SELECT 1 FROM verifier_dropped_branches UNION ALL SELECT 1 FROM verifier_gossip UNION ALL SELECT 1 FROM verifier_witness_identities LIMIT 1)",
             [],
             |row| row.get::<_, i64>(0),
         )? != 0;
@@ -161,16 +179,39 @@ impl SqlitePinnedKeyLogVerifier {
             }
             Err(error) => return Err(error),
         };
+        // A page's seal over a retained position takes the import path, so
+        // a sealed head there drops a conflicting unsealed branch. The pin
+        // moves back and the next sync re-fetches the sealed branch.
+        if let Some(seal) = &response.seal {
+            if !seal.is_past(&Archive::Verifier.load_checkpoints(&transaction)?)? {
+                match self.import_seal_in(&transaction, seal, now)? {
+                    SealImport::Halted(error) => {
+                        transaction.commit()?;
+                        return Err(error);
+                    }
+                    SealImport::Stored(Some(_)) => {
+                        let pin = Archive::Verifier.load_pin(&transaction)?.ok_or(
+                            KeyringError::StateInvariant("a sealed head dropped the whole log"),
+                        )?;
+                        transaction.commit()?;
+                        return Ok(pin);
+                    }
+                    SealImport::Stored(None) => {}
+                }
+            }
+        }
         if let Some(conflict) = find_response_conflict(&transaction, response, &gossip, now)? {
             Archive::Verifier.persist_conflict(&transaction, &self.policy, &conflict)?;
             transaction.commit()?;
             return Err(KeyringError::EquivocationDetected);
         }
         let history = Archive::Verifier.load_history(&transaction)?;
-        let sealed_through = SealEvidence::sealed_through(
+        let sealed_through = retain_page_seal(
+            &transaction,
+            SealTable::Verifier,
             &self.policy,
             history.checkpoints(),
-            &SealTable::Verifier.load(&transaction)?,
+            response,
         )?;
         let verified = history.advance(response, &self.policy, now, sealed_through)?;
         history.persist(&transaction, &verified)?;
@@ -229,19 +270,121 @@ impl SqlitePinnedKeyLogVerifier {
             .verification_key_for_artifact(key_id, artifact_hash, time_evidence)
     }
 
-    /// Verify `seal` over the retained witnessed checkpoint its head
-    /// names, then store it. Nothing is written when any check fails. The
-    /// same evidence again is a no-op; other evidence for a sealed
-    /// checkpoint is refused.
-    pub fn import_seal(&self, seal: &SealEvidence) -> Result<()> {
+    /// Verify `seal` and store it. The sealed checkpoint is the retained
+    /// one at the head's sequence, or the one the evidence carries for a
+    /// position past the retained head or for another branch. Its operator
+    /// signature, witness quorum and seal must verify, or nothing is
+    /// written. The same sealed head again is a no-op.
+    ///
+    /// A sealed head is authoritative for its position (card w2a, "How a
+    /// sealed head drops a provisional event"). When it differs from the
+    /// retained unsealed checkpoint at its sequence, the verifier records
+    /// the pair in [`Self::dropped_branches`], discards its retained
+    /// checkpoints, events and activation commits from that sequence on,
+    /// moves the pin back and returns the dropped range; the next sync
+    /// re-fetches the sealed branch. A sealed head that conflicts with
+    /// another sealed head, or with a retained branch a later seal covers,
+    /// persists the conflict and halts with
+    /// [`KeyringError::EquivocationDetected`].
+    pub fn import_seal(&self, seal: &SealEvidence) -> Result<Option<DroppedCheckpoints>> {
+        let now = self.clock.unix_millis()?.get();
         let mut connection = self.connection()?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let checkpoints = Archive::Verifier.load_checkpoints(&transaction)?;
-        let checkpoint = seal.retained_checkpoint(&checkpoints)?;
-        seal.verify_over(&self.policy, checkpoint)?;
-        SealTable::Verifier.store(&transaction, seal)?;
+        let imported = self.import_seal_in(&transaction, seal, now)?;
         transaction.commit()?;
-        Ok(())
+        match imported {
+            SealImport::Stored(dropped) => Ok(dropped),
+            SealImport::Halted(error) => Err(error),
+        }
+    }
+
+    /// [`Self::import_seal`] inside the caller's transaction. On
+    /// [`SealImport::Halted`] the caller commits the persisted conflict and
+    /// refuses with its error.
+    fn import_seal_in(
+        &self,
+        transaction: &rusqlite::Transaction<'_>,
+        seal: &SealEvidence,
+        now: u64,
+    ) -> Result<SealImport> {
+        let history = Archive::Verifier.load_history(transaction)?;
+        let checkpoints = history.checkpoints();
+        let retained = usize::try_from(seal.head.checkpoint_sequence)
+            .ok()
+            .and_then(|index| checkpoints.get(index));
+        let other_branch = match (retained, &seal.checkpoint) {
+            (Some(retained), Some(carried)) => {
+                retained.checkpoint_hash()? != carried.checkpoint_hash()?
+            }
+            _ => false,
+        };
+        let sealed = match retained {
+            Some(retained) if !other_branch => retained,
+            _ => seal.carried_checkpoint()?,
+        };
+        crate::gossip::ensure_local_checkpoint(sealed, &self.policy)?;
+        seal.verify_over(&self.policy, sealed)?;
+        let stored = SealTable::Verifier.load(transaction)?;
+        let dropped = match retained {
+            Some(retained) if other_branch => {
+                let sequence = seal.head.checkpoint_sequence;
+                let conflict = evidence(
+                    retained.clone(),
+                    sealed.clone(),
+                    CheckpointConflictKind::CheckpointSequence,
+                    now,
+                );
+                // A seal never discards a sealed checkpoint.
+                if stored
+                    .iter()
+                    .any(|other| other.head.checkpoint_sequence >= sequence)
+                {
+                    Archive::Verifier.persist_conflict(transaction, &self.policy, &conflict)?;
+                    return Ok(SealImport::Halted(KeyringError::EquivocationDetected));
+                }
+                // The sealed branch must extend the retained checkpoint just
+                // before it. Otherwise it left this log earlier, and dropping
+                // the suffix would keep part of the other branch.
+                let kept_head = match sequence.checked_sub(1) {
+                    Some(previous) => usize::try_from(previous)
+                        .ok()
+                        .and_then(|index| checkpoints.get(index))
+                        .map(SignedKeyLogCheckpoint::checkpoint_hash)
+                        .transpose()?,
+                    None => None,
+                };
+                if sealed.body.previous_checkpoint_hash != kept_head {
+                    Archive::Verifier.persist_conflict(transaction, &self.policy, &conflict)?;
+                    return Ok(SealImport::Halted(KeyringError::SealedBranchDivergesEarlier));
+                }
+                Archive::Verifier.persist_dropped_branch(transaction, &self.policy, &conflict)?;
+                let last_sequence = checkpoints
+                    .last()
+                    .map(|head| head.body.checkpoint_sequence)
+                    .ok_or(KeyringError::StateInvariant("no retained checkpoint to drop"))?;
+                history.drop_from(transaction, sequence)?;
+                transaction.execute(
+                    "DELETE FROM verifier_gossip WHERE checkpoint_sequence >= ?1",
+                    [to_i64(sequence)?],
+                )?;
+                Some(DroppedCheckpoints {
+                    first_sequence: sequence,
+                    last_sequence,
+                })
+            }
+            _ => None,
+        };
+        SealTable::Verifier.store(transaction, seal)?;
+        Ok(SealImport::Stored(dropped))
+    }
+
+    /// Conflicts a sealed head resolved by dropping an unsealed branch.
+    /// They do not halt the verifier.
+    pub fn dropped_branches(&self) -> Result<Vec<CheckpointEquivocationEvidence>> {
+        crate::gossip::scoped_conflicts(
+            Archive::Verifier.load_dropped_branches(&*self.connection()?)?,
+            &self.policy,
+        )
     }
 
     /// Verify the complete router evidence for exact artifact bytes against a

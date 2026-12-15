@@ -241,11 +241,12 @@ fn build_second_portfolio_program_profile(
 
 pub(super) fn export_second_portfolio_program(
     output: &Path,
+    authorities: &MercuryAuthorities,
 ) -> Result<MercurySecondPortfolioProgramExportSummary, CliError> {
     ensure_empty_directory(output)?;
 
     let portfolio_program_dir = output.join("portfolio-program");
-    let portfolio_program = export_portfolio_program(&portfolio_program_dir)?;
+    let portfolio_program = export_portfolio_program(&portfolio_program_dir, authorities)?;
     let workflow_id = portfolio_program.workflow_id.clone();
 
     let profile = build_second_portfolio_program_profile(&workflow_id)?;
@@ -1032,8 +1033,9 @@ pub(super) fn export_second_portfolio_program(
 pub fn cmd_mercury_second_portfolio_program_export(
     output: &Path,
     json_output: bool,
+    authorities: &MercuryAuthorities,
 ) -> Result<(), CliError> {
-    let summary = export_second_portfolio_program(output)?;
+    let summary = export_second_portfolio_program(output, authorities)?;
 
     if json_output {
         println!("{}", serde_json::to_string_pretty(&summary)?);
@@ -1080,11 +1082,12 @@ pub fn cmd_mercury_second_portfolio_program_export(
 pub fn cmd_mercury_second_portfolio_program_validate(
     output: &Path,
     json_output: bool,
+    authorities: &MercuryAuthorities,
 ) -> Result<(), CliError> {
     ensure_empty_directory(output)?;
 
     let second_portfolio_program_dir = output.join("second-portfolio-program");
-    let summary = export_second_portfolio_program(&second_portfolio_program_dir)?;
+    let summary = export_second_portfolio_program(&second_portfolio_program_dir, authorities)?;
     let validation_report_file = output.join("validation-report.json");
     let decision_record = MercurySecondPortfolioProgramDecisionRecord {
         workflow_id: summary.workflow_id.clone(),

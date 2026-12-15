@@ -23,6 +23,7 @@ chio-control-plane = { workspace = true }
 chio-core = { workspace = true }
 chio-guards = { workspace = true }
 chio-kernel = { workspace = true }
+chio-kernel-core = { workspace = true }
 chio-metrics-spec = { workspace = true }
 chio-siem = { workspace = true }
 chio-store-sqlite = { workspace = true }

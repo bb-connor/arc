@@ -51,8 +51,11 @@ Unknown routes deny even with that opt-in.
 - `proxy_handler` forwards only an allowed verdict under the upstream egress
   contract. Denials and completed upstream hops finalize and record receipts;
   malformed input and control-authentication failures can return before mediation.
-- Durable serving requires a persistent `receipt_db` and an existing
-  `signer_seed_file`. In-memory SQLite paths require the explicit
+- Every mode requires `role_custody`: a directory of `receipt.seed`,
+  `dispatch.seed` and `capability.seed` and the enrolled key of each role.
+  Startup refuses a missing seed, one key in two roles and a seed whose key
+  differs from its enrollment; it never generates a key. Durable serving also
+  requires a persistent `receipt_db`. In-memory SQLite paths require the explicit
   `allow_ephemeral_receipts` opt-in. Ephemeral receipts and revocations disappear
   on restart; `RequestEvaluator::new_ephemeral` makes that choice explicit.
 
@@ -68,8 +71,17 @@ the proxy performs no application retry and drains for that timeout plus 5 secon
 A dedicated `sidecar_control_token` protects capability lifecycle, receipt
 submission, approval, reconciliation, and metrics routes, including on loopback.
 Missing configuration disables them. The proxy rejects that credential's bytes
-in request headers before egress. `trusted_capability_issuers` adds capability
-authorities; receipt verification independently pins the sidecar signer.
+in request headers before egress. `trusted_capability_issuers` is the whole
+capability issuer trust; the sidecar's own Capability key is not added to it.
+The Capability signer signs minted capabilities and the Receipt signer signs
+`chio.http-receipt.v1` and `chio.receipt.v1`.
+
+`POST /chio/verify` (an `HttpReceipt`) and `POST /v1/receipts/verify`
+(`{ receipt, expected_decision?, expected_capability_id? }`) verify under the
+key the installed authority snapshot resolves for the Receipt role, never the
+key a receipt names. A success answers 200 with `level: signature-verified` and
+the server-computed body digest. Every failure answers 422 with a closed
+`reason`. Neither route answers a verification boolean or `archive-verified`.
 
 `POST /chio/evaluate` runs HTTP authority evaluation. `POST /v1/evaluate` runs
 kernel preflight, reserves a budget hold, and returns an execution nonce when
@@ -87,7 +99,9 @@ always returns 403 because the subject's private key stays with the subject.
 
 Ordinary approvals require `ProtectApprovalConfig`, an already activated replay
 authority, a configured approver roster, and authenticated execution. Threshold
-collection requires an operator-installed context resolver. The mediated endpoint
+collection requires `ProtectThresholdApprovals`: an operator-selected policy
+authority, its role pins and an authenticated context resolver. No local
+signing key is enrolled as an approver. The mediated endpoint
 rejects directly supplied threshold tokens/proposals and supplemental authorization.
 Governed prepayment requires a configured payment adapter.
 
