@@ -326,8 +326,8 @@ The human's decision is encoded in the existing `GovernedApprovalToken`:
 /// Already exists in chio-core-types::capability.
 pub struct GovernedApprovalToken {
     pub id: String,
-    pub approver: PublicKey,
-    pub subject: PublicKey,
+    pub approver: KeyId,
+    pub subject: KeyId,
     pub governed_intent_hash: String,
     pub request_id: String,
     pub issued_at: u64,
@@ -344,11 +344,14 @@ The approval token is cryptographically bound to:
 1. **The specific tool call** via `request_id` (matches `ToolCallRequest.request_id`).
 2. **The specific intent** via `governed_intent_hash` (SHA-256 of canonical
    JSON of the `GovernedTransactionIntent`).
-3. **The approver's identity** via `approver` (Ed25519 public key).
-4. **The agent's identity** via `subject` (the agent's public key).
+3. **The approver's identity** via `approver` (the key id of the approver's
+   ML-DSA-87 key).
+4. **The agent's identity** via `subject` (the key id of the agent's key).
 5. **Time bounds** via `issued_at` / `expires_at`.
 
 The kernel validates all five bindings before accepting an approval token.
+It resolves the `approver` key id through the approver keys the operator
+pinned, and never trusts a key carried in the request.
 A token for a different request, different intent, different agent, or
 outside its time window is rejected.
 
@@ -750,8 +753,8 @@ Content-Type: application/json
   "decision": "approved",           // or "denied"
   "reason": "Reviewed and approved for one-time charge",
   "conditions": ["amount must not exceed $200"],
-  "approver_key": "ed25519:...",
-  "signature": "..."
+  "approver_key": "<64-hex approver key id>",
+  "signature": "sig1...."
 }
 ```
 
@@ -1150,7 +1153,7 @@ calls `POST /approvals/ar-d4e5/respond` with a signed approval token.
   "decision": {
     "verdict": "approved_and_executed",
     "approval_token_id": "at-g6h7",
-    "approver": "ed25519:finance-lead-key..."
+    "approver": "<64-hex finance-lead key id>"
   },
   "tool_name": "issue_refund",
   "tool_server": "payment-server",
@@ -1223,10 +1226,10 @@ Implementation:
 
 ### Non-Repudiation
 
-Every approval decision is signed with the approver's Ed25519 key and
+Every approval decision is signed with the approver's ML-DSA-87 key and
 recorded in the receipt chain. The approver cannot deny having approved
 a call. The receipt proves:
-- Who approved (public key)
+- Who approved (approver key id)
 - What they approved (intent hash)
 - When they approved (timestamp)
 - Through which channel (metadata)
@@ -1252,12 +1255,12 @@ timeout_seconds = 3600
 timeout_action = "deny"  # "deny" | "escalate" | "auto_approve_advisory"
 
 [[grants.approval.approvers]]
-public_key = "ed25519:abc..."
+public_key = "pk1.abc..."
 display_name = "Finance Lead"
 contact = { slack = "@finance-lead", email = "finance@example.com" }
 
 [[grants.approval.approvers]]
-public_key = "ed25519:def..."
+public_key = "pk1.def..."
 display_name = "CFO"
 contact = { slack = "@cfo", email = "cfo@example.com" }
 

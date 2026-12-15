@@ -107,7 +107,9 @@ with the artifact-signing trust root.
 
 Allowed simplification:
 
-- one Ed25519 keypair may act as kernel signer and capability authority
+- one local root seed may derive the kernel's Receipt, Dispatch and
+  Capability keys through HKDF-SHA512, one distinct ML-DSA-87 key per role;
+  a key never serves two roles
 - verifier trust may be a local static file
 - no HSM or remote signing required
 
