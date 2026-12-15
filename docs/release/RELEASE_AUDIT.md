@@ -26,11 +26,10 @@ snapshot disagrees with `releases.toml` (for example, a retracted pre-release
 tag still marked `DONE`), treat `releases.toml` and the release docs in this
 directory as canonical for publication status.
 
-The internal readiness draft PDF
-(`releases/audit-reports/m08-internal-readiness-draft-2026-05-02.pdf`) is
-retained outside the public release bundle until an external vendor review is
-engaged. `releases.toml` records the internal `draft_path` and hash only; there
-is no public GitHub URL for that PDF today.
+The internal readiness draft PDF is retained outside this repository and the
+public release bundle until an external vendor review is engaged.
+`releases.toml` records its hash only; there is no public GitHub URL for that
+PDF today.
 
 ## Scope
 

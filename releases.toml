@@ -356,9 +356,8 @@ m08_internal_readiness_draft:
   release_gate: RELEASE_AUDIT
   classification: internal_readiness_draft
   reclassified_from: external_vendor_final_report
-  # No draft_url: the PDF is internal-only and not published on GitHub yet.
-  # draft_path is the repo-relative locator for operators with internal access.
-  draft_path: releases/audit-reports/m08-internal-readiness-draft-2026-05-02.pdf
+  # The PDF is internal-only and is not in this repository or on GitHub;
+  # draft_sha256 identifies the retained copy.
   draft_sha256: abcc1423018d42feb119238b394d196075853e2bd4a23a4ca62c7adedf1e723c
   internal_record: retained outside release bundle
   response_memo: internal-only
