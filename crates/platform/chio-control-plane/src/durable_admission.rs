@@ -1413,10 +1413,27 @@ mod tests {
                 _ => unreachable!(),
             }
             let before = fs::read(&copied)?;
-            assert!(
-                DurableAdmissionRuntime::import_relocation(&copied, &kernel, custody()).is_err(),
-                "{variant}"
-            );
+            let refused =
+                match DurableAdmissionRuntime::import_relocation(&copied, &kernel, custody()) {
+                    Ok(_) => return Err(format!("{variant} relocation was accepted").into()),
+                    Err(error) => error,
+                };
+            let expected = match variant {
+                "missing" => None,
+                "directory" | "symlink" => Some("authority seed must be a regular file"),
+                "broad" => Some("authority seed must be singly linked with mode 0600 or stricter"),
+                _ => Some("durable admission requires the enrolled Receipt identity"),
+            };
+            match expected {
+                None => assert!(
+                    matches!(&refused, CliError::Io(error) if error.kind() == std::io::ErrorKind::NotFound),
+                    "{variant}: {refused}"
+                ),
+                Some(message) => assert!(
+                    refused.to_string().contains(message),
+                    "{variant}: {refused}"
+                ),
+            }
             assert!(fs::read(&copied)? == before, "{variant} mutated authority");
             assert!(
                 !durable_admission_lock_root(&copied)?.exists(),
@@ -1436,9 +1453,19 @@ mod tests {
                 _ => unreachable!(),
             }
             let original_bytes = fs::read(&database)?;
-            assert!(
-                DurableAdmissionRuntime::import_relocation(&copied, &kernel, custody()).is_err()
-            );
+            match DurableAdmissionRuntime::import_relocation(&copied, &kernel, custody()) {
+                Ok(_) => return Err(format!("{variant} relocation was accepted").into()),
+                Err(CliError::Io(error)) if variant == "missing-database" => {
+                    assert_eq!(error.kind(), std::io::ErrorKind::NotFound, "{variant}")
+                }
+                Err(error) => assert!(
+                    variant != "missing-database"
+                        && error
+                            .to_string()
+                            .contains("relocated authority must be a regular file"),
+                    "{variant}: {error}"
+                ),
+            }
             assert!(fs::read(&database)? == original_bytes);
             assert!(!durable_admission_lock_root(&copied)?.exists());
         }
