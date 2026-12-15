@@ -16,8 +16,9 @@ import tarfile
 import zipfile
 
 
+# x86_64-pc-windows-msvc is out of the release set: restore after a Windows PQ build is verified.
 TARGETS = ('x86_64-unknown-linux-gnu', 'aarch64-unknown-linux-gnu',
-           'x86_64-apple-darwin', 'aarch64-apple-darwin', 'x86_64-pc-windows-msvc')
+           'x86_64-apple-darwin', 'aarch64-apple-darwin')
 SCRIPT = Path(__file__).resolve().parent / 'check-release-binary-sbom.py'
 SPEC = importlib.util.spec_from_file_location('release_binary_sbom', SCRIPT)
 GATE = importlib.util.module_from_spec(SPEC)

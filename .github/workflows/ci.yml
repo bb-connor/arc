@@ -1,4 +1,5 @@
 name: CI
+# Not a release requirement (see release-gate.yml): long formal, cross-language and workspace-wide suites; the full chio-kernel, chio-control-plane and chio-cli suites have known fixture gaps tracked in KNOWN-GAPS; restore to blocking when closed.
 run-name: CI N=${{ github.event.pull_request.number }} E=${{ github.event.pull_request.head.sha }} B=${{ github.event.pull_request.base.sha }} M=${{ github.sha }}
 
 # Required-check inventory (GitHub branch rulesets match by `name:` field,

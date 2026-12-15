@@ -16,8 +16,9 @@ BUILDER_ID = 'https://github.com/slsa-framework/slsa-github-generator/.github/wo
 BUILD_TYPE = 'https://github.com/slsa-framework/slsa-github-generator/generic@v1'
 CALLER_WORKFLOW = '.github/workflows/release-binaries.yml'
 COSIGN_VERSION = 'v2.4.1'
+# x86_64-pc-windows-msvc is out of the release set: restore after a Windows PQ build is verified.
 TARGETS = ('x86_64-unknown-linux-gnu', 'aarch64-unknown-linux-gnu',
-           'x86_64-apple-darwin', 'aarch64-apple-darwin', 'x86_64-pc-windows-msvc')
+           'x86_64-apple-darwin', 'aarch64-apple-darwin')
 
 
 def require(condition: bool, message: str) -> None:

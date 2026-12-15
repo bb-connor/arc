@@ -2,9 +2,6 @@ name: Release identity verification
 
 on:
   pull_request:
-    branches-ignore:
-      - 'project/pq-cutover'  # pq-cutover: removed in wave 9
-      - 'project/pq-contracts'  # pq-cutover: removed in wave 9
     paths:
       - 'docs/start-here/install/**'
       - 'docs/internal/release/PUBLISHING.md'
