@@ -52,7 +52,7 @@ fn runtime(artifacts: &ActiveResponseArtifacts) -> Runtime {
         false,
     ));
     let kernel = build_kernel(
-        artifacts,
+        &artifacts.kernel_inputs(),
         KernelStores {
             admission_operations: operations.clone(),
             approvals: approvals.clone(),
