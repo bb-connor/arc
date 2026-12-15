@@ -146,10 +146,13 @@ impl Fixture {
         let locks = directory.path().join("locks");
         std::fs::DirBuilder::new().mode(0o700).create(&locks)?;
         SqliteAuthorityStore::provision(&database, &locks)?;
-        let authority = SqliteAuthorityStore::open_serving_with_clock(
+        // The store resolves originals from the same host custody as the kernel.
+        let origins = RetainedTestOrigins::new();
+        let authority = SqliteAuthorityStore::open_serving_with_original_authorities(
             &database,
             &locks,
             chio_test_support::clock::clock(),
+            origins.clone(),
         )?;
         let source =
             SqliteRuntimeOrchestrationStore::open(directory.path().join("runtime.sqlite3"))?;
@@ -169,7 +172,7 @@ impl Fixture {
             authority,
             authorities,
             scope,
-            origins: RetainedTestOrigins::new(),
+            origins,
             binding,
             request,
             calls: Arc::new(AtomicUsize::new(0)),
@@ -248,6 +251,11 @@ fn public_facade_revalidates_reserved_caller_without_replacing_custody() -> Test
     let _clock = chio_test_support::clock::scope_unix_secs(NOW / 1000);
     let fixture = Fixture::new()?;
     let kernel = fixture.kernel()?;
+    // A runtime-participant admission is not plain, so the host enrolls its
+    // original before the first admission (card (a) known gap in production).
+    fixture
+        .origins
+        .pre_enroll(&kernel, &fixture.request, None, None, None)?;
     let reserved = kernel.reserve_caller_execution_blocking(&fixture.request)?;
     assert_eq!(
         reserved.verdict,
@@ -294,6 +302,11 @@ fn public_facade_reserved_revalidation_preserves_binding_and_source_refusals() -
     let _clock = chio_test_support::clock::scope_unix_secs(NOW / 1000);
     let fixture = Fixture::new()?;
     let kernel = fixture.kernel()?;
+    // A runtime-participant admission is not plain, so the host enrolls its
+    // original before the first admission (card (a) known gap in production).
+    fixture
+        .origins
+        .pre_enroll(&kernel, &fixture.request, None, None, None)?;
     let reserved = kernel.reserve_caller_execution_blocking(&fixture.request)?;
     assert_eq!(
         reserved.verdict,
@@ -373,6 +386,11 @@ fn public_facade_reserved_revalidation_rejects_changed_prepared_plan() -> TestRe
     let _clock = chio_test_support::clock::scope_unix_secs(NOW / 1000);
     let fixture = Fixture::new()?;
     let kernel = fixture.kernel()?;
+    // A runtime-participant admission is not plain, so the host enrolls its
+    // original before the first admission (card (a) known gap in production).
+    fixture
+        .origins
+        .pre_enroll(&kernel, &fixture.request, None, None, None)?;
     let reserved = kernel.reserve_caller_execution_blocking(&fixture.request)?;
     assert_eq!(
         reserved.verdict,

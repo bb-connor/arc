@@ -31,7 +31,7 @@ dhat-heap = []
 admission-test-support = []
 # Host custody and real signed active-response fixtures for tests that drive
 # the real durable admission path. Production builds never enable it.
-test-support = ["dep:chio-test-support"]
+test-support = ["dep:chio-test-support", "admission-test-support"]
 otel = ["dep:opentelemetry-semantic-conventions"]
 tokio-console-smoke = ["tokio/tracing"]
 # Recursive-delegation kernel integration. Default OFF for the

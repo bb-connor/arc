@@ -112,6 +112,8 @@ pub use verified_treaty::{
 
 #[cfg(feature = "admission-test-support")]
 pub use admission_coordinator::DurableFinalizationCutpointHook;
+#[cfg(feature = "test-support")]
+pub(crate) use admission_coordinator::PreEnrolledOriginal;
 #[cfg(feature = "admission-test-support")]
 pub use admission_coordinator::NativeSecurityCaptureCheckpointHook;
 pub use admission_coordinator::NativeSecurityDispatchCaptureAuthority;
