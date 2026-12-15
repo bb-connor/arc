@@ -404,7 +404,11 @@ fn sample_scope() -> ChioScope {
         grants: vec![ToolGrant {
             server_id: "srv-files".to_string(),
             tool_name: "file_read".to_string(),
-            operations: vec![Operation::Invoke, Operation::ReadResult],
+            operations: vec![
+                Operation::Invoke,
+                Operation::ReadResult,
+                Operation::Delegate,
+            ],
             constraints: vec![Constraint::PathPrefix("/workspace/".to_string())],
             max_invocations: Some(3),
             max_cost_per_invocation: None,
@@ -966,6 +970,9 @@ fn migrate_receipt_case(case: &Value, signer: &RoleSigner, trust: &Trust) -> Val
         .as_object_mut()
         .test_unwrap("receipt case object");
     object.remove("kernel_key");
+    if object.get("observation_outcome") == Some(&Value::Null) {
+        object.remove("observation_outcome");
+    }
     object.insert("signer".into(), json!(public(signer).id().to_hex()));
     object.insert("signature".into(), json!(placeholder.to_text()));
     let decoded: ChioReceipt =
