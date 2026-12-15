@@ -146,10 +146,13 @@ impl Fixture {
         let locks = directory.path().join("locks");
         std::fs::DirBuilder::new().mode(0o700).create(&locks)?;
         SqliteAuthorityStore::provision(&database, &locks)?;
-        let authority = SqliteAuthorityStore::open_serving_with_clock(
+        // The store resolves originals from the same host custody as the kernel.
+        let origins = RetainedTestOrigins::new();
+        let authority = SqliteAuthorityStore::open_serving_with_original_authorities(
             &database,
             &locks,
             chio_test_support::clock::clock(),
+            origins.clone(),
         )?;
         let source =
             SqliteRuntimeOrchestrationStore::open(directory.path().join("runtime.sqlite3"))?;
@@ -169,7 +172,7 @@ impl Fixture {
             authority,
             authorities,
             scope,
-            origins: RetainedTestOrigins::new(),
+            origins,
             binding,
             request,
             calls: Arc::new(AtomicUsize::new(0)),
