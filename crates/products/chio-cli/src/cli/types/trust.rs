@@ -182,7 +182,7 @@ pub(crate) enum TrustCommands {
         #[arg(long)]
         roster_policy_file: Option<PathBuf>,
 
-        /// Trusted capital execution authority public key (hex). Repeat for
+        /// Trusted capital execution authority public key (pk1. text). Repeat for
         /// each key. Capital issuance refuses when no key is configured.
         #[arg(long = "capital-authority-key")]
         capital_authority_keys: Vec<String>,
