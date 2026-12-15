@@ -204,12 +204,12 @@ impl Fixture {
         let directory = tempfile::tempdir()?;
         let issuers = DisjointRoleKeys::from_pins([(AuthorityRole::Capability, issuer.clone())])?;
         let store = Arc::new(
-            crate::checkpoint_pins::pin_kernel_checkpoints(
-                SqliteReceiptStore::open(
-                    directory.path().join("receipts.sqlite3"),
+            SqliteReceiptStore::open(
+                directory.path().join("receipts.sqlite3"),
+                crate::checkpoint_pins::kernel_checkpoint_trust(
                     crate::receipt_trust::receipt_trust(receipt_key)?,
+                    kernel.authority_snapshot().authorities(),
                 )?,
-                kernel.authority_snapshot().authorities(),
             )?
             .with_export_signer_keys(Arc::new(issuers)),
         );

@@ -142,27 +142,57 @@ pub struct SqliteReceiptStore {
 
 type CheckpointSignerKeys = Arc<dyn chio_core::crypto::RoleKeyResolver + Send + Sync>;
 
-/// The store's pinned `Checkpoint` role keys, shared between store handles and
-/// the writer actor. Each value is replaced whole, so a poisoned lock still
-/// holds a complete value.
+/// The store's pinned `Checkpoint` role keys, fixed at open and shared
+/// between store handles and the writer actor. The writer's first seed runs
+/// under them, so no later pin can race it.
 #[derive(Clone, Default)]
-pub(crate) struct CheckpointKeySlot(Arc<std::sync::RwLock<Option<CheckpointSignerKeys>>>);
+pub(crate) struct CheckpointKeySlot(Option<CheckpointSignerKeys>);
 
 impl CheckpointKeySlot {
-    fn install(&self, keys: CheckpointSignerKeys) {
-        let mut slot = self
-            .0
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        *slot = Some(keys);
+    pub(crate) fn new(keys: Option<CheckpointSignerKeys>) -> Self {
+        Self(keys)
     }
 
     /// The pinned keys, or `None` when none are configured.
     pub(crate) fn get(&self) -> Option<CheckpointSignerKeys> {
-        self.0
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
+        self.0.clone()
+    }
+}
+
+/// What a receipt store verifies under from the writer's first seed: the
+/// receipt trust source and the pinned `Checkpoint` role keys.
+///
+/// Fail closed: a store opened without `Checkpoint` keys refuses every
+/// checkpoint write, read and verification, so no checkpoint is accepted on
+/// the strength of a key it names. A checkpoint signer that also resolves as
+/// a `Receipt` key is refused: a checkpoint signature never establishes
+/// receipt authority.
+#[derive(Clone)]
+pub struct ReceiptStoreTrust {
+    receipts: ReceiptTrustSource,
+    checkpoints: Option<CheckpointSignerKeys>,
+}
+
+impl ReceiptStoreTrust {
+    #[must_use]
+    pub fn new(receipts: ReceiptTrustSource) -> Self {
+        Self {
+            receipts,
+            checkpoints: None,
+        }
+    }
+
+    /// Pin the service's trusted `Checkpoint` role keys for kernel checkpoints.
+    #[must_use]
+    pub fn with_checkpoint_signer_keys(mut self, keys: CheckpointSignerKeys) -> Self {
+        self.checkpoints = Some(keys);
+        self
+    }
+}
+
+impl From<ReceiptTrustSource> for ReceiptStoreTrust {
+    fn from(receipts: ReceiptTrustSource) -> Self {
+        Self::new(receipts)
     }
 }
 

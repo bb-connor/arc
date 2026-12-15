@@ -16,7 +16,7 @@ fn retained_receipt_lookup_reads_only_from_a_trusted_archive(
     let archive_path = archive.to_str().ok_or("archive path invalid")?;
     let keypair = super::support::receipt_test_keypair();
 
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
     store.enable_background_checkpoints(super::support::signer(&checkpoint_test_keypair(), 2))?;
     let mut archived_id = String::new();
     for i in 0..4u64 {
@@ -60,7 +60,7 @@ fn retained_receipt_commitment_rejects_an_uncheckpointed_live_tail(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let (_path_dir, path) = temp_sqlite_path("retained-receipt-uncheckpointed-tail");
     let keypair = super::support::receipt_test_keypair();
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
     store.enable_background_checkpoints(super::support::signer(&checkpoint_test_keypair(), 2))?;
 
     let mut checkpointed_id = String::new();

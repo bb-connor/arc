@@ -89,7 +89,7 @@ fn logical_identity_survives_retention_restart_and_exact_retry() -> TestResult {
                 incremental_verification,
                 ..crate::SqliteStoreOptions::default()
             },
-            receipt_trust(),
+            store_trust(),
         ).map(with_test_keys)?;
         let (id, receipt) = indexed_receipt()?;
         store.append_indexed_security_evidence(&id, &receipt)?;
@@ -106,7 +106,7 @@ fn logical_identity_survives_retention_restart_and_exact_retry() -> TestResult {
                 incremental_verification,
                 ..crate::SqliteStoreOptions::default()
             },
-            receipt_trust(),
+            store_trust(),
         ).map(with_test_keys)?;
         reopened.ensure_indexed_security_evidence_ready()?;
         assert_exact(&reopened, &id, &receipt)?;
@@ -161,14 +161,14 @@ fn indexed_retention_rejects_missing_corrupt_and_replaced_archive_payloads() -> 
     for fault in ["missing", "corrupt", "replacement"] {
         let directory = tempfile::tempdir()?;
         let archive = directory.path().join("archive.db");
-        let store = SqliteReceiptStore::open(directory.path().join("live.db"), receipt_trust()).map(with_test_keys)?;
+        let store = SqliteReceiptStore::open(directory.path().join("live.db"), store_trust()).map(with_test_keys)?;
         let (id, receipt) = archive_indexed_receipt(&store, &archive)?;
         // Warm the trust path before mutation, catching stale cached validation.
         assert_exact(&store, &id, &receipt)?;
         if fault == "replacement" {
             let replacement = directory.path().join("replacement.db");
             // A valid unrelated Chio database is still the wrong archive.
-            drop(SqliteReceiptStore::open(&replacement, receipt_trust()).map(with_test_keys)?);
+            drop(SqliteReceiptStore::open(&replacement, store_trust()).map(with_test_keys)?);
             std::fs::rename(&replacement, &archive)?;
         } else {
             #[cfg(unix)]

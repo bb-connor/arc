@@ -49,8 +49,11 @@ impl Enrollment {
     }
 
     fn open(&self, path: &Path) -> Result<SqliteReceiptStore, ReceiptStoreError> {
-        SqliteReceiptStore::open(path, self.trust.clone())
-            .map(|store| store.with_checkpoint_signer_keys(self.roles.clone()))
+        SqliteReceiptStore::open(
+            path,
+            chio_store_sqlite::ReceiptStoreTrust::new(self.trust.clone())
+                .with_checkpoint_signer_keys(self.roles.clone()),
+        )
     }
 
     fn collect(

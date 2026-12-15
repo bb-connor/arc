@@ -28,7 +28,7 @@ fn replace_raw(store: &SqliteReceiptStore, table: &str, raw: &str) {
 #[test]
 fn signed_readback_preserves_historical_encodings_and_full_width_premiums() {
     let (_directory, path) = temp_db("signed-underwriting-encoding").test_unwrap();
-    let store = with_export_keys(SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap());
+    let store = with_export_keys(SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys).test_unwrap());
     let original = underwriting_fixture();
     store.record_underwriting_decision(&original).test_unwrap();
     for units in [(1_u64 << 53) - 1, 1_u64 << 53, (1_u64 << 53) + 1, u64::MAX] {
@@ -53,7 +53,7 @@ fn signed_readback_preserves_historical_encodings_and_full_width_premiums() {
 #[test]
 fn signed_readback_reports_reject_changed_signed_bodies() {
     let (_directory, path) = temp_db("signed-report-tamper").test_unwrap();
-    let store = with_export_keys(SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap());
+    let store = with_export_keys(SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys).test_unwrap());
     let mut decision = underwriting_fixture();
     store.record_underwriting_decision(&decision).test_unwrap();
     decision.body.premium.quoted_amount = Some(usd(999_999));
@@ -92,7 +92,7 @@ fn signed_readback_reports_reject_changed_signed_bodies() {
 #[test]
 fn signed_readback_provider_resolution_and_successor_reject_damaged_signature() {
     let (_directory, path) = temp_db("signed-provider-tamper").test_unwrap();
-    let store = with_export_keys(SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap());
+    let store = with_export_keys(SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys).test_unwrap());
     let mut provider = signed_liability_provider(
         "provider-record",
         "carrier-alpha",
@@ -144,7 +144,7 @@ fn signed_readback_provider_resolution_and_successor_reject_damaged_signature() 
 #[test]
 fn signed_readback_quote_workflow_rejects_corrupt_persisted_predecessor() {
     let (_directory, path) = temp_db("signed-quote-tamper").test_unwrap();
-    let store = with_export_keys(SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap());
+    let store = with_export_keys(SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys).test_unwrap());
     let provider = signed_liability_provider(
         "provider-record",
         "carrier-alpha",
@@ -208,7 +208,7 @@ fn lineage_fixture(child_id: &str) -> ReceiptLineageStatement {
 #[test]
 fn signed_readback_lineage_verifies_signature_and_binds_requested_child() {
     let (_directory, path) = temp_db("signed-lineage-tamper").test_unwrap();
-    let store = with_export_keys(SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap());
+    let store = with_export_keys(SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys).test_unwrap());
     let statement = lineage_fixture("child");
     store
         .record_session_anchor_record(

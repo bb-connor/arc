@@ -12,7 +12,7 @@ fn qualified_receipt_sink_binds_validation_to_the_borrowed_database_file(
     std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o700))?;
     let database = directory.path().join("qualified-original.sqlite3");
     let replacement = directory.path().join("qualified-copy.sqlite3");
-    let store = SqliteReceiptStore::open(&database, receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(&database, store_trust()).map(with_test_keys)?;
     store.flush_receipt_writes()?;
     let connection = rusqlite::Connection::open(&database)?;
     connection.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")?;
@@ -50,7 +50,7 @@ fn qualified_receipt_sink_rejects_atomic_database_replacement(
     }
     let database = directory.path().join("qualified-replacement.sqlite3");
     let replacement = directory.path().join("qualified-replacement-copy.sqlite3");
-    let store = SqliteReceiptStore::open_for_finding_pool(&database, anchor_directory.path(), receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open_for_finding_pool(&database, anchor_directory.path(), store_trust()).map(with_test_keys)?;
     let iou_store = crate::SqliteIouEnvelopeStore::open_alongside(&store, no_subject_keys())?;
     let receipt = super::support::sample_receipt_with_id("qualified-before-replacement");
     chio_kernel::ReceiptStore::append_chio_receipt_returning_seq(&store, &receipt)?;
@@ -100,7 +100,7 @@ fn qualified_receipt_sink_rejects_internal_sink_identity_change(
         std::fs::set_permissions(root, std::fs::Permissions::from_mode(0o700))?;
     }
     let database = directory.path().join("qualified-sink-id.sqlite3");
-    let store = SqliteReceiptStore::open_for_finding_pool(&database, anchor_directory.path(), receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open_for_finding_pool(&database, anchor_directory.path(), store_trust()).map(with_test_keys)?;
     let connection = rusqlite::Connection::open(&database)?;
     connection.execute(
         "UPDATE chio_receipt_sink_identity SET sink_id = ?1 WHERE singleton = 1",
@@ -130,7 +130,7 @@ fn qualified_receipt_sink_rejects_read_only_sqlite_uris() -> Result<(), Box<dyn 
         std::fs::set_permissions(root, std::fs::Permissions::from_mode(0o700))?;
     }
     let database = directory.path().join("read-only.sqlite3");
-    let store = SqliteReceiptStore::open_for_finding_pool(&database, anchor_directory.path(), receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open_for_finding_pool(&database, anchor_directory.path(), store_trust()).map(with_test_keys)?;
     store.flush_receipt_writes()?;
     drop(store);
 
@@ -148,7 +148,7 @@ fn qualified_receipt_sink_rejects_read_only_sqlite_uris() -> Result<(), Box<dyn 
         let error = match SqliteReceiptStore::open_existing_for_finding_pool(
             std::path::PathBuf::from(uri),
             anchor_directory.path(),
-            receipt_trust(),
+            store_trust(),
         ).map(with_test_keys) {
             Ok(_) => return Err("read-only URI was accepted".into()),
             Err(error) => error,
@@ -172,7 +172,7 @@ fn qualified_receipt_sink_allows_explicitly_false_immutable_sqlite_uris(
         std::fs::set_permissions(root, std::fs::Permissions::from_mode(0o700))?;
     }
     let database = directory.path().join("mutable.sqlite3");
-    let store = SqliteReceiptStore::open_for_finding_pool(&database, anchor_directory.path(), receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open_for_finding_pool(&database, anchor_directory.path(), store_trust()).map(with_test_keys)?;
     store.flush_receipt_writes()?;
     drop(store);
 
@@ -181,7 +181,7 @@ fn qualified_receipt_sink_allows_explicitly_false_immutable_sqlite_uris(
         let store = SqliteReceiptStore::open_existing_for_finding_pool(
             std::path::PathBuf::from(uri),
             anchor_directory.path(),
-            receipt_trust(),
+            store_trust(),
         ).map(with_test_keys)?;
         store.flush_receipt_writes()?;
     }
@@ -199,7 +199,7 @@ fn qualified_receipt_sink_rejects_nonlocal_sqlite_uri_authorities(
         let error = SqliteReceiptStore::open_for_finding_pool(
             std::path::PathBuf::from(uri),
             anchor_directory.path(),
-            receipt_trust(),
+            store_trust(),
         ).map(with_test_keys)
         .err()
         .ok_or("non-local SQLite URI authority was accepted")?;
@@ -230,7 +230,7 @@ fn qualified_receipt_sink_rejects_anchor_on_the_database_snapshot_device(
         let error = SqliteReceiptStore::open_for_finding_pool(
             directory.path().join("receipts.sqlite3"),
             anchor_root,
-            receipt_trust(),
+            store_trust(),
         ).map(with_test_keys)
         .err()
         .ok_or("co-located receipt rollback anchor qualified")?;
@@ -328,7 +328,7 @@ fn check_governed_append(
     use serde_json::{json, Value};
 
     let (_directory, path) = temp_db("governed-append")?;
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
     let valid = json!({
         "governed_transaction": {
             "intent_id": "intent",
@@ -462,7 +462,7 @@ fn qualified_receipt_sink_anchors_lineage_only_duplicate_mutations(
     }
     let database = directory.path().join("qualified-lineage.sqlite3");
     let snapshot = directory.path().join("before-lineage.sqlite3");
-    let store = SqliteReceiptStore::open_for_finding_pool(&database, anchor_directory.path(), receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open_for_finding_pool(&database, anchor_directory.path(), store_trust()).map(with_test_keys)?;
     let receipt =
         super::insert::sample_receipt_with_id_and_call_chain("anchored-lineage-duplicate");
     let value = serde_json::to_value(&receipt)?;
@@ -517,7 +517,7 @@ fn qualified_receipt_sink_verifies_rollback_anchor_before_metadata_jobs(
     }
     let database = directory.path().join("qualified-metadata.sqlite3");
     let snapshot = directory.path().join("before-receipt.sqlite3");
-    let store = SqliteReceiptStore::open_for_finding_pool(&database, anchor_directory.path(), receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open_for_finding_pool(&database, anchor_directory.path(), store_trust()).map(with_test_keys)?;
     store.flush_receipt_writes()?;
     let checkpoint = rusqlite::Connection::open(&database)?;
     checkpoint.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")?;
@@ -564,7 +564,7 @@ fn qualified_receipt_sink_anchors_standalone_lineage_mutations(
         .path()
         .join("qualified-standalone-lineage.sqlite3");
     let snapshot = directory.path().join("before-standalone-lineage.sqlite3");
-    let store = SqliteReceiptStore::open_for_finding_pool(&database, anchor_directory.path(), receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open_for_finding_pool(&database, anchor_directory.path(), store_trust()).map(with_test_keys)?;
     let receipt = super::support::sample_receipt_with_id("anchored-standalone-lineage");
     chio_kernel::ReceiptStore::append_chio_receipt_returning_seq(&store, &receipt)?;
     store.flush_receipt_writes()?;
@@ -622,7 +622,7 @@ fn qualified_settlement_state_writes_advance_the_rollback_anchor(
     }
     let database = directory.path().join("qualified-settlement-state.sqlite3");
     let snapshot = directory.path().join("before-terminal-settlement.sqlite3");
-    let store = SqliteReceiptStore::open_for_finding_pool(&database, anchor_directory.path(), receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open_for_finding_pool(&database, anchor_directory.path(), store_trust()).map(with_test_keys)?;
     let outcomes = crate::SqliteSettlementOutcomeStore::open_alongside(&store)?;
     let receipt =
         super::support::sample_receipt_with_id_and_timestamp("qualified-settlement-state", 1);
@@ -682,7 +682,7 @@ fn qualified_receipt_sink_anchors_standalone_checkpoint_commits(
     }
     let database = directory.path().join("qualified-checkpoint.sqlite3");
     let snapshot = directory.path().join("before-checkpoint.sqlite3");
-    let store = SqliteReceiptStore::open_for_finding_pool(&database, anchor_directory.path(), receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open_for_finding_pool(&database, anchor_directory.path(), store_trust()).map(with_test_keys)?;
     let receipt = super::support::sample_receipt_with_id("anchored-standalone-checkpoint");
     chio_kernel::ReceiptStore::append_chio_receipt_returning_seq(&store, &receipt)?;
     store.flush_receipt_writes()?;
@@ -722,7 +722,7 @@ fn qualified_receipt_sink_anchors_imported_checkpoint_commits(
     }
     let database = directory.path().join("qualified-import-checkpoint.sqlite3");
     let snapshot = directory.path().join("before-import-checkpoint.sqlite3");
-    let store = SqliteReceiptStore::open_for_finding_pool(&database, anchor_directory.path(), receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open_for_finding_pool(&database, anchor_directory.path(), store_trust()).map(with_test_keys)?;
     let receipt = super::support::sample_receipt_with_id("anchored-import-checkpoint");
     let seq = chio_kernel::ReceiptStore::append_chio_receipt_returning_seq(&store, &receipt)?
         .ok_or("qualified receipt store did not return a sequence")?;
@@ -770,7 +770,7 @@ fn qualified_receipt_sink_anchors_checkpoint_publication_bindings(
         .path()
         .join("qualified-publication-binding.sqlite3");
     let snapshot = directory.path().join("before-publication-binding.sqlite3");
-    let store = SqliteReceiptStore::open_for_finding_pool(&database, anchor_directory.path(), receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open_for_finding_pool(&database, anchor_directory.path(), store_trust()).map(with_test_keys)?;
     let receipt = super::support::sample_receipt_with_id("anchored-publication-binding");
     chio_kernel::ReceiptStore::append_chio_receipt_returning_seq(&store, &receipt)?;
     let report = store.create_next_receipt_checkpoint(1, checkpoint_signer(&checkpoint_role_signer()))?;
@@ -830,7 +830,7 @@ fn qualified_receipt_sink_anchors_background_checkpoint_commits(
     let snapshot = directory
         .path()
         .join("before-background-checkpoint.sqlite3");
-    let store = SqliteReceiptStore::open_for_finding_pool(&database, anchor_directory.path(), receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open_for_finding_pool(&database, anchor_directory.path(), store_trust()).map(with_test_keys)?;
     let receipt = super::support::sample_receipt_with_id("anchored-background-checkpoint");
     chio_kernel::ReceiptStore::append_chio_receipt_returning_seq(&store, &receipt)?;
     store.flush_receipt_writes()?;
@@ -875,7 +875,7 @@ fn qualified_receipt_sink_refuses_to_seed_an_archive_only_store(
     let archive = directory.path().join("archive.sqlite3");
     let archive_path = archive.to_str().ok_or("archive path is not UTF-8")?;
     let keypair = receipt_test_keypair();
-    let store = SqliteReceiptStore::open(&database, receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(&database, store_trust()).map(with_test_keys)?;
     store.enable_background_checkpoints(signer(&checkpoint_test_keypair(), 1))?;
     let receipt = sample_receipt_with_keypair_and_timestamp("archive-only", 1, 100, &keypair);
     chio_kernel::ReceiptStore::append_chio_receipt_returning_seq(&store, &receipt)?;
@@ -885,7 +885,7 @@ fn qualified_receipt_sink_refuses_to_seed_an_archive_only_store(
     drop(store);
 
     let error =
-        SqliteReceiptStore::open_existing_for_finding_pool(&database, anchor_directory.path(), receipt_trust()).map(with_test_keys)
+        SqliteReceiptStore::open_existing_for_finding_pool(&database, anchor_directory.path(), store_trust()).map(with_test_keys)
             .err()
             .ok_or("archive-only receipt evidence was adopted without a rollback anchor")?;
     assert!(
@@ -909,7 +909,7 @@ fn qualified_receipt_sink_anchors_retention_rotation() -> Result<(), Box<dyn std
     let archive = directory.path().join("archive.sqlite3");
     let archive_path = archive.to_str().ok_or("archive path is not UTF-8")?;
     let keypair = receipt_test_keypair();
-    let store = SqliteReceiptStore::open_for_finding_pool(&database, anchor_directory.path(), receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open_for_finding_pool(&database, anchor_directory.path(), store_trust()).map(with_test_keys)?;
     store.enable_background_checkpoints(signer(&checkpoint_test_keypair(), 1))?;
     let receipt = sample_receipt_with_keypair_and_timestamp("anchored-rotation", 1, 100, &keypair);
     chio_kernel::ReceiptStore::append_chio_receipt_returning_seq(&store, &receipt)?;

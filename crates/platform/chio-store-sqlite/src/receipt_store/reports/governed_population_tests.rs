@@ -3,7 +3,7 @@
 use super::*;
 use chio_core::crypto::Keypair;
 use crate::receipt_store::tests::support::{
-    capability_issuer_keypair, receipt_test_keypair, receipt_trust, test_trusted,
+    capability_issuer_keypair, receipt_test_keypair, receipt_trust, store_trust, test_trusted,
     with_test_keys,
 };
 use chio_core::capability::token::CapabilityTokenBody;
@@ -72,7 +72,7 @@ pub(super) fn population(
 ) -> TestResult<(tempfile::TempDir, SqliteReceiptStore)> {
     let directory = tempfile::tempdir()?;
     let path = directory.path().join("governed-reports.db");
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
     let mut writer = Connection::open(&path)?;
     let tx = writer.transaction()?;
     let signer = receipt_test_keypair();

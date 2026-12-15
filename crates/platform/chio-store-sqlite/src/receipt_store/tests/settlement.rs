@@ -15,7 +15,7 @@ fn attempt_count(store: &SqliteReceiptStore, receipt_id: &str) -> Result<u64, Re
 fn settlement_projection_binding_is_scoped_to_one_writer() -> Result<(), Box<dyn std::error::Error>>
 {
     let (_path_dir, path) = temp_sqlite_path("chio-settlement-binding");
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
 
     assert_eq!(
         ReceiptStore::atomic_receipt_projection(&store),
@@ -39,7 +39,7 @@ fn settlement_projection_binding_is_scoped_to_one_writer() -> Result<(), Box<dyn
         binding
     );
 
-    let separate = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let separate = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
     assert_ne!(
         ReceiptStore::settlement_store_binding(&separate),
         Some(binding)
@@ -47,7 +47,7 @@ fn settlement_projection_binding_is_scoped_to_one_writer() -> Result<(), Box<dyn
     drop(separate);
     drop(store);
 
-    let reopened = SqliteReceiptStore::open_existing(&path, receipt_trust()).map(with_test_keys)?;
+    let reopened = SqliteReceiptStore::open_existing(&path, store_trust()).map(with_test_keys)?;
     assert_eq!(
         ReceiptStore::atomic_receipt_projection(&reopened),
         chio_kernel::AtomicReceiptProjection::SettlementObservationV1
@@ -64,7 +64,7 @@ fn settlement_projection_binding_is_scoped_to_one_writer() -> Result<(), Box<dyn
 fn open_existing_does_not_install_missing_settlement_schema(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let (_path_dir, path) = temp_sqlite_path("chio-settlement-open-existing");
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
     store.writer_handle().run_write(|connection| {
         connection.execute_batch("DROP TABLE settle_attempts")?;
         Ok(())
@@ -72,7 +72,7 @@ fn open_existing_does_not_install_missing_settlement_schema(
     drop(store);
 
     assert!(matches!(
-        SqliteReceiptStore::open_existing(&path, receipt_trust()).map(with_test_keys),
+        SqliteReceiptStore::open_existing(&path, store_trust()).map(with_test_keys),
         Err(ReceiptStoreError::Schema(
             chio_security_types::schema::SchemaRefusal::CatalogMismatch
         ))
@@ -97,7 +97,7 @@ fn open_existing_does_not_install_missing_settlement_schema(
 fn open_existing_does_not_reinstall_missing_settlement_guard(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let (_path_dir, path) = temp_sqlite_path("chio-settlement-open-existing-guard");
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
     store.writer_handle().run_write(|connection| {
         connection.execute_batch("DROP TRIGGER trg_settle_attempts_reject_terminal_insert")?;
         Ok(())
@@ -105,7 +105,7 @@ fn open_existing_does_not_reinstall_missing_settlement_guard(
     drop(store);
 
     assert!(matches!(
-        SqliteReceiptStore::open_existing(&path, receipt_trust()).map(with_test_keys),
+        SqliteReceiptStore::open_existing(&path, store_trust()).map(with_test_keys),
         Err(ReceiptStoreError::Schema(
             chio_security_types::schema::SchemaRefusal::CatalogMismatch
         ))
@@ -130,7 +130,7 @@ fn open_existing_does_not_reinstall_missing_settlement_guard(
 fn open_existing_rejects_same_named_noop_settlement_guard() -> Result<(), Box<dyn std::error::Error>>
 {
     let (_path_dir, path) = temp_sqlite_path("chio-settlement-open-existing-noop-guard");
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
     store.writer_handle().run_write(|connection| {
         connection.execute_batch(
             "DROP TRIGGER trg_settle_attempts_reject_terminal_insert; \
@@ -142,7 +142,7 @@ fn open_existing_rejects_same_named_noop_settlement_guard() -> Result<(), Box<dy
     drop(store);
 
     assert!(matches!(
-        SqliteReceiptStore::open_existing(&path, receipt_trust()).map(with_test_keys),
+        SqliteReceiptStore::open_existing(&path, store_trust()).map(with_test_keys),
         Err(ReceiptStoreError::Schema(
             chio_security_types::schema::SchemaRefusal::CatalogMismatch
         ))
@@ -155,7 +155,7 @@ fn open_existing_rejects_same_named_noop_settlement_guard() -> Result<(), Box<dy
 fn open_existing_rejects_unconstrained_settlement_table() -> Result<(), Box<dyn std::error::Error>>
 {
     let (_path_dir, path) = temp_sqlite_path("chio-settlement-open-existing-drifted-table");
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
     store.writer_handle().run_write(|connection| {
         connection.execute_batch(
             "DROP TABLE settle_attempts; \
@@ -172,7 +172,7 @@ fn open_existing_rejects_unconstrained_settlement_table() -> Result<(), Box<dyn 
     drop(store);
 
     assert!(matches!(
-        SqliteReceiptStore::open_existing(&path, receipt_trust()).map(with_test_keys),
+        SqliteReceiptStore::open_existing(&path, store_trust()).map(with_test_keys),
         Err(ReceiptStoreError::Schema(
             chio_security_types::schema::SchemaRefusal::CatalogMismatch
         ))
@@ -184,7 +184,7 @@ fn open_existing_rejects_unconstrained_settlement_table() -> Result<(), Box<dyn 
 #[test]
 fn open_existing_rejects_extra_settlement_trigger() -> Result<(), Box<dyn std::error::Error>> {
     let (_path_dir, path) = temp_sqlite_path("chio-settlement-open-existing-extra-trigger");
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
     store.writer_handle().run_write(|connection| {
         connection.execute_batch(
             "CREATE TRIGGER delete_seeded_settlement_attempt \
@@ -197,7 +197,7 @@ fn open_existing_rejects_extra_settlement_trigger() -> Result<(), Box<dyn std::e
     drop(store);
 
     assert!(matches!(
-        SqliteReceiptStore::open_existing(&path, receipt_trust()).map(with_test_keys),
+        SqliteReceiptStore::open_existing(&path, store_trust()).map(with_test_keys),
         Err(ReceiptStoreError::Schema(
             chio_security_types::schema::SchemaRefusal::CatalogMismatch
         ))
@@ -209,7 +209,7 @@ fn open_existing_rejects_extra_settlement_trigger() -> Result<(), Box<dyn std::e
 #[test]
 fn atomic_receipt_append_seeds_attempt_zero_once() -> Result<(), Box<dyn std::error::Error>> {
     let (_path_dir, path) = temp_sqlite_path("chio-settlement-atomic-append");
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
     let receipt = sample_receipt_with_id("rcpt-settlement-atomic");
     let pending = chio_kernel::PendingSettlementObservation {
         next_visible_at_ms: 9_001,
@@ -305,7 +305,7 @@ fn atomic_receipt_append_seeds_attempt_zero_once() -> Result<(), Box<dyn std::er
 fn duplicate_receipt_without_settlement_obligation_fails_closed(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let (_path_dir, path) = temp_sqlite_path("chio-settlement-missing-obligation");
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
     let receipt = sample_receipt_with_id("rcpt-settlement-missing-obligation");
     let pending = chio_kernel::PendingSettlementObservation {
         next_visible_at_ms: 9_001,
@@ -347,7 +347,7 @@ fn duplicate_receipt_without_settlement_obligation_fails_closed(
 fn atomic_receipt_append_with_timeout_returns_seq_and_seeds_attempt_zero(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let (_path_dir, path) = temp_sqlite_path("chio-settlement-atomic-append-timeout");
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
     let receipt = sample_receipt_with_id("rcpt-settlement-atomic-timeout");
     let pending = chio_kernel::PendingSettlementObservation {
         next_visible_at_ms: 9_002,
@@ -381,7 +381,7 @@ fn atomic_receipt_append_with_timeout_returns_seq_and_seeds_attempt_zero(
 fn timed_out_atomic_receipt_append_commits_once_after_writer_drains(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let (temp_dir, path) = temp_db("chio-settlement-atomic-timeout-late-success")?;
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
     let baseline = store.receipt_commit_actor.writer_counters();
     let blocker = store.writer_handle();
     let (started_tx, started_rx) = mpsc::sync_channel(1);
@@ -472,7 +472,7 @@ fn timed_out_atomic_receipt_append_commits_once_after_writer_drains(
 fn atomic_settlement_write_failure_closes_serving_before_returning(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let (temp_dir, path) = temp_db("chio-settlement-write-failure")?;
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
     store.writer_handle().run_write(|connection| {
         connection.execute_batch("DROP TABLE settle_attempts")?;
         Ok(())
@@ -532,7 +532,7 @@ fn receipt_retention_preserves_active_settlement_attempts() -> Result<(), Box<dy
 
     let (_path_dir, path) = temp_sqlite_path("chio-settlement-retention");
     let (_archive_path_dir, archive_path) = temp_sqlite_path("chio-settlement-retention-archive");
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
     let receipt = sample_receipt_with_id_and_timestamp("rcpt-settlement-retention", 1);
     let pending = chio_kernel::PendingSettlementObservation {
         next_visible_at_ms: 1,
@@ -586,7 +586,7 @@ fn receipt_retention_refuses_store_without_settlement_projection(
     let (_path_dir, path) = temp_sqlite_path("chio-settlement-retention-missing");
     let (_archive_path_dir, archive_path) =
         temp_sqlite_path("chio-settlement-retention-missing-archive");
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
     let receipt = sample_receipt_with_id_and_timestamp("rcpt-settlement-retention-missing", 1);
     store.append_chio_receipt_returning_seq(&receipt)?;
     store.create_next_receipt_checkpoint(1, checkpoint_signer(&checkpoint_role_signer()))?;
@@ -620,7 +620,7 @@ fn receipt_retention_refuses_store_without_settlement_projection(
 fn settlement_reconciliation_insert_keeps_the_existing_row(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let (_root, path) = temp_db("chio-settlement-reconciliation")?;
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
     let receipt = sample_receipt();
     store.append_chio_receipt(&receipt)?;
     let stored_before = store.receipts_canonical_bytes_range(1, 1)?;

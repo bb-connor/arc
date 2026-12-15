@@ -109,7 +109,7 @@ async fn serve_async_inner(
                 SqliteReceiptStore::open_for_finding_pool(
                     receipt_path,
                     anchor_root,
-                    config.receipt_trust.clone(),
+                    receipt_store_keys.store_trust(config.receipt_trust.clone()),
                 )?,
             ));
             receipt_store.join_writer_on_reaper();
@@ -575,18 +575,20 @@ impl ServiceReceiptStoreKeys {
         self.export.bind_attestation(attestation)
     }
 
+    /// The receipt store's open-time trust: `receipts` and the pinned
+    /// Checkpoint keys, so the writer's first seed verifies under them.
+    fn store_trust(&self, receipts: ReceiptTrustSource) -> chio_store_sqlite::ReceiptStoreTrust {
+        let trust = chio_store_sqlite::ReceiptStoreTrust::new(receipts);
+        match self.checkpoint.clone() {
+            Some(checkpoint) => trust.with_checkpoint_signer_keys(checkpoint),
+            None => trust,
+        }
+    }
+
     fn install(&self, store: SqliteReceiptStore) -> SqliteReceiptStore {
         let export: Arc<dyn chio_core::crypto::RoleKeyResolver + Send + Sync> =
             Arc::new(self.export.clone());
-        let store = store.with_export_signer_keys(export);
-        match self.checkpoint.clone() {
-            Some(checkpoint) => {
-                let checkpoint: Arc<dyn chio_core::crypto::RoleKeyResolver + Send + Sync> =
-                    checkpoint;
-                store.with_checkpoint_signer_keys(checkpoint)
-            }
-            None => store,
-        }
+        store.with_export_signer_keys(export)
     }
 }
 
@@ -615,11 +617,13 @@ pub(crate) fn open_service_receipt_store(
     chio_store_sqlite::receipt_query_snapshot::reclaim_abandoned_snapshots(path);
     require_current()?;
     let store = keys.install(
-        SqliteReceiptStore::open(path, receipt_trust.clone()).map_err(|error| {
-            CliError::cli_other_error(format!(
-                "failed to open trust-control receipt store: {error}"
-            ))
-        })?,
+        SqliteReceiptStore::open(path, keys.store_trust(receipt_trust.clone())).map_err(
+            |error| {
+                CliError::cli_other_error(format!(
+                    "failed to open trust-control receipt store: {error}"
+                ))
+            },
+        )?,
     );
     store.join_writer_on_reaper();
     await_receipt_writer(&store, RECEIPT_WRITER_READY_WAIT)?;

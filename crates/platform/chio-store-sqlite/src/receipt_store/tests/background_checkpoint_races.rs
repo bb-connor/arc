@@ -72,7 +72,7 @@ fn rejected_checkpoint_commits_restored_guards_but_not_candidate(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let (temp_dir, path) = temp_db("chio-checkpoint-guard-savepoint")?;
     let keypair = receipt_test_keypair();
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
     for i in 0..4u64 {
         store.append_chio_receipt_returning_seq(&sample_receipt_with_keypair(
             &format!("guard-savepoint-{i}"),
@@ -175,7 +175,7 @@ fn panicked_checkpoint_commits_restored_guards_but_not_candidate(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let (temp_dir, path) = temp_db("chio-checkpoint-guard-panic")?;
     let keypair = receipt_test_keypair();
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
     let max_batch = test_hooks::PANIC_DURING_CHECKPOINT_BUILD_MARKER_MAX_BATCH;
     for i in 0..(max_batch * 2) {
         store.append_chio_receipt_returning_seq(&sample_receipt_with_keypair(
@@ -307,7 +307,7 @@ fn panicked_savepoint_write_rolls_back_candidate_and_resumes_payload(
 
     let (temp_dir, path) = temp_db("chio-checkpoint-savepoint-write-panic")?;
     let keypair = receipt_test_keypair();
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
     for i in 0..4u64 {
         store.append_chio_receipt_returning_seq(&sample_receipt_with_keypair(
             &format!("savepoint-write-panic-{i}"),
@@ -409,7 +409,7 @@ fn cache_miss_holds_insert_lock_across_interior_projection_audit(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let (temp_dir, path) = temp_db("chio-checkpoint-cache-miss-interior")?;
     let keypair = receipt_test_keypair();
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
     for i in 0..6u64 {
         store.append_chio_receipt_returning_seq(&sample_receipt_with_keypair(
             &format!("cache-miss-interior-{i}"),
@@ -508,7 +508,7 @@ fn cache_miss_uses_locked_replacement_frontier_when_no_build_is_due(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let (temp_dir, path) = temp_db("chio-checkpoint-cache-miss-replacement")?;
     let keypair = receipt_test_keypair();
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
     for i in 0..2u64 {
         store.append_chio_receipt_returning_seq(&sample_receipt_with_keypair(
             &format!("cache-miss-replacement-{i}"),
@@ -582,7 +582,7 @@ fn cache_hit_adopts_valid_different_batch_winner_frontier() -> Result<(), Box<dy
 {
     let (temp_dir, path) = temp_db("chio-checkpoint-different-batch-hit")?;
     let keypair = receipt_test_keypair();
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
     for i in 0..5u64 {
         store.append_chio_receipt_returning_seq(&sample_receipt_with_keypair(
             &format!("different-batch-hit-{i}"),
@@ -657,7 +657,7 @@ fn cache_miss_adopts_valid_different_batch_winner_frontier(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let (temp_dir, path) = temp_db("chio-checkpoint-different-batch-miss")?;
     let keypair = receipt_test_keypair();
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
     for i in 0..5u64 {
         store.append_chio_receipt_returning_seq(&sample_receipt_with_keypair(
             &format!("different-batch-miss-{i}"),
@@ -743,7 +743,7 @@ fn archived_peer_checkpoint_winner_is_authenticated_before_adoption(
     let (_archive_dir, archive) = temp_sqlite_path("chio-checkpoint-archived-winner-archive");
     let archive_path = archive.to_str().ok_or("archive path invalid")?;
     let keypair = receipt_test_keypair();
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
     for i in 0..5u64 {
         let timestamp = if i < 4 { 100 } else { 500 };
         store.append_chio_receipt_returning_seq(&sample_receipt_with_keypair_and_timestamp(
@@ -778,7 +778,7 @@ fn archived_peer_checkpoint_winner_is_authenticated_before_adoption(
     assert_ne!(loser, winner);
     assert_eq!(loser.body.chain_root, winner.body.chain_root);
 
-    let peer = SqliteReceiptStore::open_existing(&path, receipt_trust()).map(with_test_keys)?;
+    let peer = SqliteReceiptStore::open_existing(&path, store_trust()).map(with_test_keys)?;
     peer.store_checkpoint(&winner)?;
     let archived = peer.archive_receipts_before(150, archive_path)?;
     assert_eq!(archived, 4, "the winner's complete prefix must rotate");

@@ -11,7 +11,7 @@ fn reports_reject_projection_drift_after_external_mutation_and_reopen(
             for reopen in [false, true] {
                 let directory = tempfile::tempdir()?;
                 let path = directory.path().join("receipts.db");
-                let mut store = Some(SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?);
+                let mut store = Some(SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?);
                 let receipt = sign_fixture_receipt(
                     0,
                     &FixtureReceipt {
@@ -52,7 +52,7 @@ fn reports_reject_projection_drift_after_external_mutation_and_reopen(
                 drop(external);
                 let store = match store {
                     Some(store) => store,
-                    None => SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?,
+                    None => SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?,
                 };
                 let expected = format!(
                     "receipt analytics cost projection differs from signed receipt {}",
@@ -75,7 +75,7 @@ fn reports_reject_projection_drift_after_external_mutation_and_reopen(
 #[test]
 fn sparse_subject_queries_have_a_sql_work_budget() -> Result<(), Box<dyn std::error::Error>> {
     let directory = tempfile::tempdir()?;
-    let store = SqliteReceiptStore::open(directory.path().join("sparse.db"), receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(directory.path().join("sparse.db"), store_trust()).map(with_test_keys)?;
     let keypair = receipt_test_keypair();
     for index in 0..320 {
         let mut body = sign_fixture_receipt(
@@ -136,7 +136,7 @@ fn selected_report_projection_corruption_is_not_a_successful_report(
     ] {
         let directory = tempfile::tempdir()?;
         let path = directory.path().join("selected-projection.db");
-        let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+        let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
         let receipt = sign_fixture_receipt(
             0,
             &FixtureReceipt {

@@ -5,7 +5,7 @@ fn batch_fixture(
     count: usize,
 ) -> Result<(tempfile::TempDir, SqliteReceiptStore, Vec<ChioReceipt>), Box<dyn std::error::Error>> {
     let directory = tempfile::tempdir()?;
-    let store = SqliteReceiptStore::open(directory.path().join("receipts.sqlite"), receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(directory.path().join("receipts.sqlite"), store_trust()).map(with_test_keys)?;
     let keypair = receipt_test_keypair();
     let receipts = (0..count)
         .map(|index| {

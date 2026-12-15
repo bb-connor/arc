@@ -523,8 +523,8 @@ pub use quorum_store::{
 };
 pub use receipt_store::{
     collect_retained_session_receipts_read_only, BackgroundCheckpointSigner,
-    RetainedSessionReceipt, RetainedSessionReceipts, RetainedSessionSnapshotCoverage,
-    SessionReadTrust, SqliteReceiptStore,
+    ReceiptStoreTrust, RetainedSessionReceipt, RetainedSessionReceipts,
+    RetainedSessionSnapshotCoverage, SessionReadTrust, SqliteReceiptStore,
 };
 pub use revocation_store::SqliteRevocationStore;
 pub use schema_version::{

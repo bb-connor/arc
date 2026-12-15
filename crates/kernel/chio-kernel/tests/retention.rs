@@ -74,26 +74,28 @@ mod retention {
         ReceiptTrustSource::fixed(TrustedKernelKeys::new([key], &pins).unwrap())
     }
 
-    /// Pin the Checkpoint key so stored checkpoints verify on write and read.
-    fn pin_checkpoints(store: SqliteReceiptStore) -> SqliteReceiptStore {
+    /// The Receipt trust with the Checkpoint key pinned, so stored
+    /// checkpoints verify on write and read from the writer's first seed.
+    fn store_trust() -> chio_store_sqlite::ReceiptStoreTrust {
         let checkpoints = DisjointRoleKeys::from_pins([(
             AuthorityRole::Checkpoint,
             checkpoint_keypair().public_key(),
         )])
         .unwrap();
-        store.with_checkpoint_signer_keys(Arc::new(checkpoints))
+        chio_store_sqlite::ReceiptStoreTrust::new(receipt_trust())
+            .with_checkpoint_signer_keys(Arc::new(checkpoints))
     }
 
     /// Open `path` under the pinned Receipt and Checkpoint keys.
     fn open_store(path: &std::path::Path) -> SqliteReceiptStore {
-        pin_checkpoints(SqliteReceiptStore::open(path, receipt_trust()).unwrap())
+        SqliteReceiptStore::open(path, store_trust()).unwrap()
     }
 
     fn open_store_with_clock(
         path: &std::path::Path,
         clock: Arc<dyn chio_security_types::clock::Clock>,
     ) -> SqliteReceiptStore {
-        pin_checkpoints(SqliteReceiptStore::open_with_clock(path, clock, receipt_trust()).unwrap())
+        SqliteReceiptStore::open_with_clock(path, clock, store_trust()).unwrap()
     }
 
     fn unique_db_path(prefix: &str) -> std::path::PathBuf {

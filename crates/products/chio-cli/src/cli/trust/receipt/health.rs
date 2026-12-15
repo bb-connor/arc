@@ -289,8 +289,11 @@ mod receipt_operator_tests {
             AuthorityRole::Checkpoint,
             test_keys::public_key(CHECKPOINT_SEED),
         )])?;
-        Ok(SqliteReceiptStore::open(path, receipt_trust()?)?
-            .with_checkpoint_signer_keys(Arc::new(checkpoint_pins)))
+        Ok(SqliteReceiptStore::open(
+            path,
+            chio_store_sqlite::ReceiptStoreTrust::new(receipt_trust()?)
+                .with_checkpoint_signer_keys(Arc::new(checkpoint_pins)),
+        )?)
     }
 
     /// A pin file trusting `checkpoint` as the only Checkpoint key.

@@ -1,7 +1,7 @@
 use super::*;
 use chio_core::crypto::Keypair;
 use crate::receipt_store::tests::support::{
-    checkpoint_role_signer, checkpoint_signer, receipt_test_keypair, receipt_trust,
+    checkpoint_role_signer, checkpoint_signer, receipt_test_keypair, receipt_trust, store_trust,
     static_role_keys, with_test_keys,
 };
 use chio_core::receipt::{body::ChioReceiptBody, decision::ToolCallAction};
@@ -49,7 +49,7 @@ fn fixture(
     let directory = tempfile::tempdir().test_unwrap();
     let path = directory.path().join("live.db");
     let key = receipt_test_keypair();
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap();
+    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys).test_unwrap();
     for index in 1..=count {
         store
             .append_chio_receipt_returning_seq(&receipt(&key, index))

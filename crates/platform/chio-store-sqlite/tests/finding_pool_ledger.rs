@@ -342,10 +342,10 @@ fn fixture_for_pool(
         SqliteReceiptStore::open_for_finding_pool(
             receipt_directory.path().join("receipts.sqlite3"),
             rollback_anchor_root(),
-            pool_receipt_trust(),
+            chio_store_sqlite::ReceiptStoreTrust::new(pool_receipt_trust())
+                .with_checkpoint_signer_keys(pool_role_keys()),
         )
         .test_expect("open fixture receipt store")
-        .with_checkpoint_signer_keys(pool_role_keys())
         .with_export_signer_keys(pool_role_keys()),
     );
     let authority = Keypair::from_seed(&[authority_seed; 32]);

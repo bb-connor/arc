@@ -1094,7 +1094,7 @@ fn salt_ref(value: &str) -> Result<chio_core::root_authority::SaltRef, Box<dyn s
 fn store_with_openings(
     path: &std::path::Path,
 ) -> Result<(SqliteReceiptStore, String), Box<dyn std::error::Error>> {
-    let store = SqliteReceiptStore::open(path, receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(path, store_trust()).map(with_test_keys)?;
     let receipt = sample_receipt();
     store.append_chio_receipt(&receipt)?;
     let receipt_id = receipt.id.clone();
@@ -1134,7 +1134,7 @@ fn own_store_id(path: &std::path::Path) -> Result<String, rusqlite::Error> {
 #[test]
 fn missing_row_reads_unknown() -> TestResult {
     let (_dir, path) = chio_test_support::temp_sqlite_path("chio-openings-unknown");
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
     assert_eq!(store.opening_status(R)?, OpeningStatus::Unknown);
     let scope = OpeningReadScope {
         salt_refs: vec![salt_ref("params")?],
@@ -1388,7 +1388,7 @@ fn erase_tombstones_metadata_values_in_the_same_transaction() -> TestResult {
 #[test]
 fn erase_refuses_unpublished_receipt() -> TestResult {
     let (_dir, path) = chio_test_support::temp_sqlite_path("chio-openings-unpublished");
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
     let error = store
         .erase_openings(R, 77)
         .err()
@@ -1420,10 +1420,10 @@ fn erase_emits_new_openings_seq() -> TestResult {
 #[test]
 fn store_origin_id_stable_across_restart() -> TestResult {
     let (_dir, path) = chio_test_support::temp_sqlite_path("chio-openings-identity");
-    drop(SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?);
+    drop(SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?);
     let first = own_store_id(&path)?;
     assert_eq!(first.len(), 32);
-    drop(SqliteReceiptStore::open_existing(&path, receipt_trust()).map(with_test_keys)?);
+    drop(SqliteReceiptStore::open_existing(&path, store_trust()).map(with_test_keys)?);
     assert_eq!(own_store_id(&path)?, first);
     Ok(())
 }
@@ -1434,10 +1434,10 @@ fn refused_open_leaves_store_unchanged(
     expected: fn(&ReceiptStoreError) -> bool,
 ) -> TestResult {
     let (_dir, path) = chio_test_support::temp_sqlite_path(name);
-    drop(SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?);
+    drop(SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?);
     Connection::open(&path)?.execute_batch(damage)?;
     let before = raw_dump(&path)?;
-    let error = SqliteReceiptStore::open_existing(&path, receipt_trust()).map(with_test_keys)
+    let error = SqliteReceiptStore::open_existing(&path, store_trust()).map(with_test_keys)
         .err()
         .ok_or("damaged store opened")?;
     assert!(expected(&error), "{error:?}");

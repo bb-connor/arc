@@ -11,7 +11,7 @@ use super::*;
 fn stale_head_validates_adopted_delta_before_trusting() -> Result<(), Box<dyn std::error::Error>> {
     let (_path_dir, path) = temp_sqlite_path("chio-stale-head-delta");
     let keypair = receipt_test_keypair();
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
     // Three real receipts -> claim-log entries 1..=3.
     for i in 0..3 {
         let receipt =
@@ -111,7 +111,7 @@ fn stale_head_validates_adopted_delta_before_trusting() -> Result<(), Box<dyn st
 fn resync_validates_adopted_delta() -> Result<(), Box<dyn std::error::Error>> {
     let (_path_dir, path) = temp_sqlite_path("chio-resync-delta");
     let keypair = receipt_test_keypair();
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
     // Three real receipts -> claim-log entries 1..=3.
     for i in 0..3 {
         let receipt =
@@ -193,7 +193,7 @@ fn resync_validates_adopted_delta() -> Result<(), Box<dyn std::error::Error>> {
 fn write_job_response_reflects_resync_failure() -> Result<(), Box<dyn std::error::Error>> {
     let (_path_dir, path) = temp_sqlite_path("chio-write-resync-fail");
     let keypair = receipt_test_keypair();
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
     // Real receipts -> claim-log entries 1..=3, writer head at claim_log_max_seq 3.
     for i in 0..3 {
         let receipt =
@@ -254,7 +254,7 @@ fn write_job_response_reflects_resync_failure() -> Result<(), Box<dyn std::error
 fn writer_job_validates_adopted_delta_before_commit() -> Result<(), Box<dyn std::error::Error>> {
     let (_path_dir, path) = temp_sqlite_path("chio-writer-preval-delta");
     let keypair = receipt_test_keypair();
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
     // Real receipts -> claim-log entries 1..=3, writer head at claim_log_max_seq 3.
     for i in 0..3 {
         let receipt =
@@ -385,7 +385,7 @@ fn head_trust_checks_all_checkpoint_columns() -> Result<(), Box<dyn std::error::
 fn adopted_delta_rejects_interior_gap() -> Result<(), Box<dyn std::error::Error>> {
     let (_path_dir, path) = temp_sqlite_path("chio-adopted-delta-gap");
     let keypair = receipt_test_keypair();
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
     // Four real, correctly-projecting receipts -> contiguous claim-log entries
     // 1,2,3,4. Every row projects from its source receipt, so the projection
     // cross-check alone cannot fail; only the contiguity rule can.
@@ -448,7 +448,7 @@ fn adopted_delta_rejects_interior_gap() -> Result<(), Box<dyn std::error::Error>
 fn adopted_delta_ignores_untrusted_watermark() -> Result<(), Box<dyn std::error::Error>> {
     let (_path_dir, path) = temp_sqlite_path("chio-adopted-delta-bogus-watermark");
     let keypair = receipt_test_keypair();
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
     for i in 0..4 {
         let receipt =
             sample_receipt_with_keypair(&format!("rcpt-bogus-wm-{i}"), (i + 1) as u64, &keypair);

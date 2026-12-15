@@ -56,9 +56,11 @@ fn fixture() -> Result<Fixture, Box<dyn std::error::Error>> {
     let trusted = chio_kernel::receipt_store::TrustedKernelKeys::new([key.public_key()], &roles)?;
     let store = chio_store_sqlite::SqliteReceiptStore::open(
         &path,
-        chio_kernel::receipt_store::ReceiptTrustSource::fixed(trusted),
+        chio_store_sqlite::ReceiptStoreTrust::new(
+            chio_kernel::receipt_store::ReceiptTrustSource::fixed(trusted),
+        )
+        .with_checkpoint_signer_keys(roles.clone()),
     )?
-    .with_checkpoint_signer_keys(roles.clone())
     .with_export_signer_keys(roles);
     Ok(Fixture {
         _directory: directory,
