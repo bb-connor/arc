@@ -193,8 +193,14 @@ class BoundaryGateCalibration(unittest.TestCase):
 
     def test_checkpoint_typed_evidence_refuses_the_retired_public_key_signer(self):
         path = "crates/core/chio-core-types/src/receipt/checkpoint.rs"
-        self.assertEqual(self.files[path].count("pub signer: KeyId,"), 1)
-        errors = self.errors(path, lambda text: text.replace("pub signer: KeyId,", "pub signer: PublicKey,", 1))
+        marker = "pub struct KernelCheckpointBody"
+
+        def retired_signer(text):
+            head, body = text.split(marker, 1)
+            self.assertIn("pub signer: KeyId,", body.split("}", 1)[0])
+            return head + marker + body.replace("pub signer: KeyId,", "pub signer: PublicKey,", 1)
+
+        errors = self.errors(path, retired_signer)
         self.assertTrue(any("reader evidence" in error and "writer_snapshot.rs" in error for error in errors), errors)
 
     def test_unsigned_document_and_typed_projection_contracts_remain_supported(self):

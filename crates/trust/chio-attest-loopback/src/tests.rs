@@ -58,7 +58,10 @@ fn role_seeds_reject_a_duplicate_seed_member() {
     };
     let message = error.to_string();
     assert!(message.contains("signed-json-invalid-input"), "{message}");
-    assert!(!message.contains(&"7e".repeat(32)), "error leaked seed material");
+    assert!(
+        !message.contains(&"7e".repeat(32)),
+        "error leaked seed material"
+    );
 }
 
 #[test]
