@@ -224,7 +224,6 @@ pub const CHIO_TRANSPARENCY_INCLUSION_PROOF_V1_SCHEMA: &str =
 pub const CHIO_TRANSPARENCY_RECEIPT_INCLUSION_PROOF_V1_SCHEMA: &str =
     "chio.transparency.receipt-inclusion-proof.v1";
 pub const CHIO_POLICY_ACTIVATION_RECEIPT_V1_SCHEMA: &str = "chio.policy.activation-receipt.v1";
-pub const CHIO_RUNTIME_EXECUTION_LEASE_V1_SCHEMA: &str = "chio.runtime.execution-lease.v1";
 pub const CHIO_RUNTIME_TOOL_SERVER_ACK_V1_SCHEMA: &str = "chio.runtime.tool-server-ack.v1";
 pub const CHIO_RUNTIME_TRUSTED_TIME_PROOF_V1_SCHEMA: &str = "chio.runtime.trusted-time-proof.v1";
 pub const CHIO_RUNTIME_REVOCATION_FRESHNESS_PROOF_V1_SCHEMA: &str =

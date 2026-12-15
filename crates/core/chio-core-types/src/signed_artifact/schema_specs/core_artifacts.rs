@@ -638,10 +638,6 @@ pub(super) const SCHEMAS: &[SignedArtifactSchemaSpec] = &[
         Some(("policy_activation_receipt", "runtime-security-v1")),
     ),
     (
-        CHIO_RUNTIME_EXECUTION_LEASE_V1_SCHEMA,
-        Some(("runtime_execution_lease", "runtime-security-v1")),
-    ),
-    (
         CHIO_RUNTIME_TOOL_SERVER_ACK_V1_SCHEMA,
         Some(("runtime_tool_server_ack", "runtime-security-v1")),
     ),

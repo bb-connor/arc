@@ -494,12 +494,6 @@
       "schemaFile": "spec/schemas/chio-runtime/v1/trusted-verifiers.schema.json"
     },
     {
-      "schema": "chio.runtime.execution-lease.v1",
-      "artifactKind": "runtime_execution_lease",
-      "introducedBy": "runtime-security-v1",
-      "schemaFile": "spec/schemas/chio-runtime/v1/execution-lease.schema.json"
-    },
-    {
       "schema": "chio.policy.activation-receipt.v1",
       "artifactKind": "policy_activation_receipt",
       "introducedBy": "runtime-security-v1",

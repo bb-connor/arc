@@ -1,4 +1,4 @@
-ea2cb861107401ec44a42109d256d596afc979dee44819b1bd24bd4938e0fb86  spec/schemas/MANIFEST.sha256
+4927e79c66c5cf1273175f835144e75990f8b2b6d865ec1d3b09df8e5afda899  spec/schemas/MANIFEST.sha256
 59854984853104df5c353e2f681a15fc7924742f9a2e468c29af248dce45ce03  spec/schemas/VERSION
 e90c7bc3c555c335559650c71f7fda1e3c13d134a5ff8ceaa0041000536c2ea9  spec/schemas/chio-agent-web/v1/external-projection-manifest.schema.json
 1cd24132ad8f98fad89bb62aa756304c2dee0b51aacd69c922e0f786dce2abec  spec/schemas/chio-agent-web/v1/interop-verifier-report.schema.json
@@ -214,7 +214,6 @@ f6ea99a627e8e9769229bfef92392b50db4321316c64efc1f20b34f6c37734a3  spec/schemas/c
 e1e535fe5739d3c8e67ab441a9bf1ec060ae0ecc257e6c82dbc0dfc052f483eb  spec/schemas/chio-runtime/v1/chaos-run-report.schema.json
 65cbf5d138d37246c569226cb964bb7d91599c6ef5437b2d534546d4cc544a3d  spec/schemas/chio-runtime/v1/evidence-manifest.schema.json
 ff6d44ea76a77ffd00c2c01e52d4fade86f1906c5bb77183f7e561f414f1115a  spec/schemas/chio-runtime/v1/evidence-sink-health-report.schema.json
-d7fbb0d615a2935e9bad2bdaaae26bf080cc707d41b7ac28b38e89f82a2ff46b  spec/schemas/chio-runtime/v1/execution-lease.schema.json
 955c870cbf5698254310fbf841581657960744f1bcbd011745b8b60e67053dba  spec/schemas/chio-runtime/v1/failure-code-registry.schema.json
 6262bf6589ac4634149d487e223feefb0897570ff4ca74b50e3e1ca5e2aa7ca1  spec/schemas/chio-runtime/v1/ops-negative-fixture-corpus.schema.json
 7cfd567ee3b8af8696480bf39af4bde90af14bb273ea8224fb5df1ba3a724e41  spec/schemas/chio-runtime/v1/ops-status-report.schema.json
@@ -843,4 +842,4 @@ ffe10315224304ba8a46ba2f9ab553d2d8b6c4e0c2ed0f557178a253f39f6a47  spec/schemas/c
 a20841423f80f61417c486d987e6e1b0eecf5cc5ff8ab8189a1e6cc92c10a12b  spec/schemas/financial-credential-defs.v1.schema.json
 8b3fa8e89238fa9a04cbace9b1a0ddd6c78597717bdb4af43007e3aefc0f869a  spec/schemas/fiscal-defs.v1.schema.json
 216ca7d9c174f728a1931f84791858702bb365cb5f5acba24c5e936bc923955e  spec/schemas/policy/analysis-report.schema.json
-ccb29d2c29cb82bcfbb430189a021f4435e23c85d357517c8f5da3ddba7ddad4  spec/schemas/registry.json
+b6adb524f752bf3b8136e686478fe09dd8a1fe75222d6ecfe3ef9365deaa229e  spec/schemas/registry.json
