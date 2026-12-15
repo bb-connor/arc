@@ -274,8 +274,8 @@ fn gated_replication_pair(
     let mut authority_snapshot_override = None;
     let exporter_clock = NodeClock::at(provisioned_at);
     let importer_clock = NodeClock::at(provisioned_at);
-    let mut authority = None;
-    let mut kernel = None;
+    let authority;
+    let kernel;
 
     match fault {
         AuthorityFault::UnpinnedImporter => {

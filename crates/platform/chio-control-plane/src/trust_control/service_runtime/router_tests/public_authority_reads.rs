@@ -11,7 +11,6 @@ use chio_credentials::{
 use chio_kernel::AuthorityStoreError;
 use chio_security_types::clock::ClockError;
 use chio_core::crypto::RoleSigner;
-use chio_store_sqlite::SqliteCapabilityAuthority;
 use rusqlite::{Connection, OpenFlags};
 use std::collections::BTreeSet;
 use std::os::unix::fs::PermissionsExt;

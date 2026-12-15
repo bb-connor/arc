@@ -89,6 +89,7 @@ impl Fixture {
         state.receipt_store = Some(Arc::new(SqliteReceiptStore::open_with_clock(
             directory.path().join("receipts.sqlite3"),
             Arc::clone(&state.finding_challenge_clock),
+            state.config.receipt_trust.clone(),
         )?));
         state.config.federation_identity = Some(Arc::new(crate::test_keys::pins(&[(
             AuthorityRole::FederationIdentity,
