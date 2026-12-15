@@ -856,6 +856,7 @@ mod tests {
         tool_name: &str,
         dpop_required: Option<bool>,
     ) -> chio_core::capability::token::CapabilityToken {
+        use chio_core::Signer as _;
         let now = current_unix_timestamp();
         chio_core::capability::token::CapabilityToken::sign(
             CapabilityTokenBody {
