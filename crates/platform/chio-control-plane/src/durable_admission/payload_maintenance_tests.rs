@@ -246,6 +246,19 @@ impl EnrolledFixture {
         kernel.register_tool_server(Box::new(MaintenanceTool { calls }));
         Ok(kernel)
     }
+
+    /// Enroll the original of a local first admission of `request` in the
+    /// fixture custody, as a host would before evaluating a DPoP and approval
+    /// bound request. Call once per operation, on the configured kernel that
+    /// then evaluates exactly `request`; a later replay of the same operation
+    /// resolves this original and must not enroll it again.
+    pub(crate) fn pre_enroll(
+        &self,
+        kernel: &ChioKernel,
+        request: &ToolCallRequest,
+    ) -> Result<(), KernelError> {
+        self.originals.pre_enroll(kernel, request, None, None, None)
+    }
 }
 
 /// The fixture tool scope. A kernel from an [`EnrolledFixture`] built with the
@@ -419,6 +432,7 @@ fn durable_payload_maintenance_new_raw_requests_omit_transient_canaries() -> Tes
         &crate::test_keys::durable_kernel_keypair(),
         "credential-minimization",
     )?;
+    fixture.pre_enroll(&kernel, &request)?;
     let response = kernel.evaluate_tool_call_blocking(&request)?;
     assert_eq!(response.verdict, Verdict::Allow, "{:?}", response.reason);
     assert_eq!(calls.load(Ordering::SeqCst), 1);
@@ -460,6 +474,7 @@ fn durable_payload_maintenance_tick_compacts_terminal_bytes_and_replay_survives_
         &crate::test_keys::durable_kernel_keypair(),
         "terminal-maintenance",
     )?;
+    fixture.pre_enroll(&kernel, &request)?;
     let response = kernel.evaluate_tool_call_blocking(&request)?;
     assert_eq!(response.verdict, Verdict::Allow, "{:?}", response.reason);
     assert_eq!(hooks.load(Ordering::SeqCst), 1);
@@ -541,6 +556,7 @@ fn durable_payload_maintenance_holds_denied_after_delivery_and_cold_replay_keeps
         "denied-after-delivery-maintenance",
         constraints,
     )?;
+    fixture.pre_enroll(&kernel, &request)?;
     let response = kernel.evaluate_tool_call_blocking(&request)?;
     assert_eq!(response.verdict, Verdict::Deny, "{:?}", response.reason);
     assert_eq!(calls.load(Ordering::SeqCst), 1);
@@ -606,6 +622,7 @@ fn durable_payload_maintenance_missing_configuration_retains_terminal_bytes() ->
         &crate::test_keys::durable_kernel_keypair(),
         "disabled-maintenance",
     )?;
+    fixture.pre_enroll(&kernel, &request)?;
     let response = kernel.evaluate_tool_call_blocking(&request)?;
     assert_eq!(response.verdict, Verdict::Allow, "{:?}", response.reason);
     let operation = receipt_operation(&response.receipt)?;
@@ -647,6 +664,7 @@ fn durable_payload_maintenance_budget_failures_remain_visible_after_join() -> Te
         let kernel = fixture.configured_kernel(&runtime, Arc::new(AtomicU64::new(0)))?;
         let request =
             request_with_credentials(&kernel, &crate::test_keys::durable_kernel_keypair(), name)?;
+        fixture.pre_enroll(&kernel, &request)?;
         let response = kernel.evaluate_tool_call_blocking(&request)?;
         assert_eq!(response.verdict, Verdict::Allow, "{:?}", response.reason);
         let operation = receipt_operation(&response.receipt)?;
@@ -704,6 +722,7 @@ fn durable_payload_maintenance_stale_fence_stops_without_erasure() -> TestResult
         &crate::test_keys::durable_kernel_keypair(),
         "fenced-maintenance",
     )?;
+    fixture.pre_enroll(&kernel, &request)?;
     let response = kernel.evaluate_tool_call_blocking(&request)?;
     assert_eq!(response.verdict, Verdict::Allow, "{:?}", response.reason);
     let operation = receipt_operation(&response.receipt)?;
@@ -758,6 +777,7 @@ fn durable_payload_maintenance_production_ticks_obey_row_budget() -> TestResult 
     for name in ["page-a", "page-b", "page-c"] {
         let request =
             request_with_credentials(&kernel, &crate::test_keys::durable_kernel_keypair(), name)?;
+        fixture.pre_enroll(&kernel, &request)?;
         let response = kernel.evaluate_tool_call_blocking(&request)?;
         assert_eq!(response.verdict, Verdict::Allow, "{:?}", response.reason);
         let operation = receipt_operation(&response.receipt)?;

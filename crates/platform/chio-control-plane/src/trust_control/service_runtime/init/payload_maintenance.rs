@@ -111,6 +111,7 @@ mod tests {
             &crate::test_keys::durable_kernel_keypair(),
             "server-owner",
         )?;
+        fixture.pre_enroll(&kernel, &request)?;
         let response = kernel.evaluate_tool_call_blocking(&request)?;
         assert_eq!(
             response.verdict,

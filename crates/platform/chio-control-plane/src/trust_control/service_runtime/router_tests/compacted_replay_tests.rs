@@ -236,6 +236,7 @@ fn replay_fault(mode: u8, expected_code: &str, native: bool) -> TestResult {
         &crate::test_keys::durable_kernel_keypair(),
         "fault-replay",
     )?;
+    fixture.pre_enroll(&kernel, &request)?;
     let response = kernel.evaluate_tool_call_blocking(&request)?;
     assert_eq!(response.verdict, Verdict::Allow, "{:?}", response.reason);
     let metadata = receipt_operation(&response.receipt)?;
@@ -394,6 +395,7 @@ fn compacted_payload_rpc_cold_reopen_replays_original_receipt_without_effects() 
         &crate::test_keys::durable_kernel_keypair(),
         "cold-rpc-replay",
     )?;
+    fixture.pre_enroll(&kernel, &request)?;
     let response = kernel.evaluate_tool_call_blocking(&request)?;
     assert_eq!(response.verdict, Verdict::Allow, "{:?}", response.reason);
     let metadata = receipt_operation(&response.receipt)?;

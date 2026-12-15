@@ -39,6 +39,7 @@ fn durable_stop_survives_restart_denies_and_resumes() -> TestResult {
         &crate::test_keys::durable_kernel_keypair(),
         "after-restart",
     )?;
+    fixture.pre_enroll(&kernel, &request)?;
     let denied = kernel.evaluate_tool_call_blocking(&request)?;
     assert_eq!(denied.verdict, Verdict::Deny);
     assert_eq!(calls.load(Ordering::SeqCst), 0);
@@ -58,6 +59,7 @@ fn durable_stop_survives_restart_denies_and_resumes() -> TestResult {
         &crate::test_keys::durable_kernel_keypair(),
         "after-resume",
     )?;
+    fixture.pre_enroll(&kernel, &request)?;
     let allowed = kernel.evaluate_tool_call_blocking(&request)?;
     assert_eq!(allowed.verdict, Verdict::Allow, "{:?}", allowed.reason);
     assert_eq!(calls.load(Ordering::SeqCst), 1);
