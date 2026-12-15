@@ -28,7 +28,7 @@ not a substitute for a clean buildable integration candidate.
 | [A2A edge](../../../crates/protocol/chio-a2a-edge/README.md) and [interop test](https://github.com/bb-connor/arc/blob/archive/pr1173-head-20261014/crates/tooling/chio-conformance/tests/a2a_client_edge_interop.rs) | Existing transport integration and receiver enforcement | Public profile negotiation, independent provider compatibility and downgrade tests |
 | [Transparency program](../../architecture/transparency/README.md) | Existing consistency, witness and claim-completeness work | Reuse its claim gates; funding prevention and history-equivocation detection stay distinct |
 | [Budget proof plan](../../formal/plan/FV-B3-budget-conservation-law.md), [economy proofs](../../formal/plan/FV-D3-economy-conservation.md), [typestates](../../formal/plan/FV-D5-protocol-typestates.md) | Existing verification methods and scalar helpers | Prove the new liability/allocation transition properties against actual production functions |
-| [Composed baseline](../../../examples/composed-baseline/) and [outcome comparison](https://github.com/bb-connor/arc/tree/archive/pr1173-head-20261014/examples/outcome-ledger-comparison) | A working alternative and adversarial comparison discipline | Give it the same funded-work, verifier and recovery facilities |
+| Composed baseline and [outcome comparison](https://github.com/bb-connor/arc/tree/archive/pr1173-head-20261014/examples/outcome-ledger-comparison) | A working alternative and adversarial comparison discipline | Give it the same funded-work, verifier and recovery facilities |
 
 This is a source reuse map, not a fresh audit of every listed crate or the old
 formal plans' implementation status. Verify exact APIs and current qualification

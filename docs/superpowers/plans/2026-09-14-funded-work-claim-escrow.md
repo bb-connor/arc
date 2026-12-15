@@ -51,10 +51,10 @@ unknown broadcast state reconciles those same identities.
 
 ### Monetary state machine
 
-[`claim_model.py`](../../../examples/funded-work-model/claim_model.py) defines the
+`claim_model.py` defines the
 states Funded, Submitted, Payable, Paid, Rejected, TimedOut and Refunded, with
 execution-unknown as independent metadata. Its tests and the
-[bounded explorer](../../../examples/funded-work-model/claim_explorer.py) cover:
+bounded explorer cover:
 
 - exact submission replay and changed commitments;
 - early and late decisions, and payment/refund exclusion;

@@ -13,7 +13,7 @@ objective remains active.
 
 ## What was built
 
-[The receiver ledger](../../../examples/composed-baseline/src/outcome_ledger.rs)
+The receiver ledger
 is a separate implementation with its own types, validation, schema and SQL.
 It shares cryptographic and canonical JSON primitives with Chio, but never
 calls the runtime's outcome checker or effect-slot store. Its owner provisions

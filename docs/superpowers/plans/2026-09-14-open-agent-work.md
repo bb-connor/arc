@@ -48,7 +48,7 @@ Custody is never backfilled, and unsupported profiles are never bypassed.
 
 ### Double-pledge model
 
-[`examples/funded-work-model`](../../../examples/funded-work-model/README.md)
+`examples/funded-work-model`
 makes the distinction executable:
 
 - `Claim(source, job, recipient, units)` is an immutable model claim.

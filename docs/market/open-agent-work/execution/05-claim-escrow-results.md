@@ -13,10 +13,10 @@ certifications and mock tokens. No deployment or external funds were used.
 
 ## What now executes
 
-- [Claim model](../../../../examples/funded-work-model/claim_model.py): exclusive
+- Claim model: exclusive
   paid/refunded/locked accounting, exact retries, acceptance windows, timeout,
   failed transfers, independently funded children and preserved execution-unknown.
-- [Finite explorer](../../../../examples/funded-work-model/claim_explorer.py):
+- Finite explorer:
   5,508 states and 132,192 transitions, with a retained counterexample when
   accepted work is incorrectly made refundable by expiry.
 - [Experimental contract](https://github.com/bb-connor/arc/blob/archive/pr1173-head-20261014/contracts/src/experimental/ChioWorkClaimEscrow.sol):
