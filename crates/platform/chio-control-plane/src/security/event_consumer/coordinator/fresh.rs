@@ -7,6 +7,13 @@ use chio_kernel::{
 };
 use std::sync::OnceLock;
 
+/// Cancellation reason recorded when a transient commit failure hands the
+/// owner back. It distinguishes the compensation from an operator cancel.
+const TRANSIENT_COMMIT_FAILURE: &str = "transient_commit_failure";
+
+/// Cancellation reason recorded when the prepared response was not published.
+const UNPUBLISHED_PREPARATION: &str = "durable response preparation was not published";
+
 // The portable port borrows its verifier and returns only a projection. Move
 // the kernel phase through it exactly once, even on refusal or reentry.
 struct Transfer<I, O> {
@@ -131,7 +138,7 @@ type ReservationTransfer = Transfer<
 enum Phase<'a> {
     Reserve(&'a ReservationTransfer),
     Commit(&'a FreshPreparation),
-    Cancel(&'a FreshPreparation),
+    Cancel(&'a FreshPreparation, &'static str),
 }
 
 struct Verifier<'a> {
@@ -216,7 +223,7 @@ impl ApprovalVerifierPort for Verifier<'_> {
     }
 
     fn cancel(&self, mutation: &GovernedApprovalReservationMutation) -> PortResult<()> {
-        let Phase::Cancel(step) = self.phase else {
+        let Phase::Cancel(step, reason) = self.phase else {
             return Err(PortError::integrity_failure());
         };
         self.check_request(&mutation.reservation.request)?;
@@ -225,11 +232,7 @@ impl ApprovalVerifierPort for Verifier<'_> {
             return Err(PortError::integrity_failure());
         }
         self.kernel
-            .cancel_fresh_active_response(
-                self.native,
-                owner,
-                "durable response preparation was not published",
-            )
+            .cancel_fresh_active_response(self.native, owner, reason)
             .map_err(|failure| fresh_failure(step, failure))
     }
 }
@@ -303,7 +306,7 @@ pub(super) fn cancel(
         kernel,
         native: request,
         expected: &reservation.request,
-        phase: Phase::Cancel(owner),
+        phase: Phase::Cancel(owner, UNPUBLISHED_PREPARATION),
     })
     .cancel(plan, reservation)
     .map_err(map_approval_coordinator_error)
@@ -352,9 +355,11 @@ pub(super) fn execute(
         .map_err(after_consumption)
 }
 
-// Nothing was committed while the owner is still held. Cancel it through the
-// same owner so the reservation never strands, then report the refusal as
-// never committed. A cancellation that cannot be classified reconciles.
+// Nothing was committed while the owner is still held: the commit failed
+// transiently and handed the owner back. Cancel it through the same owner,
+// with no in-process retry, so the reservation never strands, then report the
+// refusal as never committed. A cancellation that fails leaves the row
+// outcome-unknown for recovery and, after plan expiry, the expiry close.
 fn release(
     kernel: &Arc<ChioKernel>,
     plan: &ResponsePlan,
@@ -367,7 +372,7 @@ fn release(
         kernel,
         native: request,
         expected: &reservation.request,
-        phase: Phase::Cancel(owner),
+        phase: Phase::Cancel(owner, TRANSIENT_COMMIT_FAILURE),
     })
     .cancel(plan, reservation)
     .map_err(map_approval_coordinator_error);
