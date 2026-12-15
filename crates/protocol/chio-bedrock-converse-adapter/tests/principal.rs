@@ -159,7 +159,10 @@ fn unmapped_caller_fails_closed() {
     )
     .expect_err("unmapped caller");
 
-    assert!(matches!(err, IamPrincipalConfigError::PrincipalUnknown { .. }));
+    assert!(matches!(
+        err,
+        IamPrincipalConfigError::PrincipalUnknown { .. }
+    ));
     assert!(err.to_string().contains("unmapped"));
 }
 
@@ -196,7 +199,10 @@ fn empty_trusted_set_refuses_before_reading() {
     let path = temp_dir("empty").join("absent.json");
     let err = iam_principals::load_signed_from_path(&path, &empty).expect_err("empty set");
 
-    assert!(matches!(err, IamPrincipalConfigError::TrustedSignerSetEmpty));
+    assert!(matches!(
+        err,
+        IamPrincipalConfigError::TrustedSignerSetEmpty
+    ));
     assert!(err
         .to_string()
         .starts_with("bedrock_iam_principals_trusted_signers_unconfigured"));
@@ -273,6 +279,24 @@ fn unknown_body_fields_are_not_an_envelope() {
     envelope["body"]["allow_all"] = json!(true);
     let path = write_file("unknown-field", &serde_json::to_vec(&envelope).unwrap());
     let err = iam_principals::load_signed_from_path(&path, &trusted()).expect_err("unknown");
+
+    assert!(matches!(err, IamPrincipalConfigError::Envelope { .. }));
+}
+
+#[test]
+fn a_duplicate_envelope_member_is_not_an_envelope() {
+    let envelope = unsigned_envelope(
+        config("arn:aws:iam::123456789012:*", "team"),
+        &operator_key(),
+    );
+    let text = serde_json::to_string(&envelope).unwrap();
+    let signer = serde_json::to_string(&envelope.signer).unwrap();
+    // The first signer names a stranger; the last names the trusted operator.
+    let stranger = serde_json::to_string(&Keypair::from_seed(&[42; 32]).public_key().id()).unwrap();
+    let duplicated = format!("{{\"signer\":{stranger},{}", &text[1..]);
+    assert!(duplicated.contains(&signer));
+    let path = write_file("duplicate-member", duplicated.as_bytes());
+    let err = iam_principals::load_signed_from_path(&path, &trusted()).expect_err("duplicate");
 
     assert!(matches!(err, IamPrincipalConfigError::Envelope { .. }));
 }
