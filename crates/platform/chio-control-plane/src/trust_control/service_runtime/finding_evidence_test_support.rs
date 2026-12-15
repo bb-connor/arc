@@ -27,6 +27,8 @@ use chio_kernel::checkpoint::build_checkpoint;
 use chio_kernel_core::evidence_verify::{build_checkpoint_transparency, CheckpointSigner};
 use chio_open_market::fee_schedule::SignedOpenMarketFeeSchedule;
 
+use crate::test_keys::{keypair, role_signer};
+
 pub(super) struct FindingReportInputs<'a> {
     pub(super) governance: &'a Keypair,
     pub(super) kernel: &'a Keypair,
@@ -44,16 +46,23 @@ pub(super) struct FindingReportInputs<'a> {
     pub(super) checkpoint_signer: &'a Keypair,
 }
 
-/// Verifier report signer and execution-nonce dispatch authority private to
-/// the report fixture.
-const VERIFIER_REPORT_SEED: [u8; 32] = [15; 32];
-const DISPATCH_SEED: [u8; 32] = [97; 32];
+/// Verifier report signer, execution-nonce dispatch authority and evidence
+/// status authority seeds private to the report fixture.
+const VERIFIER_REPORT_SEED: u8 = 15;
+const DISPATCH_SEED: u8 = 97;
+const EVIDENCE_STATUS_SEED: u8 = 98;
+
+/// A Subject signer over a fixture keypair the caller supplies.
+fn subject_signer(key: &Keypair) -> RoleSigner {
+    RoleSigner::new(AuthorityRole::Subject, Arc::new(key.clone()))
+}
 
 pub(super) fn make_signed_finding_report(
     inputs: &FindingReportInputs<'_>,
     trusted_time: u64,
 ) -> Result<SignedFindingVerifierReport, Box<dyn std::error::Error>> {
-    let evidence_status_authority = Keypair::from_seed(&[98_u8; 32]);
+    let evidence_status_authority = keypair(EVIDENCE_STATUS_SEED);
+    let evidence_status_signer = role_signer(EVIDENCE_STATUS_SEED, AuthorityRole::Subject);
     let governance_authority_policy = FindingAuthorityKeyPolicy {
         authority_id: "profile-governance".to_owned(),
         key: inputs.governance.public_key().id(),
@@ -86,7 +95,7 @@ pub(super) fn make_signed_finding_report(
                 revoked_from: None,
                 observed_at: trusted_time,
             },
-            &evidence_status_authority,
+            &evidence_status_signer,
         )?);
     signer_status
         .signed_statuses
@@ -100,10 +109,10 @@ pub(super) fn make_signed_finding_report(
                 revoked_from: None,
                 observed_at: trusted_time,
             },
-            &evidence_status_authority,
+            &evidence_status_signer,
         )?);
-    let verifier_report = Keypair::from_seed(&VERIFIER_REPORT_SEED);
-    let dispatch = Keypair::from_seed(&DISPATCH_SEED);
+    let verifier_report = keypair(VERIFIER_REPORT_SEED);
+    let dispatch = keypair(DISPATCH_SEED);
     let keys = DisjointRoleKeys::from_pins([
         (AuthorityRole::Subject, inputs.governance.public_key()),
         (AuthorityRole::Subject, inputs.collateral.public_key()),
@@ -178,7 +187,7 @@ pub(super) fn make_signed_finding_report(
                     accepted_at: trusted_time.saturating_sub(7_200),
                     observed_at: trusted_time,
                 },
-                inputs.collateral,
+                &subject_signer(inputs.collateral),
             )?,
         }),
         nonce_resolver: &nonce_resolver,
@@ -195,7 +204,7 @@ pub(super) fn make_signed_finding_report(
         &draft,
         &trust,
         "chio-finding-verifier/0.1",
-        &RoleSigner::new(AuthorityRole::Subject, Arc::new(verifier_report)),
+        &role_signer(VERIFIER_REPORT_SEED, AuthorityRole::Subject),
     )?)
 }
 
@@ -234,6 +243,7 @@ pub(super) fn checkpoint_status_trust(
             .iter()
             .map(|signer| &signer.policy),
     );
+    let status_signer = subject_signer(status_authority);
     let mut signed_statuses = Vec::new();
     for policy in policies {
         let already_present =
@@ -258,7 +268,7 @@ pub(super) fn checkpoint_status_trust(
                 revoked_from: None,
                 observed_at,
             },
-            status_authority,
+            &status_signer,
         )?);
     }
     Ok(FindingCheckpointSignerStatusTrust {

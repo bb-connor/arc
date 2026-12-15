@@ -1,6 +1,9 @@
+use chio_control_plane::test_keys;
 use chio_control_plane::trust_control::{
     caller_credentials::TrustAccess, serve, TrustServiceConfig,
 };
+use chio_core::crypto::AuthorityRole;
+use chio_kernel::receipt_store::{ReceiptTrustSource, TrustedKernelKeys};
 use std::net::{TcpListener, TcpStream};
 use std::time::{Duration, Instant};
 
@@ -23,10 +26,18 @@ pub fn service() -> TestResult<Service> {
     std::fs::write(&cert, format!("{}{}", fixture.leaf_pem, fixture.root_pem))?;
     chio_pki::write_private_new(&key, fixture.leaf_key_pem.as_bytes())?;
     let listen = TcpListener::bind("127.0.0.1:0")?.local_addr()?;
+    let receipt_pins = test_keys::pins(&[(AuthorityRole::Receipt, 71)]);
+    let receipt_trust = ReceiptTrustSource::fixed(TrustedKernelKeys::new(
+        [test_keys::public_key(71)],
+        &receipt_pins,
+    )?);
     let mut config = TrustServiceConfig {
         transport: Default::default(),
         listen,
         access: std::sync::Arc::new(TrustAccess::single_client("test", "test-client", TOKEN)?),
+        receipt_trust,
+        capability_issuance: None,
+        sqlite_authority: None,
         receipt_db_path: None,
         receipt_query_snapshot_quota_bytes: 2_147_483_648,
         revocation_db_path: Some(directory.path().join("revocations.db")),
@@ -40,14 +51,19 @@ pub fn service() -> TestResult<Service> {
         fiscal_runtime: None,
         enterprise_providers_file: None,
         federation_policies_file: None,
+        federation_identity: None,
+        runtime_attestation_import_signers_file: None,
+        trust_service_attestation_seed_path: None,
         scim_lifecycle_file: None,
         verifier_policies_file: None,
+        trusted_passport_verifier_policy_keys_file: None,
         verifier_challenge_db_path: None,
         passport_statuses_file: None,
         revocation_partners_file: None,
         trusted_partner_issuers_file: None,
         passport_issuance_offers_file: None,
         certification_registry_file: None,
+        trusted_certifier_keys_file: None,
         certification_discovery_file: None,
         issuance_policy: None,
         runtime_assurance_policy: None,

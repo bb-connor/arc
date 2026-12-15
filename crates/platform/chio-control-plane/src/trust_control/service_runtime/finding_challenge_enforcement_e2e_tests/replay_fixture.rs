@@ -72,8 +72,7 @@ impl ReplayActionFactory {
             "recipe_sha256": &self.recipe_sha256,
             "replay_run_id": REPLAY_RUN_ID,
             "runner_manifest_sha256": &self.recipe.runner_manifest_sha256,
-            "verifier_profile_envelope_sha256":
-                &self.recipe.verifier_profile_envelope_sha256,
+            "verifier_profile_ref": &self.recipe.verifier_profile_ref,
         }))?)
     }
 }

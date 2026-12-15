@@ -13,8 +13,8 @@ use std::time::Duration;
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
-use chio_core::receipt::lineage::SignedExportEnvelope;
 use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, RoleSigner, Signer};
+use chio_core::receipt::lineage::SignedExportEnvelope;
 use chio_core::PublicKey;
 use chio_finding_hosted_edge::{
     HostedAuthMethod, HostedAuthenticatorConfig, HostedTenantAuthPolicy, HostedTlsConfig,
@@ -1200,7 +1200,6 @@ fn read_secret_environment(name: &str) -> Result<String, String> {
     Ok(value)
 }
 
-
 fn parse_key(value: &str, label: &str) -> Result<PublicKey, String> {
     let key = PublicKey::from_text(value).map_err(|_| format!("{label} is invalid"))?;
     if key.to_text() != value {
@@ -1609,39 +1608,26 @@ mod tests {
         );
 
         observation.window_ended_at_unix_secs = 1_700_000_000;
-        let signer = chio_core::Keypair::generate();
+        let signer = crate::test_keys::schema_signer(70, FINDING_HOSTED_CANARY_OBSERVATION_SCHEMA);
+        let pinned = crate::test_keys::public_key(70);
         let signed = SignedExportEnvelope::sign(observation.clone(), &signer);
         assert!(signed.is_ok());
         if let Ok(mut signed) = signed {
             assert_eq!(
-                evaluate_signed_canary_observation(
-                    &release,
-                    &signed,
-                    &signer.public_key(),
-                    1_700_000_001,
-                ),
+                evaluate_signed_canary_observation(&release, &signed, &pinned, 1_700_000_001),
                 FindingHostedCanaryDecision::Promote
             );
             signed.body.request_count = 999;
             assert_eq!(
-                evaluate_signed_canary_observation(
-                    &release,
-                    &signed,
-                    &signer.public_key(),
-                    1_700_000_001,
-                ),
+                evaluate_signed_canary_observation(&release, &signed, &pinned, 1_700_000_001),
                 FindingHostedCanaryDecision::Rollback(FindingHostedRollbackReason::Binding)
             );
-            let wrong_signer = chio_core::Keypair::generate();
+            let wrong_signer =
+                crate::test_keys::schema_signer(71, FINDING_HOSTED_CANARY_OBSERVATION_SCHEMA);
             let wrong = SignedExportEnvelope::sign(observation, &wrong_signer)
                 .unwrap_or_else(|_| unreachable!());
             assert_eq!(
-                evaluate_signed_canary_observation(
-                    &release,
-                    &wrong,
-                    &signer.public_key(),
-                    1_700_000_001,
-                ),
+                evaluate_signed_canary_observation(&release, &wrong, &pinned, 1_700_000_001),
                 FindingHostedCanaryDecision::Rollback(FindingHostedRollbackReason::Binding)
             );
         }

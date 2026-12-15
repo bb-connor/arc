@@ -130,7 +130,7 @@ async fn the_root_route_signs_the_oracle_root_with_the_authority_key() -> TestRe
     )?;
     assert_eq!(
         signed.root.leaf_count,
-        1 + publisher.credential_digests.len()
+        1 + u64::try_from(publisher.credential_digests.len())?
     );
     assert_eq!(signed.root.issued_at_unix_ms, NOW_MS);
     Ok(())
