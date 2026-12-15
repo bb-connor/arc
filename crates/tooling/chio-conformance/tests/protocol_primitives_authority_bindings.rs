@@ -7,21 +7,28 @@ use chio_core::capability::aggregate_invocation::{
 };
 use chio_core::capability::attenuation::{scope_hash, DelegationLink, DelegationLinkBody};
 use chio_core::capability::governance::{
-    ApprovalSetBody, GovernedApprovalDecision, GovernedApprovalToken, GovernedApprovalTokenBody,
-    ThresholdApprovalProposal, ThresholdApprovalProposalBody, THRESHOLD_APPROVAL_PROPOSAL_SCHEMA,
+    verify_approvals, ApprovalSetBody, GovernedApprovalDecision, GovernedApprovalToken,
+    GovernedApprovalTokenBody, ThresholdApprovalProposal, ThresholdApprovalProposalBody,
+    THRESHOLD_APPROVAL_PROPOSAL_SCHEMA,
 };
 use chio_core::capability::scope::{ChioScope, Operation, ToolGrant};
 use chio_core::capability::threshold_approval::{
     ThresholdApprovalRequirement, ThresholdApproverIdentity,
 };
 use chio_core::capability::token::{CapabilityToken, CapabilityTokenBody};
-use chio_core::crypto::{sha256_hex, Keypair, PublicKey};
+use chio_core::crypto::{
+    sha256_hex, AuthorityRole, DisjointRoleKeys, KeyId, KeySet, Keypair, RoleSigner,
+};
 use chio_kernel::threshold_approval::{
     InMemoryThresholdApprovalCollectorStore, ThresholdApprovalCollector,
     ThresholdApprovalCollectorState,
 };
 
 type TestResult<T = ()> = Result<T, Box<dyn Error>>;
+
+fn role(role: AuthorityRole, key: &Keypair) -> RoleSigner {
+    RoleSigner::new(role, Arc::new(key.clone()))
+}
 
 fn tool_scope(delegable: bool) -> ChioScope {
     let mut operations = vec![Operation::Invoke];
@@ -45,14 +52,14 @@ fn tool_scope(delegable: bool) -> ChioScope {
 
 fn token_body(
     id: &str,
-    issuer: &PublicKey,
-    subject: &PublicKey,
+    issuer: &Keypair,
+    subject: &Keypair,
     scope: ChioScope,
 ) -> CapabilityTokenBody {
     CapabilityTokenBody {
         id: id.to_string(),
-        issuer: issuer.clone(),
-        subject: subject.clone(),
+        issuer: issuer.public_key().id(),
+        subject: subject.public_key().id(),
         scope,
         issued_at: 100,
         expires_at: 1_000,
@@ -67,14 +74,9 @@ fn family_root(
     max_invocations: u32,
 ) -> chio_core::Result<CapabilityToken> {
     CapabilityToken::sign_aggregate_family_root(
-        token_body(
-            "family-root",
-            &issuer.public_key(),
-            &subject.public_key(),
-            tool_scope(true),
-        ),
+        token_body("family-root", issuer, subject, tool_scope(true)),
         max_invocations,
-        issuer,
+        &role(AuthorityRole::Capability, issuer),
     )
 }
 
@@ -95,27 +97,26 @@ fn family_descendant(
     let link = DelegationLink::sign(
         DelegationLinkBody {
             capability_id: root.id.clone(),
-            delegator: root.subject.clone(),
-            delegatee: delegatee.public_key(),
+            delegator: root.subject,
+            delegatee: delegatee.public_key().id(),
             attenuations: vec![],
             timestamp: 200,
-            scope_hash: Some(scope_hash(&root.scope)?),
+            scope_hash: scope_hash(&root.scope)?,
             aggregate_budget: Some(marker),
             cumulative_approval: None,
         },
-        root_subject,
+        &role(AuthorityRole::Subject, root_subject),
     )?;
-    let mut body = token_body(
-        "family-child",
-        &issuer.public_key(),
-        &delegatee.public_key(),
-        tool_scope(false),
-    );
+    let mut body = token_body("family-child", issuer, delegatee, tool_scope(false));
     body.issued_at = 200;
     body.expires_at = 900;
     body.delegation_chain = vec![link];
     body.aggregate_invocation_budget = Some(budget);
-    CapabilityToken::sign(body, issuer)
+    CapabilityToken::sign_with_keys(
+        body,
+        KeySet::from_untrusted_keys([root_subject.public_key()])?,
+        &role(AuthorityRole::Capability, issuer),
+    )
 }
 
 fn resign_root_binding(
@@ -134,8 +135,11 @@ fn resign_root_binding(
         chio_core::Error::CanonicalJson("aggregate root binding missing".to_string())
     })?;
     mutate(&mut binding.body);
-    *binding = AggregateBudgetRootBinding::sign(binding.body.clone(), binding_signer)?;
-    CapabilityToken::sign(body, outer_signer)
+    *binding = AggregateBudgetRootBinding::sign(
+        binding.body.clone(),
+        &role(AuthorityRole::Capability, binding_signer),
+    )?;
+    CapabilityToken::sign(body, &role(AuthorityRole::Capability, outer_signer))
 }
 
 fn mutation_names(primitive: &str) -> TestResult<Vec<String>> {
@@ -179,10 +183,10 @@ fn aggregate_root_binding_mutation_vectors_fail_closed() -> TestResult {
                 body.root_capability_hash = sha256_hex(b"forged-root");
             }),
             "root_issuer" => resign_root_binding(&root, &issuer, &attacker, |body| {
-                body.root_issuer = attacker.public_key();
+                body.root_issuer = attacker.public_key().id();
             }),
             "root_subject" => resign_root_binding(&root, &issuer, &issuer, |body| {
-                body.root_subject = attacker.public_key();
+                body.root_subject = attacker.public_key().id();
             }),
             "root_scope_hash" => resign_root_binding(&root, &issuer, &issuer, |body| {
                 body.root_scope_hash = sha256_hex(b"forged-scope");
@@ -200,9 +204,10 @@ fn aggregate_root_binding_mutation_vectors_fail_closed() -> TestResult {
                 })?;
                 let mut other_body = binding.body.clone();
                 other_body.root_capability_id = "signature-source".to_string();
+                let capability = role(AuthorityRole::Capability, &issuer);
                 binding.signature =
-                    AggregateBudgetRootBinding::sign(other_body, &issuer)?.signature;
-                CapabilityToken::sign(body, &issuer)
+                    AggregateBudgetRootBinding::sign(other_body, &capability)?.signature;
+                CapabilityToken::sign(body, &capability)
             }
             other => return Err(std::io::Error::other(format!("unknown mutation {other}")).into()),
         };
@@ -219,6 +224,7 @@ fn aggregate_root_binding_mutation_vectors_fail_closed() -> TestResult {
 
 struct ThresholdFixture {
     collector: ThresholdApprovalCollector,
+    keys: Arc<DisjointRoleKeys>,
     authority: Keypair,
     alice: Keypair,
     bob: Keypair,
@@ -268,14 +274,21 @@ fn threshold_fixture() -> TestResult<ThresholdFixture> {
             separation_of_duties: false,
         },
     )?;
+    let keys = Arc::new(DisjointRoleKeys::from_pins([
+        (AuthorityRole::Capability, authority.public_key()),
+        (AuthorityRole::Subject, alice.public_key()),
+        (AuthorityRole::Subject, bob.public_key()),
+    ])?);
     let collector = ThresholdApprovalCollector::new(
         Arc::new(InMemoryThresholdApprovalCollectorStore::new()),
         policy_hash,
-        vec![authority.public_key()],
+        authority.public_key().id(),
+        keys.clone(),
         Arc::new(move |_: &str, _: u64| Ok(context.clone())),
     );
     Ok(ThresholdFixture {
         collector,
+        keys,
         authority,
         alice,
         bob,
@@ -291,16 +304,16 @@ fn proposal(fixture: &ThresholdFixture) -> chio_core::Result<ThresholdApprovalPr
             proposal_id: "proposal-1".to_string(),
             request_id: "request-1".to_string(),
             governed_intent_hash: sha256_hex(b"intent"),
-            subject: fixture.subject.public_key(),
+            subject: fixture.subject.public_key().id(),
             authorizing_capability_digest: sha256_hex(b"capability"),
             policy_hash: fixture.requirement.policy_hash.clone(),
             threshold: fixture.requirement.threshold,
             eligible_set_digest: fixture.requirement.eligible_set_digest.clone(),
             proposal_created_at: 100,
             proposal_deadline: 200,
-            policy_authority: fixture.authority.public_key(),
+            policy_authority: fixture.authority.public_key().id(),
         },
-        &fixture.authority,
+        &role(AuthorityRole::Capability, &fixture.authority),
     )
 }
 
@@ -312,8 +325,8 @@ fn approval_token(
     GovernedApprovalToken::sign(
         GovernedApprovalTokenBody {
             id: id.to_string(),
-            approver: approver.public_key(),
-            subject: proposal.body.subject.clone(),
+            approver: approver.public_key().id(),
+            subject: proposal.body.subject,
             governed_intent_hash: proposal.body.governed_intent_hash.clone(),
             request_id: proposal.body.request_id.clone(),
             threshold_proposal_hash: Some(proposal.artifact_digest()?),
@@ -321,7 +334,7 @@ fn approval_token(
             expires_at: 199,
             decision: GovernedApprovalDecision::Approved,
         },
-        approver,
+        &role(AuthorityRole::Subject, approver),
     )
 }
 
@@ -329,6 +342,10 @@ fn approval_token(
 fn threshold_proposal_mutations_and_exact_quorum_fail_closed() -> TestResult {
     let fixture = threshold_fixture()?;
     let proposal = proposal(&fixture)?;
+    let authority: KeyId = fixture.authority.public_key().id();
+    let verifies = |changed: &ThresholdApprovalProposal| -> chio_core::Result<bool> {
+        changed.verify_signature(&authority, fixture.keys.as_ref())
+    };
 
     for mutation in mutation_names("threshold_approval_proposal")? {
         match mutation.as_str() {
@@ -337,22 +354,22 @@ fn threshold_proposal_mutations_and_exact_quorum_fail_closed() -> TestResult {
             "proposal_deadline" => {
                 let mut changed = proposal.clone();
                 changed.body.proposal_deadline = 201;
-                assert!(!changed.verify_integrity_embedded_key()?);
+                assert!(!verifies(&changed)?);
             }
             "eligible_set_digest" => {
                 let mut changed = proposal.clone();
                 changed.body.eligible_set_digest = sha256_hex(b"changed-set");
-                assert!(!changed.verify_integrity_embedded_key()?);
+                assert!(!verifies(&changed)?);
             }
             "governed_intent_hash" => {
                 let mut changed = proposal.clone();
                 changed.body.governed_intent_hash = sha256_hex(b"changed-intent");
-                assert!(!changed.verify_integrity_embedded_key()?);
+                assert!(!verifies(&changed)?);
             }
             "authorizing_capability_digest" => {
                 let mut changed = proposal.clone();
                 changed.body.authorizing_capability_digest = sha256_hex(b"changed-capability");
-                assert!(!changed.verify_integrity_embedded_key()?);
+                assert!(!verifies(&changed)?);
             }
             other => return Err(std::io::Error::other(format!("unknown mutation {other}")).into()),
         }
@@ -387,18 +404,19 @@ fn threshold_proposal_mutations_and_exact_quorum_fail_closed() -> TestResult {
 fn verified_approval_set_is_order_invariant_and_domain_separated() -> TestResult {
     let fixture = threshold_fixture()?;
     let proposal = proposal(&fixture)?;
-    let alice = approval_token(&proposal, &fixture.alice, "token-alice")?.artifact_digest()?;
-    let bob = approval_token(&proposal, &fixture.bob, "token-bob")?.artifact_digest()?;
-    let first = ApprovalSetBody::new(vec![alice.clone(), bob.clone()], &proposal)?;
-    let second = ApprovalSetBody::new(vec![bob, alice], &proposal)?;
+    let authority = fixture.authority.public_key().id();
+    let keys = fixture.keys.as_ref();
+    let alice = approval_token(&proposal, &fixture.alice, "token-alice")?;
+    let bob = approval_token(&proposal, &fixture.bob, "token-bob")?;
+    let verified = |tokens: &[GovernedApprovalToken]| {
+        verify_approvals(tokens, &proposal, &fixture.requirement, &authority, keys)
+    };
+    let first = ApprovalSetBody::new(&verified(&[alice.clone(), bob.clone()])?, &proposal)?;
+    let second = ApprovalSetBody::new(&verified(&[bob, alice.clone()])?, &proposal)?;
 
     assert_eq!(first, second);
     assert_eq!(first.approval_set_hash()?, second.approval_set_hash()?);
     assert_ne!(first.approval_set_hash()?, proposal.artifact_digest()?);
-    assert!(ApprovalSetBody::new(
-        vec![sha256_hex(b"duplicate"), sha256_hex(b"duplicate")],
-        &proposal,
-    )
-    .is_err());
+    assert!(verified(&[alice.clone(), alice]).is_err());
     Ok(())
 }

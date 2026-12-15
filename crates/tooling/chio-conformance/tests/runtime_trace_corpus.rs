@@ -32,10 +32,9 @@ fn replay_manifest_corpus_exercises_real_runtime_trace_boundaries() {
         assert!(seed_indices.insert(seed_index), "duplicate seed index");
 
         let context = format!("{name}:{}", chio_core::sha256_hex(&bytes));
-        let (trace, observer_key) =
-            capture_runtime_revocation_trace(&context).expect("capture runtime trace");
-        let decoded = chio_trace_validate::decode_observations(&trace, &[observer_key])
-            .expect("decode captured trace");
+        let trace = capture_runtime_revocation_trace(&context).expect("capture runtime trace");
+        let decoded =
+            chio_trace_validate::decode_observations(trace.bytes()).expect("decode captured trace");
         let chio_trace_validate::ObservationEvent::Revoke {
             capability_id: revoked_ancestor,
             ..
@@ -58,8 +57,11 @@ fn replay_manifest_corpus_exercises_real_runtime_trace_boundaries() {
             &[receipt.capability_id.clone(), revoked_ancestor.clone()]
         );
         assert_eq!(revocation_source_id.as_ref(), Some(revoked_ancestor));
-        let projection = chio_trace_validate::project_revocation_trace(&decoded)
-            .expect("project captured trace");
+        let projection = chio_trace_validate::project_revocation_trace(
+            &decoded,
+            &trace.trusted_receipt_keys().expect("receipt pins"),
+        )
+        .expect("project captured trace");
         assert_eq!(projection.events().len(), 3);
         assert_eq!(projection.action_coverage().revoke, 1);
         assert_eq!(projection.action_coverage().evaluate, 2);

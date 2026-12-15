@@ -68,13 +68,14 @@ use chio_core::capability::scope::{ChioScope, Operation, ToolGrant};
 use chio_core::Keypair;
 use chio_kernel::{
     ChioKernel, KernelConfig, KernelError, NestedFlowBridge, ToolCallRequest, ToolServerConnection,
-    Verdict, DEFAULT_CHECKPOINT_BATCH_SIZE, DEFAULT_MAX_STREAM_DURATION_SECS,
-    DEFAULT_MAX_STREAM_TOTAL_BYTES,
+    Verdict, DEFAULT_MAX_STREAM_DURATION_SECS, DEFAULT_MAX_STREAM_TOTAL_BYTES,
 };
 use chio_kernel_core::{FixedClock, PortableToolCallRequest, Verdict as PortableVerdict};
 use chio_wasm_guards::abi::{GuardRequest, WasmGuardAbi};
 use chio_wasm_guards::error::WasmGuardError;
 use chio_wasm_guards::runtime::wasmtime_backend::WasmtimeBackend;
+
+use crate::common::local_kernel_authorities;
 
 const ESCAPE_FUEL_LIMIT: u64 = 5_000_000;
 
@@ -124,9 +125,11 @@ impl ToolServerConnection for PermissiveEscapeServer {
 }
 
 fn escape_test_kernel() -> ChioKernel {
-    ChioKernel::new(KernelConfig {
-        keypair: Keypair::from_seed(&[0x51; 32]),
-        ca_public_keys: Vec::new(),
+    let config = KernelConfig {
+        authorities: Arc::new(local_kernel_authorities(0x51)),
+        verify_only_keys: Default::default(),
+        capability_issuers: Default::default(),
+        capability_trust_roots: Default::default(),
         max_delegation_depth: 5,
         policy_hash: "tool-server-escape-mediation-v1".to_string(),
         allow_sampling: false,
@@ -137,11 +140,15 @@ fn escape_test_kernel() -> ChioKernel {
         require_web3_evidence: false,
         allow_ephemeral_receipt_log: true,
         allow_ephemeral_revocation_store: true,
-        checkpoint_batch_size: DEFAULT_CHECKPOINT_BATCH_SIZE,
+        checkpoint_batch_size: 0,
         retention_config: None,
         memory_budget: chio_kernel::MemoryBudgetConfig::defaults(),
         deadlines: chio_kernel::HotPathDeadlineConfig::default(),
-    })
+    };
+    match ChioKernel::new(config) {
+        Ok(kernel) => kernel,
+        Err(error) => panic!("escape test kernel must build: {error}"),
+    }
 }
 
 fn admitted_scope() -> ChioScope {

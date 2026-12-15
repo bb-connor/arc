@@ -3,7 +3,7 @@
 
 use std::error::Error;
 
-use chio_core::crypto::PublicKey;
+use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, Keypair};
 use chio_swarm_authority::{
     verify_swarm_authority_bundle, SwarmAuthorityBundle, SwarmBudgetPool, SwarmContinuationToken,
     SwarmDelegationWitnessChain, SwarmJoinReceipt, SwarmRevocationEpoch, SwarmRoutePlanReceipt,
@@ -74,17 +74,26 @@ fn recursive_swarm_bundle() -> Result<SwarmAuthorityBundle, Box<dyn Error>> {
     })
 }
 
-fn trusted_witness_keys(bundle: &SwarmAuthorityBundle) -> Result<Vec<PublicKey>, Box<dyn Error>> {
+/// The fixture's witness issuer is the Swarm key of the fixed fixture seed
+/// `[31; 32]`; its `did:chio:` names that key's id.
+fn trusted_witness_keys(bundle: &SwarmAuthorityBundle) -> Result<DisjointRoleKeys, Box<dyn Error>> {
     let issuer = bundle
         .witness_chains
         .first()
         .and_then(|chain| chain.hops.first())
         .map(|hop| hop.issuer.as_str())
         .ok_or("fixture witness issuer missing")?;
-    let key_hex = issuer
+    let key_id = issuer
         .strip_prefix("did:chio:")
         .ok_or("fixture witness issuer is not did:chio")?;
-    Ok(vec![PublicKey::from_hex(key_hex)?])
+    let witness = Keypair::from_seed(&[31; 32]).public_key();
+    if witness.id().to_hex() != key_id {
+        return Err("fixture witness issuer is not the fixture Swarm key".into());
+    }
+    Ok(DisjointRoleKeys::from_pins([(
+        AuthorityRole::Swarm,
+        witness,
+    )])?)
 }
 
 #[test]

@@ -16,10 +16,17 @@
 // (`WeightsError::SchemaRejected`). The two failure-path arms are the
 // production deny branches that catch a spoofed weights hash.
 
-use chio_core::{loaded_weights_hash_of, LoadedWeights, LoadedWeightsUnavailable};
+use chio_core::crypto::{AuthorityRole, Keypair};
+use chio_core::receipt::lineage::SignedExportEnvelope;
+use chio_core::{
+    canonical_json_bytes, loaded_weights_hash_of, LoadedWeights, LoadedWeightsUnavailable,
+};
 use chio_kernel::weights_binding::evaluate_weights_binding_with_loaded_hash;
 use chio_weights::card::{ModelCard, StringSet};
 use chio_weights::error::WeightsError;
+use chio_weights::{verify_signed_model_card_at, TrustedModelCardKeys, VerifiedModelCard};
+
+use crate::common::role_signer;
 use chrono::{TimeZone, Utc};
 
 fn issued_at() -> chrono::DateTime<Utc> {
@@ -29,9 +36,10 @@ fn issued_at() -> chrono::DateTime<Utc> {
     }
 }
 
-fn model_card(weights_hash: &str) -> ModelCard {
+/// The card signed by a pinned publisher and verified at `issued_at()`.
+fn model_card(weights_hash: &str) -> (VerifiedModelCard, TrustedModelCardKeys) {
     let issued = issued_at();
-    match ModelCard::new(
+    let body = match ModelCard::new(
         weights_hash,
         StringSet::new(["tool:read"]),
         StringSet::new(["tool:exec"]),
@@ -42,6 +50,24 @@ fn model_card(weights_hash: &str) -> ModelCard {
     ) {
         Ok(card) => card,
         Err(error) => panic!("model card fixture must construct: {error}"),
+    };
+    let publisher = Keypair::from_seed(&[42; 32]);
+    let trusted = match TrustedModelCardKeys::new([publisher.public_key()]) {
+        Ok(trusted) => trusted,
+        Err(error) => panic!("publisher pin must configure: {error}"),
+    };
+    let signer = role_signer(&publisher, AuthorityRole::OperatorConfig);
+    let envelope = match SignedExportEnvelope::sign(body, &signer) {
+        Ok(envelope) => envelope,
+        Err(error) => panic!("model card must sign: {error}"),
+    };
+    let bytes = match canonical_json_bytes(&envelope) {
+        Ok(bytes) => bytes,
+        Err(error) => panic!("model card envelope must encode: {error}"),
+    };
+    match verify_signed_model_card_at(&bytes, &trusted, issued) {
+        Ok(verified) => (verified, trusted),
+        Err(error) => panic!("model card must verify: {error}"),
     }
 }
 
@@ -62,13 +88,15 @@ fn threat_weights_hash_spoof_is_covered() {
         loaded_weights_hash_of(b"local-model-weights-v1")
     );
 
-    let card = model_card(&recomputed_hash);
+    let (card, trusted) = model_card(&recomputed_hash);
     let (scopes, tools) = binding_sets();
     let allow = evaluate_weights_binding_with_loaded_hash(
         &card,
         Ok::<_, LoadedWeightsUnavailable>(recomputed_hash.clone()),
         &scopes,
         &tools,
+        &trusted,
+        issued_at(),
     );
     assert!(allow.is_ok());
 
@@ -79,6 +107,8 @@ fn threat_weights_hash_spoof_is_covered() {
         ),
         &scopes,
         &tools,
+        &trusted,
+        issued_at(),
     ) {
         Ok(()) => panic!("spoofed loaded-weight digest must reject"),
         Err(error) => error,
@@ -94,6 +124,8 @@ fn threat_weights_hash_spoof_is_covered() {
         Err::<String, _>(unavailable),
         &scopes,
         &tools,
+        &trusted,
+        issued_at(),
     ) {
         Ok(()) => panic!("unavailable loaded weights must reject"),
         Err(error) => error,

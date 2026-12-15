@@ -29,8 +29,6 @@
 // covers: wasm_guard_resource_exhaustion
 // covers: pq_signature_downgrade
 // covers: tee_quote_forgery
-// covers: passkey_credential_theft
-// covers: audience_confusion
 // covers: weights_hash_spoof
 // covers: mobile_attestation_replay
 // covers: device_key_extraction

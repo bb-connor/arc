@@ -13,14 +13,20 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use std::sync::Arc;
+
+use chio_core::crypto::{AuthorityRole, RoleSigner};
 use chio_core::receipt::checkpoint::{KernelCheckpoint, KernelCheckpointBody};
 use chio_core::Keypair;
 use chio_kernel::checkpoint::build_checkpoint;
+use chio_kernel_core::evidence_verify::CheckpointSigner;
 
 #[test]
 fn checkpoint_statement_with_smuggled_field_is_rejected_at_parse() {
-    let kp = Keypair::generate();
-    let checkpoint = build_checkpoint(1, 1, 2, &[b"one".to_vec(), b"two".to_vec()], &kp).unwrap();
+    let role_signer = RoleSigner::new(AuthorityRole::Checkpoint, Arc::new(Keypair::generate()));
+    let signer = CheckpointSigner::new(&role_signer).unwrap();
+    let checkpoint =
+        build_checkpoint(1, 1, 2, &[b"one".to_vec(), b"two".to_vec()], signer).unwrap();
 
     let mut body_value = serde_json::to_value(&checkpoint.body).unwrap();
     body_value["smuggled"] = serde_json::json!("payload");

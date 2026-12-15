@@ -2,8 +2,11 @@
 
 use chio_core::capability::scope::{ChioScope, MonetaryAmount, Operation, ToolGrant};
 use chio_core::capability::token::CapabilityToken;
+use chio_core::crypto::sign_wrapped_for_identity;
 use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, Keypair, PublicKey, RoleSigner, Signer};
-use chio_core::receipt::authoritative_spend::PresentedNonceView;
+use chio_core::message::{
+    ExecutionNonce, NonceBinding, SignedExecutionNonce, CHIO_EXECUTION_NONCE_SCHEMA,
+};
 use chio_core::receipt::body::{ChioReceipt, ChioReceiptBody};
 use chio_core::receipt::decision::ToolCallAction;
 use chio_core::receipt::kinds::{
@@ -280,48 +283,6 @@ pub fn advisory_receipt(signer: &Keypair, mediated: &ChioReceipt) -> ChioReceipt
     ChioReceipt::sign(body, signer).unwrap()
 }
 
-/// Minimal `PresentedNonceView` test double for standalone conformance tests
-/// that need a nonce binding without a live kernel invocation.
-pub struct FakePresentedNonce {
-    nonce_id: String,
-    capability_id: String,
-    tool_server: String,
-    tool_name: String,
-    parameter_hash: String,
-    reserved_hold_id: Option<String>,
-    signer: PublicKey,
-}
-
-impl PresentedNonceView for FakePresentedNonce {
-    fn nonce_id(&self) -> &str {
-        &self.nonce_id
-    }
-
-    fn bound_capability_id(&self) -> &str {
-        &self.capability_id
-    }
-
-    fn bound_tool_server(&self) -> &str {
-        &self.tool_server
-    }
-
-    fn bound_tool_name(&self) -> &str {
-        &self.tool_name
-    }
-
-    fn bound_parameter_hash(&self) -> &str {
-        &self.parameter_hash
-    }
-
-    fn bound_reserved_hold_id(&self) -> Option<&str> {
-        self.reserved_hold_id.as_deref()
-    }
-
-    fn verify_signed_by(&self, key: &PublicKey) -> bool {
-        &self.signer == key
-    }
-}
-
 /// Build a standalone advisory receipt without an existing mediated receipt to
 /// copy fields from. All advisory markers are set exactly as in `advisory_receipt`.
 pub fn standalone_advisory_receipt(
@@ -369,48 +330,57 @@ pub fn resign(signer: &Keypair, receipt: ChioReceipt) -> ChioReceipt {
     ChioReceipt::sign(body, signer).unwrap_or(receipt)
 }
 
-/// Construct a `FakePresentedNonce` bound to the given fields.
-///
-/// The returned value implements `PresentedNonceView` so it can be passed to
-/// `is_authoritative_spend_receipt` as a `&dyn PresentedNonceView` reference.
+/// A Dispatch-signed execution nonce named `fake-nonce` bound to the given
+/// fields, for standalone conformance tests without a live kernel invocation.
 pub fn fake_bound_nonce(
-    signer: &Keypair,
+    dispatch: &Keypair,
     cap_id: &str,
     server: &str,
     tool: &str,
     parameter_hash: &str,
-) -> FakePresentedNonce {
-    FakePresentedNonce {
-        nonce_id: "fake-nonce".to_string(),
-        capability_id: cap_id.to_string(),
-        tool_server: server.to_string(),
-        tool_name: tool.to_string(),
-        parameter_hash: parameter_hash.to_string(),
-        reserved_hold_id: None,
-        signer: signer.public_key(),
-    }
+) -> SignedExecutionNonce {
+    fake_nonce_with_id(dispatch, "fake-nonce", cap_id, server, tool, parameter_hash)
 }
 
-/// Construct a `FakePresentedNonce` with a caller-specified `nonce_id`.
+/// A Dispatch-signed execution nonce with a caller-specified `nonce_id`.
 ///
 /// Enables isolation of individual predicate fragments against a real receipt:
 /// passing a wrong `nonce_id` isolates (d), a wrong binding field isolates (c),
-/// and a `signer` key that differs from the receipt's Receipt signer isolates (f).
+/// and a `dispatch` key other than the admitted Dispatch key isolates (f).
 pub fn fake_nonce_with_id(
-    signer: &Keypair,
+    dispatch: &Keypair,
     nonce_id: &str,
     cap_id: &str,
     server: &str,
     tool: &str,
     parameter_hash: &str,
-) -> FakePresentedNonce {
-    FakePresentedNonce {
+) -> SignedExecutionNonce {
+    let nonce = ExecutionNonce {
+        schema: CHIO_EXECUTION_NONCE_SCHEMA.to_string(),
         nonce_id: nonce_id.to_string(),
-        capability_id: cap_id.to_string(),
-        tool_server: server.to_string(),
-        tool_name: tool.to_string(),
-        parameter_hash: parameter_hash.to_string(),
+        issued_at: 0,
+        expires_at: 1,
+        bound_to: NonceBinding {
+            subject_id: String::new(),
+            request_id: String::new(),
+            capability_id: cap_id.to_string(),
+            tool_server: server.to_string(),
+            tool_name: tool.to_string(),
+            parameter_hash: parameter_hash.to_string(),
+        },
         reserved_hold_id: None,
-        signer: signer.public_key(),
+        reserving_request_id: None,
+    };
+    let signer = RoleSigner::new(AuthorityRole::Dispatch, Arc::new(dispatch.clone()));
+    let (outcome, _) = sign_wrapped_for_identity(
+        &signer,
+        &dispatch.public_key(),
+        CHIO_EXECUTION_NONCE_SCHEMA,
+        &nonce,
+    )
+    .unwrap();
+    SignedExecutionNonce {
+        nonce,
+        signature: outcome.signature,
     }
 }

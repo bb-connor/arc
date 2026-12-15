@@ -26,10 +26,11 @@
 
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::Arc;
 
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use base64::Engine;
-use chio_core::crypto::{sha256_hex, Keypair};
+use chio_core::crypto::{sha256_hex, AuthorityRole, Keypair, RoleSigner};
 use chio_core::receipt::lineage::SignedBodyRef;
 use chio_core::receipt::{
     body::ChioReceipt, body::ChioReceiptBody, decision::Decision, decision::ToolCallAction,
@@ -41,15 +42,16 @@ use chio_federation::{
     bilateral::BilateralInvocationError, bilateral::InProcessCoSigner,
     bilateral::LocalBilateralInvocationFixtureRequest, bilateral_dsse::receipt_subject_name,
     bilateral_dsse::BilateralPredicateExtensions, bilateral_dsse::CapabilityLeaseRef,
-    bilateral_dsse::DsseEnvelope, bilateral_dsse::GovernanceReceiptRef, bilateral_dsse::Keyid,
+    bilateral_dsse::DsseEnvelope, bilateral_dsse::GovernanceReceiptRef,
     bilateral_dsse::PolicyEvaluationSummary, bilateral_dsse::PolicyVerdict,
-    bilateral_verifier::ActionClassKind, bilateral_verifier::DenyListRevocationOracle,
-    bilateral_verifier::GovernanceReceiptStore, bilateral_verifier::InMemoryGovernanceReceiptStore,
-    bilateral_verifier::InMemoryLeaseRegistry, bilateral_verifier::InMemoryReceiptStore,
-    bilateral_verifier::PeerPinSet, bilateral_verifier::PinnedEpoch,
-    bilateral_verifier::PinnedPeer, bilateral_verifier::ReceiptStore,
-    bilateral_verifier::ResolvedGovernanceReceipt, bilateral_verifier::ResolvedLease,
-    bilateral_verifier::RevocationOracle, bilateral_verifier::VerifierConfig,
+    bilateral_dsse::ToolHostSigningKeys, bilateral_verifier::ActionClassKind,
+    bilateral_verifier::DenyListRevocationOracle, bilateral_verifier::GovernanceReceiptStore,
+    bilateral_verifier::InMemoryGovernanceReceiptStore, bilateral_verifier::InMemoryLeaseRegistry,
+    bilateral_verifier::InMemoryReceiptStore, bilateral_verifier::PeerPinSet,
+    bilateral_verifier::PinnedEpoch, bilateral_verifier::PinnedPeer,
+    bilateral_verifier::ReceiptStore, bilateral_verifier::ResolvedGovernanceReceipt,
+    bilateral_verifier::ResolvedLease, bilateral_verifier::RevocationOracle,
+    bilateral_verifier::VerifierConfig,
 };
 
 const ORG_A: &str = "did:chio:org-a";
@@ -61,7 +63,11 @@ fn now_ms() -> u64 {
     1_734_000_000_000
 }
 
-fn sample_receipt(kp_b: &Keypair) -> ChioReceipt {
+fn signer(role: AuthorityRole, key: &Keypair) -> RoleSigner {
+    RoleSigner::new(role, Arc::new(key.clone()))
+}
+
+fn sample_receipt(kp_r: &Keypair) -> ChioReceipt {
     let body = ChioReceiptBody {
         id: "rcpt-bilateral-c2-fixture".to_string(),
         timestamp: 1_734_000_000,
@@ -83,10 +89,11 @@ fn sample_receipt(kp_b: &Keypair) -> ChioReceipt {
         metadata: None,
         trust_level: TrustLevel::default(),
         tenant_id: None,
-        signer: kp_b.public_key().id(),
+        signer: kp_r.public_key().id(),
         subject: None,
     };
-    ChioReceipt::sign(body, kp_b).unwrap_or_else(|e| panic!("receipt sign: {e:?}"))
+    ChioReceipt::sign(body, &signer(AuthorityRole::Receipt, kp_r))
+        .unwrap_or_else(|e| panic!("receipt sign: {e:?}"))
 }
 
 fn happy_extensions() -> BilateralPredicateExtensions {
@@ -123,6 +130,7 @@ fn happy_extensions() -> BilateralPredicateExtensions {
 struct Setup {
     kp_a: Keypair,
     kp_b: Keypair,
+    kp_r: Keypair,
     receipt: ChioReceipt,
     receipt_store: InMemoryReceiptStore,
     lease_registry: InMemoryLeaseRegistry,
@@ -135,7 +143,8 @@ struct Setup {
 fn setup() -> Setup {
     let kp_a = Keypair::generate();
     let kp_b = Keypair::generate();
-    let receipt = sample_receipt(&kp_b);
+    let kp_r = Keypair::generate();
+    let receipt = sample_receipt(&kp_r);
 
     let mut receipt_store = InMemoryReceiptStore::new();
     receipt_store.insert(receipt.clone());
@@ -155,19 +164,28 @@ fn setup() -> Setup {
     peer_pin_set.insert(PinnedPeer {
         kernel_id: ORG_A.to_string(),
         public_key: kp_a.public_key(),
+        receipt_public_key: Keypair::generate().public_key(),
         ladder_manifest_ref: None,
     });
     peer_pin_set.insert(PinnedPeer {
         kernel_id: ORG_B.to_string(),
         public_key: kp_b.public_key(),
+        receipt_public_key: kp_r.public_key(),
         ladder_manifest_ref: None,
     });
 
-    let cosigner = InProcessCoSigner::new(ORG_A, kp_a.clone(), kp_b.public_key());
+    let cosigner = InProcessCoSigner::new(
+        ORG_A,
+        signer(AuthorityRole::ExemptDsse, &kp_a),
+        kp_b.public_key(),
+        kp_r.public_key(),
+    )
+    .unwrap_or_else(|e| panic!("cosigner: {e:?}"));
 
     Setup {
         kp_a,
         kp_b,
+        kp_r,
         receipt,
         receipt_store,
         lease_registry,
@@ -194,7 +212,10 @@ fn run_invocation_with(
         origin_kernel_id: ORG_A,
         origin_public_key: &setup.kp_a.public_key(),
         tool_host_kernel_id: ORG_B,
-        tool_host_keypair: &setup.kp_b,
+        tool_host_keys: ToolHostSigningKeys {
+            dsse: &signer(AuthorityRole::ExemptDsse, &setup.kp_b),
+            receipt: &setup.kp_r.public_key(),
+        },
         receipt: setup.receipt.clone(),
         tool_name: TOOL,
         timestamp_unix_ms: now_ms(),
@@ -446,11 +467,11 @@ fn step_11_flipped_sig_a_byte_yields_signature_server_a_invalid() {
     // Find the signature whose keyid matches kp_a's fingerprint and
     // flip a byte of its base64 payload (still well-formed base64 but
     // a different signature).
-    let key_a = Keyid::from_public_key(&setup.kp_a.public_key());
+    let key_a = setup.kp_a.public_key().id();
     let sig_a = envelope
         .signatures
         .iter_mut()
-        .find(|s| s.keyid == key_a.0)
+        .find(|s| s.keyid == key_a)
         .unwrap_or_else(|| panic!("missing sig_a"));
     let mut bytes = sig_a.sig.clone().into_bytes();
     // Swap the first base64 char to its complement to ensure a
@@ -505,11 +526,11 @@ fn step_12_flipped_sig_b_byte_yields_signature_server_b_invalid() {
     let setup = setup();
     let outcome = run_default(&setup).unwrap_or_else(|e| panic!("happy path: {e:?}"));
     let mut envelope: DsseEnvelope = outcome.dsse_envelope.clone();
-    let key_b = Keyid::from_public_key(&setup.kp_b.public_key());
+    let key_b = setup.kp_b.public_key().id();
     let sig_b = envelope
         .signatures
         .iter_mut()
-        .find(|s| s.keyid == key_b.0)
+        .find(|s| s.keyid == key_b)
         .unwrap_or_else(|| panic!("missing sig_b"));
     let mut bytes = sig_b.sig.clone().into_bytes();
     if let Some(first) = bytes.first_mut() {
@@ -678,11 +699,13 @@ fn step_8_mismatched_fingerprint_fails() {
     peer_pin_set.insert(PinnedPeer {
         kernel_id: ORG_A.to_string(),
         public_key: setup.kp_a.public_key(),
+        receipt_public_key: Keypair::generate().public_key(),
         ladder_manifest_ref: None,
     });
     peer_pin_set.insert(PinnedPeer {
         kernel_id: ORG_B.to_string(),
         public_key: setup.kp_a.public_key(), // wrong key
+        receipt_public_key: setup.kp_r.public_key(),
         ladder_manifest_ref: None,
     });
     let err = run_invocation_with(
@@ -708,7 +731,7 @@ fn step_8_mismatched_fingerprint_fails() {
 fn step_9_revoked_passport_fails() {
     let setup = setup();
     let mut oracle = DenyListRevocationOracle::new();
-    oracle.revoke(&Keyid::from_public_key(&setup.kp_a.public_key()));
+    oracle.revoke(&setup.kp_a.public_key().id());
     let err = run_invocation_with(
         &setup,
         happy_extensions(),
