@@ -39,7 +39,7 @@ fn mediated_case() -> (Keypair, ChioReceipt, Box<SignedExecutionNonce>) {
         capability: cap,
         tool_name: "compute".to_string(),
         server_id: "cost-srv".to_string(),
-        agent_id: agent.public_key().to_hex(),
+        agent_id: agent.public_key().id().to_hex(),
         arguments: serde_json::json!({ "k": "v" }),
         dpop_proof: None,
         execution_nonce: None,
