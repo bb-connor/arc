@@ -216,10 +216,12 @@ pub(crate) fn export(
     body.action = ToolCallAction::from_parameters(value.clone()).map_err(error)?;
     body.content_hash = hash(&value)?;
     let signed = ChioReceipt::sign(body, &receipt_signer).map_err(error)?;
+    let snapshot = host.kernel.authority_snapshot();
     super::verification::verify(
         &signed,
         &evidence,
-        &receipt_key,
+        &host.evidence_keys()?,
+        super::super::nonce_evidence::NonceTrust::Live(&snapshot),
         host.runtime.runtime_id(),
         &native.pins,
     )?;

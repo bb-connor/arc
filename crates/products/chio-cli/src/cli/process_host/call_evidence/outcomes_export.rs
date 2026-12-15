@@ -131,10 +131,12 @@ pub(crate) fn export(
         "attest_worker_outcomes",
         parameters,
     )?;
+    let snapshot = host.kernel.authority_snapshot();
     verify_outcomes(
         &signed,
         &run,
-        signer.pin(),
+        &host.evidence_keys()?,
+        super::super::nonce_evidence::NonceTrust::Live(&snapshot),
         host.runtime.runtime_id(),
         &native.pins,
     )?;

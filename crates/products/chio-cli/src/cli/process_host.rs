@@ -132,8 +132,10 @@ pub(crate) enum ProcessCommands {
     VerifyOutcomes {
         #[arg(long)]
         artifact: PathBuf,
-        #[arg(long)]
-        trusted_receipt_key: PathBuf,
+        /// Role-keyed kernel keys file: `receipt` and `capability` pk1 keys
+        /// required; `dispatch`, `checkpoint` and `swarm` optional.
+        #[arg(long = "trusted-kernel-keys-file", value_name = "PATH")]
+        trusted_kernel_keys_file: PathBuf,
         #[arg(long)]
         runtime_id: String,
         /// External operator pin for each native server, repeated as SERVER=PUBLIC_KEY.
@@ -159,8 +161,10 @@ pub(crate) enum ProcessCommands {
     VerifyCall {
         #[arg(long)]
         artifact: PathBuf,
-        #[arg(long)]
-        trusted_receipt_key: PathBuf,
+        /// Role-keyed kernel keys file: `receipt` and `capability` pk1 keys
+        /// required; `dispatch`, `checkpoint` and `swarm` optional.
+        #[arg(long = "trusted-kernel-keys-file", value_name = "PATH")]
+        trusted_kernel_keys_file: PathBuf,
         #[arg(long)]
         runtime_id: String,
         /// Original caller request, independently retained by the verifier.
@@ -191,8 +195,10 @@ pub(crate) enum ProcessCommands {
     VerifyRun {
         #[arg(long)]
         artifact: PathBuf,
-        #[arg(long)]
-        trusted_receipt_key: PathBuf,
+        /// Role-keyed kernel keys file: `receipt` and `capability` pk1 keys
+        /// required; `dispatch`, `checkpoint` and `swarm` optional.
+        #[arg(long = "trusted-kernel-keys-file", value_name = "PATH")]
+        trusted_kernel_keys_file: PathBuf,
         #[arg(long)]
         runtime_id: String,
         /// External operator pin for each native server, repeated as SERVER=PUBLIC_KEY.
@@ -385,12 +391,12 @@ pub(crate) fn dispatch(command: ProcessCommands) -> Result<(), CliError> {
             }
             ProcessCommands::VerifyOutcomes {
                 artifact,
-                trusted_receipt_key,
+                trusted_kernel_keys_file,
                 runtime_id,
                 trusted_launch_policy_signer,
             } => call_evidence::verify_outcomes(
                 &artifact,
-                &trusted_receipt_key,
+                &trusted_kernel_keys_file,
                 &runtime_id,
                 &trusted_launch_policy_signer,
             ),
@@ -423,7 +429,7 @@ pub(crate) fn dispatch(command: ProcessCommands) -> Result<(), CliError> {
             }
             ProcessCommands::VerifyCall {
                 artifact,
-                trusted_receipt_key,
+                trusted_kernel_keys_file,
                 runtime_id,
                 request,
                 context,
@@ -431,7 +437,7 @@ pub(crate) fn dispatch(command: ProcessCommands) -> Result<(), CliError> {
                 trusted_keylog_verifier,
             } => call_evidence::verify_file(
                 &artifact,
-                &trusted_receipt_key,
+                &trusted_kernel_keys_file,
                 &runtime_id,
                 &request,
                 &context,
@@ -458,12 +464,12 @@ pub(crate) fn dispatch(command: ProcessCommands) -> Result<(), CliError> {
             }
             ProcessCommands::VerifyRun {
                 artifact,
-                trusted_receipt_key,
+                trusted_kernel_keys_file,
                 runtime_id,
                 trusted_launch_policy_signer,
             } => run_evidence::verify_file(
                 &artifact,
-                &trusted_receipt_key,
+                &trusted_kernel_keys_file,
                 &runtime_id,
                 &trusted_launch_policy_signer,
             ),

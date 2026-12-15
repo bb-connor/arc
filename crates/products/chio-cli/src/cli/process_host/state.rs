@@ -693,26 +693,24 @@ impl Host {
         Ok(key)
     }
 
-    /// Every key the host's own evidence verifies under: the Receipt key,
-    /// and the Checkpoint and Swarm keys when their pairs are configured.
+    /// Every key the host's own evidence verifies under: the Receipt and
+    /// Capability keys, and Dispatch, Checkpoint and Swarm when configured.
     pub(super) fn evidence_keys(
         &self,
-    ) -> Result<chio_core_types::crypto::DisjointRoleKeys, CliError> {
-        use chio_core_types::crypto::AuthorityRole;
-        let pins = std::iter::once((AuthorityRole::Receipt, self.receipt_public_key()?))
-            .chain(
-                self.kernel_roles
-                    .checkpoint_key
-                    .clone()
-                    .map(|key| (AuthorityRole::Checkpoint, key)),
-            )
-            .chain(
-                self.kernel_roles
-                    .swarm_key
-                    .clone()
-                    .map(|key| (AuthorityRole::Swarm, key)),
-            );
-        chio_core_types::crypto::DisjointRoleKeys::from_pins(pins).map_err(error)
+    ) -> Result<super::receipt_evidence::KernelEvidenceKeys, CliError> {
+        let capability = self
+            .kernel_roles
+            .capability_key
+            .clone()
+            .ok_or_else(|| error("host evidence requires --kernel-capability-key"))?;
+        super::receipt_evidence::KernelEvidenceKeys::new(
+            self.receipt_public_key()?,
+            capability,
+            self.kernel_roles.dispatch_key.clone(),
+            self.kernel_roles.checkpoint_key.clone(),
+            self.kernel_roles.swarm_key.clone(),
+            "the host kernel role keys",
+        )
     }
 
     pub(super) fn hold_receipt_publication(&self) -> Result<impl Drop + '_, CliError> {

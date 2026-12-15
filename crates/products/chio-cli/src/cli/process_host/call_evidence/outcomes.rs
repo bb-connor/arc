@@ -51,13 +51,14 @@ struct Usage {
 fn verify_outcomes(
     signed: &ChioReceipt,
     run: &Outcomes,
-    key: &PublicKey,
+    keys: &super::super::receipt_evidence::KernelEvidenceKeys,
+    nonce: super::super::nonce_evidence::NonceTrust<'_>,
     runtime: &str,
     pins: &BTreeMap<String, PublicKey>,
 ) -> Result<BTreeMap<String, Value>, CliError> {
-    receipt(signed, key)?;
+    receipt(signed, &keys.receipt)?;
     observation(signed, "attest_worker_outcomes")?;
-    receipt(&run.bootstrap, key)?;
+    receipt(&run.bootstrap, &keys.receipt)?;
     observation(&run.bootstrap, "provision_swarm")?;
     require(
         !runtime.is_empty()
@@ -82,9 +83,10 @@ fn verify_outcomes(
     let root = caps
         .get("root")
         .ok_or_else(|| error("missing root capability"))?;
-    let family = verify_aggregate_invocation_budget(root, std::slice::from_ref(key), None)
-        .map_err(error)?
-        .ok_or_else(|| error("missing family budget"))?;
+    let family =
+        verify_aggregate_invocation_budget(root, std::slice::from_ref(&keys.capability), None)
+            .map_err(error)?
+            .ok_or_else(|| error("missing family budget"))?;
     require(
         family.scope == AggregateInvocationScope::DelegationFamily
             && root.id == signed.capability_id
@@ -104,7 +106,7 @@ fn verify_outcomes(
     let mut graph_ids = BTreeSet::new();
     let mut workers = BTreeMap::new();
     for bundle in &run.authorities {
-        verify_swarm_authority_for_admission(bundle, std::slice::from_ref(key)).map_err(error)?;
+        verify_swarm_authority_for_admission(bundle, &keys.roles).map_err(error)?;
         let graph = &bundle.task_graph;
         require(
             graph_ids.insert(graph.graph_id.as_str())
@@ -142,10 +144,13 @@ fn verify_outcomes(
                         && workers.insert(node.task_id.as_str(), bundle).is_none(),
                     "task is duplicated across graphs or has a different parent",
                 )?;
-                let child =
-                    verify_aggregate_invocation_budget(cap, std::slice::from_ref(key), Some(root))
-                        .map_err(error)?
-                        .ok_or_else(|| error("missing child family budget"))?;
+                let child = verify_aggregate_invocation_budget(
+                    cap,
+                    std::slice::from_ref(&keys.capability),
+                    Some(root),
+                )
+                .map_err(error)?
+                .ok_or_else(|| error("missing child family budget"))?;
                 require(child == family, "worker has a different aggregate family")?;
             }
         }
@@ -199,7 +204,7 @@ fn verify_outcomes(
     for (process, signed_call) in &run.calls {
         let evidence: Evidence =
             serde_json::from_value(signed_call.action.parameters.clone()).map_err(error)?;
-        super::verify(signed_call, &evidence, key, runtime)?;
+        super::verify(signed_call, &evidence, keys, nonce, runtime)?;
         require(
             evidence.schema == super::SCHEMA,
             "worker call nonce and receipt-log profile differs from its run",
@@ -228,7 +233,7 @@ fn verify_outcomes(
             &evidence.request,
             &evidence.context,
             &evidence.response,
-            key,
+            &keys.receipt,
         )?;
         task_authority(&evidence, &call, workers[process.as_str()], cap, runtime)?;
         let plan: Vec<_> = planned
@@ -365,11 +370,18 @@ pub(crate) fn verify_file(
     runtime: &str,
     policy_pins: &[String],
 ) -> Result<(), CliError> {
-    let key = crate::load_trusted_receipt_key(key).map_err(error)?;
-    let signed = crate::receipt_verify::verify_original_receipt(&text(path)?, &key)?;
+    let keys = super::super::receipt_evidence::KernelEvidenceKeys::load(key)?;
+    let signed = crate::receipt_verify::verify_original_receipt(&text(path)?, &keys.receipt)?;
     let run: Outcomes = serde_json::from_value(signed.action.parameters.clone()).map_err(error)?;
     let pins = native::pins(policy_pins)?;
-    let launches = verify_outcomes(&signed, &run, &key, runtime, &pins)?;
+    let launches = verify_outcomes(
+        &signed,
+        &run,
+        &keys,
+        super::super::nonce_evidence::NonceTrust::Offline,
+        runtime,
+        &pins,
+    )?;
     let unchecked = vec![
         "physical_effects",
         "scenario_matrix",

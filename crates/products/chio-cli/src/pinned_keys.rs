@@ -136,27 +136,40 @@ pub(crate) fn schema_role_keys(
     extra: &[(&str, &PublicKey)],
     source: &str,
 ) -> Result<DisjointRoleKeys, String> {
-    let mut enrolled = std::collections::BTreeMap::new();
-    let mut enroll = |schema: &str, key: PublicKey| -> Result<(), String> {
-        let role = chio_core::crypto::registered_wrapper_schema_role(schema).ok_or_else(|| {
+    let role_of = |schema: &str| {
+        chio_core::crypto::registered_wrapper_schema_role(schema).ok_or_else(|| {
             format!("{source} names {schema}, which is not a registered signed schema")
-        })?;
-        match enrolled.insert(key.id(), (role, key)) {
-            Some((existing, _)) if existing != role => {
-                Err(format!("{source} enrolls one key for two roles"))
-            }
-            _ => Ok(()),
-        }
+        })
     };
+    let mut enrolled = Vec::new();
     for (schema, keys) in pins {
+        let role = role_of(schema)?;
         for text in keys {
             let key = PublicKey::from_text(text)
                 .map_err(|error| format!("{source} key for {schema} is invalid: {error}"))?;
-            enroll(schema, key)?;
+            enrolled.push((role, key));
         }
     }
     for (schema, key) in extra {
-        enroll(schema, (*key).clone())?;
+        enrolled.push((role_of(schema)?, (*key).clone()));
+    }
+    enroll_disjoint(enrolled, source)
+}
+
+/// The one enrollment step for pinned role keys: a key repeated under the
+/// same role counts once, and a key under two roles is refused.
+pub(crate) fn enroll_disjoint(
+    pins: impl IntoIterator<Item = (AuthorityRole, PublicKey)>,
+    source: &str,
+) -> Result<DisjointRoleKeys, String> {
+    let mut enrolled = std::collections::BTreeMap::new();
+    for (role, key) in pins {
+        match enrolled.insert(key.id(), (role, key)) {
+            Some((existing, _)) if existing != role => {
+                return Err(format!("{source} enrolls one key for two roles"));
+            }
+            _ => {}
+        }
     }
     DisjointRoleKeys::from_pins(enrolled.into_values())
         .map_err(|error| format!("{source} is invalid: {error}"))

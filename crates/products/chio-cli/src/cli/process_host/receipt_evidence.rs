@@ -89,6 +89,84 @@ pub(super) fn export(
         checkpoint,
         inclusion,
     };
-    evidence.verify(receipt, &host.evidence_keys()?, observed_at)?;
+    evidence.verify(receipt, &host.evidence_keys()?.roles, observed_at)?;
     Ok(evidence)
+}
+
+/// Refusal while offline verification cannot check execution nonce custody.
+/// KNOWN GAP: nonce verification needs the live kernel's authority snapshot
+/// until a verify-only Dispatch-role check exists (L7 queue).
+pub(super) const PROCESS_NONCE_EVIDENCE_OFFLINE_UNVERIFIABLE: &str =
+    "PROCESS_NONCE_EVIDENCE_OFFLINE_UNVERIFIABLE";
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct KernelKeysFile {
+    receipt: String,
+    capability: String,
+    #[serde(default)]
+    dispatch: Option<String>,
+    #[serde(default)]
+    checkpoint: Option<String>,
+    #[serde(default)]
+    swarm: Option<String>,
+}
+
+/// The kernel role keys process evidence verifies under: Receipt for
+/// receipts, Capability for capabilities and aggregate budgets, and when
+/// present Dispatch, Checkpoint (receipt-log checkpoints) and Swarm
+/// (authority bundles). A key under two roles is refused.
+pub(super) struct KernelEvidenceKeys {
+    pub receipt: PublicKey,
+    pub capability: PublicKey,
+    pub roles: chio_core::crypto::DisjointRoleKeys,
+}
+
+impl KernelEvidenceKeys {
+    pub(super) fn new(
+        receipt: PublicKey,
+        capability: PublicKey,
+        dispatch: Option<PublicKey>,
+        checkpoint: Option<PublicKey>,
+        swarm: Option<PublicKey>,
+        source: &str,
+    ) -> Result<Self, CliError> {
+        use chio_core::crypto::AuthorityRole;
+        let pins = [
+            Some((AuthorityRole::Receipt, receipt.clone())),
+            Some((AuthorityRole::Capability, capability.clone())),
+            dispatch.map(|key| (AuthorityRole::Dispatch, key)),
+            checkpoint.map(|key| (AuthorityRole::Checkpoint, key)),
+            swarm.map(|key| (AuthorityRole::Swarm, key)),
+        ];
+        let roles = crate::pinned_keys::enroll_disjoint(pins.into_iter().flatten(), source)
+            .map_err(error)?;
+        Ok(Self {
+            receipt,
+            capability,
+            roles,
+        })
+    }
+
+    /// Read the operator's role-keyed kernel keys file
+    /// (`{"receipt": "pk1..", "capability": "pk1..", "dispatch"?, "checkpoint"?, "swarm"?}`).
+    pub(super) fn load(path: &std::path::Path) -> Result<Self, CliError> {
+        const FLAG: &str = "--trusted-kernel-keys-file";
+        let text = crate::input::read_text_bounded(path, 64 * 1024)?;
+        let file: KernelKeysFile = serde_json::from_str(&text)
+            .map_err(|cause| error(format!("{FLAG} is invalid: {cause}")))?;
+        let key = |text: &str| {
+            PublicKey::from_text(text)
+                .map_err(|cause| error(format!("{FLAG} holds an invalid pk1 key: {cause}")))
+        };
+        let optional = |text: Option<&String>| text.map(|text| key(text)).transpose();
+        Self::new(
+            key(&file.receipt)?,
+            key(&file.capability)?,
+            optional(file.dispatch.as_ref())?,
+            optional(file.checkpoint.as_ref())?,
+            optional(file.swarm.as_ref())?,
+            FLAG,
+        )
+    }
 }
