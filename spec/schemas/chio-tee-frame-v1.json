@@ -134,8 +134,10 @@
     },
     "tenant_sig": {
       "type": "string",
-      "pattern": "^ed25519:[A-Za-z0-9+/=]{86,88}$",
-      "description": "Ed25519 signature over the canonical-JSON encoding of all other fields, base64-standard."
+      "minLength": 6175,
+      "maxLength": 6175,
+      "pattern": "^sig1\\.[A-Za-z0-9_-]*[AQgw]$",
+      "description": "ML-DSA-87 sig1. signature under the tenant's CaptureFrame key, over the signing wrapper of the canonical JSON of every other field."
     }
   },
   "allOf": [

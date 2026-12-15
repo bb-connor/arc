@@ -135,7 +135,7 @@
       "pattern": "^[0-9a-f]{64}$"
     },
     "signature": {
-      "$ref": "#/$defs/ed25519Signature"
+      "$ref": "#/$defs/signature"
     }
   },
   "$defs": {
@@ -162,7 +162,7 @@
       "type": "string",
       "pattern": "^[0-9a-f]{64}$"
     },
-    "ed25519Signature": {
+    "signature": {
       "type": "string",
       "minLength": 6175,
       "maxLength": 6175,
