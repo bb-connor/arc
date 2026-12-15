@@ -185,12 +185,12 @@ fn require_fresh_transition(
 }
 
 fn require_fresh_approval_creation(
-    outcome: crate::approval::ApprovalReservationCreateOutcome,
+    outcome: crate::approval::ApprovalReservationInsertOutcome,
     operation_id: &str,
     approval_set: &ApprovalSetReservationInput,
 ) -> Result<ApprovalReservation, KernelError> {
     match outcome {
-        crate::approval::ApprovalReservationCreateOutcome::Created(row)
+        crate::approval::ApprovalReservationInsertOutcome::Created(row)
             if row.operation_id() == operation_id
                 && row.approval_set() == approval_set
                 && row.state() == ReplayReservationState::Reserved =>
@@ -985,7 +985,7 @@ impl ChioKernel {
             active_response_internal("durable active-response approval store is not installed")
         })?;
         let outcome = store.reserve_approval_set(operation_id, approval_set);
-        match outcome.map(crate::approval::ApprovalReservationCreateOutcome::into_reservation) {
+        match outcome.map(crate::approval::ApprovalReservationInsertOutcome::into_reservation) {
             Ok(reservation)
                 if reservation.operation_id() == operation_id
                     && reservation.approval_set() == approval_set

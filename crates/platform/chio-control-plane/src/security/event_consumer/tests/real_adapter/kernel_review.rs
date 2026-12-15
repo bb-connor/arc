@@ -2,7 +2,7 @@
 use super::*;
 use chio_kernel::approval::{
     ApprovalDecision, ApprovalFilter, ApprovalRequest, ApprovalReservation,
-    ApprovalReservationCommitOutcome, ApprovalReservationCreateOutcome,
+    ApprovalReservationCommitOutcome, ApprovalReservationInsertOutcome,
     ApprovalSetReservationInput, ApprovalStoreError, ApprovalStoreProfile, ResolvedApproval,
 };
 use chio_kernel::security_admission_operation::{
@@ -113,7 +113,7 @@ impl ApprovalStore for ApprovalReadFault {
         &self,
         id: &str,
         set: &ApprovalSetReservationInput,
-    ) -> Result<ApprovalReservationCreateOutcome, ApprovalStoreError> {
+    ) -> Result<ApprovalReservationInsertOutcome, ApprovalStoreError> {
         if self.fail_reserve.swap(false, Ordering::AcqRel) {
             // Reconciliation reads remain healthy until the failing write.
             self.fail_readback.store(true, Ordering::Release);

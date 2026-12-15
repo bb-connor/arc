@@ -449,7 +449,7 @@ impl ApprovalStore for SubstitutedApprovalBinding {
         &self,
         id: &str,
         set: &ApprovalSetReservationInput,
-    ) -> Result<ApprovalReservationCreateOutcome, ApprovalStoreError> {
+    ) -> Result<ApprovalReservationInsertOutcome, ApprovalStoreError> {
         self.inner.reserve_approval_set(id, set)
     }
     fn get_approval_reservation(
