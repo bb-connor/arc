@@ -275,6 +275,8 @@ pub fn load_or_create_authority_keypair(path: &Path) -> Result<Keypair, CliError
 }
 
 mod pinned_key_file;
+#[cfg(test)]
+pub(crate) mod test_keys;
 pub(crate) use pinned_key_file::load_pinned_key_file;
 mod role_seed_source;
 pub mod server_transport;
