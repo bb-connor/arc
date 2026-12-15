@@ -9,8 +9,8 @@ use chio_core_types::capability::features::{
     CapabilityNegotiation, AGGREGATE_INVOCATION_BUDGET, CUMULATIVE_APPROVAL_BUDGET,
 };
 use chio_core_types::crypto::{
-    sign_wrapped_bytes, verify_wrapped_bytes, AuthorityRole, Keypair, PublicKey, RoleSigner,
-    Signer, SigningMessage, SigningOutcome,
+    sign_wrapped_bytes, verify_wrapped_bytes, AuthorityRole, DisjointRoleKeys, Keypair, PublicKey,
+    RoleSigner, Signer, SigningMessage, SigningOutcome,
 };
 use chio_federation::{
     trust_establishment::ConformanceEvidence, trust_establishment::ConformanceTier,
@@ -20,6 +20,42 @@ use chio_federation::{
     trust_establishment::DEFAULT_HANDSHAKE_MAX_SKEW_SECS,
     trust_establishment::FEDERATION_HANDSHAKE_SCHEMA,
 };
+
+/// `key` pinned under `role`.
+fn pins(role: AuthorityRole, key: PublicKey) -> DisjointRoleKeys {
+    DisjointRoleKeys::from_pins([(role, key)]).unwrap()
+}
+
+#[test]
+fn handshake_verifies_only_under_its_pinned_federation_identity() {
+    let signer = Keypair::generate();
+    let now: u64 = 1_800_000_000;
+    let envelope =
+        PeerHandshakeEnvelope::sign("kernel.org-b", "kernel.org-a", "nonce-pin", now, &signer)
+            .unwrap();
+    envelope
+        .verify(&pins(
+            AuthorityRole::FederationIdentity,
+            signer.public_key(),
+        ))
+        .unwrap();
+    let unresolved = || PeerHandshakeError::UnresolvedSigner {
+        role: AuthorityRole::FederationIdentity,
+    };
+    // Self-signed under a key nobody pinned.
+    assert_eq!(
+        envelope.verify(&pins(
+            AuthorityRole::FederationIdentity,
+            Keypair::generate().public_key()
+        )),
+        Err(unresolved())
+    );
+    // The same key pinned under another role.
+    assert_eq!(
+        envelope.verify(&pins(AuthorityRole::Capability, signer.public_key())),
+        Err(unresolved())
+    );
+}
 
 #[test]
 fn handshake_succeeds_and_pins_both_sides() {
@@ -208,14 +244,18 @@ fn valid_handshake_from_a_different_key_cannot_establish_a_pin() -> Result<(), P
     let exchange = KernelTrustExchange::new("kernel.org-a", Keypair::generate())
         .with_trusted_peer("kernel.org-b", Keypair::generate().public_key());
     let now = 1_800_000_000;
+    let foreign = Keypair::generate();
     let envelope = PeerHandshakeEnvelope::sign(
         "kernel.org-b",
         "kernel.org-a",
         "nonce-foreign",
         now,
-        &Keypair::generate(),
+        &foreign,
     )?;
-    envelope.verify_integrity_embedded_key()?;
+    envelope.verify(&pins(
+        AuthorityRole::FederationIdentity,
+        foreign.public_key(),
+    ))?;
     assert!(matches!(
         exchange.accept_envelope(&envelope, "kernel.org-b", now),
         Err(PeerHandshakeError::UnexpectedPeerKey { .. })
@@ -239,7 +279,9 @@ fn default_handshake_signs_capabilities_and_tier() {
     assert!(challenge.get("capabilities").is_some());
     assert_eq!(challenge["conformanceTier"], "bronze");
     assert!(challenge.get("ladderManifestRef").is_none());
-    envelope.verify_integrity_embedded_key().unwrap();
+    envelope
+        .verify(&pins(AuthorityRole::FederationIdentity, kp_b.public_key()))
+        .unwrap();
 }
 
 #[test]
@@ -254,8 +296,9 @@ fn ladder_manifest_ref_is_signed_and_pinned_when_requested() {
         expires_at_unix_ms: (now + 3_600) * 1000,
     };
 
+    let kp_b_key = kp_b.public_key();
     let exchange_a = KernelTrustExchange::new("kernel.org-a", kp_a)
-        .with_trusted_peer("kernel.org-b", kp_b.public_key());
+        .with_trusted_peer("kernel.org-b", kp_b_key.clone());
     let exchange_b =
         KernelTrustExchange::new("kernel.org-b", kp_b).with_ladder_manifest_ref(ladder_ref.clone());
 
@@ -266,7 +309,9 @@ fn ladder_manifest_ref_is_signed_and_pinned_when_requested() {
         envelope_b.challenge.ladder_manifest_ref.as_ref(),
         Some(&ladder_ref)
     );
-    envelope_b.verify_integrity_embedded_key().unwrap();
+    envelope_b
+        .verify(&pins(AuthorityRole::FederationIdentity, kp_b_key.clone()))
+        .unwrap();
 
     let peer_b = exchange_a
         .accept_envelope(&envelope_b, "kernel.org-b", now)
@@ -291,7 +336,9 @@ fn explicit_t1_capabilities_are_signed_when_requested() {
     let challenge = serde_json::to_value(&envelope.challenge).unwrap();
 
     assert!(challenge.get("capabilities").is_some());
-    envelope.verify_integrity_embedded_key().unwrap();
+    envelope
+        .verify(&pins(AuthorityRole::FederationIdentity, kp_b.public_key()))
+        .unwrap();
 }
 
 fn assert_feature_negotiation(

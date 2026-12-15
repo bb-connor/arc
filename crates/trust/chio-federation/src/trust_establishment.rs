@@ -41,8 +41,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use chio_core_types::canonical::CanonicalBytes;
 use chio_core_types::capability::features::CapabilityNegotiation;
 use chio_core_types::crypto::{
-    ensure_schema_role, sign_wrapped_bytes, verify_wrapped_bytes, AuthorityRole, Keypair,
-    PublicKey, RoleSigner, Signature, Signer,
+    ensure_schema_role, registered_wrapper_schema_role, sign_wrapped_bytes, verify_wrapped_bytes,
+    AuthorityRole, DisjointRoleKeys, Keypair, PublicKey, RoleKeyResolver, RoleSigner, Signature,
+    Signer,
 };
 use serde::{Deserialize, Serialize};
 
@@ -445,15 +446,16 @@ impl PeerHandshakeEnvelope {
         )
     }
 
-    /// Verify this envelope in isolation (signature valid for declared
-    /// public key; schema is the expected version). Callers still need to
-    /// confirm the envelope targets them and fits within the freshness
-    /// window: [`KernelTrustExchange::accept_envelope`] is the convenient
-    /// one-shot version that enforces all of that.
-    ///
-    /// Verifies integrity under the embedded key; the caller must bind that key
-    /// to a trusted source before acting on the result.
-    pub fn verify_integrity_embedded_key(&self) -> Result<(), PeerHandshakeError> {
+    /// Verify under the key `keys` pins for the FederationIdentity role
+    /// under the declared key's id, never the declared key itself. Refuses,
+    /// before any signature check: another schema or a schema with no role
+    /// row ([`PeerHandshakeError::UnsupportedSchema`]); a declared key id
+    /// `keys` does not resolve for that role
+    /// ([`PeerHandshakeError::UnresolvedSigner`]); a declared key other
+    /// than the pinned one ([`PeerHandshakeError::SignerKeyMismatch`]).
+    /// Then a signature that does not verify under the pinned key
+    /// ([`PeerHandshakeError::InvalidSignature`]).
+    pub fn verify(&self, keys: &dyn RoleKeyResolver) -> Result<(), PeerHandshakeError> {
         if self.challenge.schema != FEDERATION_HANDSHAKE_SCHEMA {
             return Err(PeerHandshakeError::UnsupportedSchema(
                 self.challenge.schema.clone(),
@@ -463,10 +465,18 @@ impl PeerHandshakeEnvelope {
             .capabilities
             .validate()
             .map_err(|e| PeerHandshakeError::CapabilityNegotiation(e.to_string()))?;
-        ensure_schema_role(&self.challenge.schema, AuthorityRole::FederationIdentity)
-            .map_err(|_| PeerHandshakeError::InvalidSignature)?;
+        let role =
+            registered_wrapper_schema_role(FEDERATION_HANDSHAKE_SCHEMA).ok_or_else(|| {
+                PeerHandshakeError::UnsupportedSchema(FEDERATION_HANDSHAKE_SCHEMA.to_string())
+            })?;
+        let pinned = keys
+            .resolve(role, &self.declared_public_key.id())
+            .ok_or(PeerHandshakeError::UnresolvedSigner { role })?;
+        if pinned != self.declared_public_key {
+            return Err(PeerHandshakeError::SignerKeyMismatch);
+        }
         if verify_wrapped_bytes(
-            &self.declared_public_key,
+            &pinned,
             FEDERATION_HANDSHAKE_SCHEMA,
             &self.challenge.signing_body()?,
             &self.signature,
@@ -494,6 +504,12 @@ pub enum PeerHandshakeError {
 
     #[error("remote handshake signature is invalid")]
     InvalidSignature,
+
+    #[error("handshake signer is not pinned for the {role:?} role")]
+    UnresolvedSigner { role: AuthorityRole },
+
+    #[error("handshake declared key differs from the pinned key")]
+    SignerKeyMismatch,
 
     #[error("capability negotiation failed closed: {0}")]
     CapabilityNegotiation(String),
@@ -759,7 +775,8 @@ impl KernelTrustExchange {
     }
 
     /// Accept an envelope received from `expected_remote_kernel_id` at
-    /// local clock `now`. Verifies the signature, the addressee, the
+    /// local clock `now`. Verifies the signature under the pinned peer key,
+    /// the addressee, the
     /// claimed remote kernel ID, the clock skew, and the expected remote
     /// public key; on success, pins the remote public key as a fresh
     /// [`FederationPeer`].
@@ -785,7 +802,31 @@ impl KernelTrustExchange {
         now: u64,
         quorum_policy: &QuorumPolicy,
     ) -> Result<FederationPeer, PeerHandshakeError> {
-        envelope.verify_integrity_embedded_key()?;
+        let pinned_peer = self.store.get(expected_remote_kernel_id)?;
+        let expected_public_key = self
+            .trusted_peers
+            .get(expected_remote_kernel_id)
+            .cloned()
+            .or_else(|| pinned_peer.as_ref().map(|peer| peer.public_key.clone()))
+            .ok_or_else(|| {
+                PeerHandshakeError::MissingTrustAnchor(expected_remote_kernel_id.to_string())
+            })?;
+        if envelope.declared_public_key != expected_public_key {
+            return Err(PeerHandshakeError::UnexpectedPeerKey {
+                kernel_id: expected_remote_kernel_id.to_string(),
+                expected: expected_public_key.to_text(),
+                actual: envelope.declared_public_key.to_text(),
+            });
+        }
+
+        // The envelope verifies only under the key pinned for this peer
+        // (configured trust anchor or established pin), never its own.
+        let pins =
+            DisjointRoleKeys::from_pins([(AuthorityRole::FederationIdentity, expected_public_key)])
+                .map_err(|_| PeerHandshakeError::UnresolvedSigner {
+                    role: AuthorityRole::FederationIdentity,
+                })?;
+        envelope.verify(&pins)?;
 
         if envelope.challenge.remote_kernel_id != self.local_kernel_id {
             return Err(PeerHandshakeError::AddressMismatch {
@@ -808,23 +849,6 @@ impl KernelTrustExchange {
                 envelope: envelope_ts,
                 local: now,
                 skew,
-            });
-        }
-
-        let pinned_peer = self.store.get(expected_remote_kernel_id)?;
-        let expected_public_key = self
-            .trusted_peers
-            .get(expected_remote_kernel_id)
-            .cloned()
-            .or_else(|| pinned_peer.as_ref().map(|peer| peer.public_key.clone()))
-            .ok_or_else(|| {
-                PeerHandshakeError::MissingTrustAnchor(expected_remote_kernel_id.to_string())
-            })?;
-        if envelope.declared_public_key != expected_public_key {
-            return Err(PeerHandshakeError::UnexpectedPeerKey {
-                kernel_id: expected_remote_kernel_id.to_string(),
-                expected: expected_public_key.to_text(),
-                actual: envelope.declared_public_key.to_text(),
             });
         }
 
