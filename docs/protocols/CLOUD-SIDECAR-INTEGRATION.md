@@ -113,8 +113,18 @@ spec:
             - "--listen"
             - "0.0.0.0:9090"
             - "--allow-ephemeral-receipts"
-            - "--authority-seed-file"
-            - "/etc/chio/seed/authority.seed"
+            - "--kernel-receipt-seed-file"
+            - "/etc/chio/seed/receipt/receipt.seed"
+            - "--kernel-receipt-key"
+            - "KERNEL_RECEIPT_KEY"
+            - "--kernel-dispatch-seed-file"
+            - "/etc/chio/seed/dispatch/dispatch.seed"
+            - "--kernel-dispatch-key"
+            - "KERNEL_DISPATCH_KEY"
+            - "--kernel-capability-seed-file"
+            - "/etc/chio/seed/capability/capability.seed"
+            - "--kernel-capability-key"
+            - "KERNEL_CAPABILITY_KEY"
           startupProbe:
             httpGet:
               path: /chio/health
@@ -209,8 +219,18 @@ spec:
         "0.0.0.0:9090",
         "--receipt-store",
         "/var/lib/chio/receipts.db",
-        "--authority-seed-file",
-        "/etc/chio/seed/authority.seed"
+        "--kernel-receipt-seed-file",
+        "/etc/chio/seed/receipt/receipt.seed",
+        "--kernel-receipt-key",
+        "KERNEL_RECEIPT_KEY",
+        "--kernel-dispatch-seed-file",
+        "/etc/chio/seed/dispatch/dispatch.seed",
+        "--kernel-dispatch-key",
+        "KERNEL_DISPATCH_KEY",
+        "--kernel-capability-seed-file",
+        "/etc/chio/seed/capability/capability.seed",
+        "--kernel-capability-key",
+        "KERNEL_CAPABILITY_KEY"
       ],
       "healthCheck": {
         "command": ["CMD-SHELL", "curl -f http://localhost:9090/chio/health || exit 1"],
@@ -257,8 +277,18 @@ const sidecar = taskDef.addContainer("chio-sidecar", {
     "0.0.0.0:9090",
     "--receipt-store",
     "/var/lib/chio/receipts.db",
-    "--authority-seed-file",
-    "/etc/chio/seed/authority.seed",
+    "--kernel-receipt-seed-file",
+    "/etc/chio/seed/receipt/receipt.seed",
+    "--kernel-receipt-key",
+    "KERNEL_RECEIPT_KEY",
+    "--kernel-dispatch-seed-file",
+    "/etc/chio/seed/dispatch/dispatch.seed",
+    "--kernel-dispatch-key",
+    "KERNEL_DISPATCH_KEY",
+    "--kernel-capability-seed-file",
+    "/etc/chio/seed/capability/capability.seed",
+    "--kernel-capability-key",
+    "KERNEL_CAPABILITY_KEY",
   ],
   healthCheck: {
     command: ["CMD-SHELL", "curl -f http://localhost:9090/chio/health || exit 1"],
@@ -329,8 +359,18 @@ resource containerApp 'Microsoft.App/containerApps@2023-05-01' = {
             '--listen'
             '0.0.0.0:9090'
             '--allow-ephemeral-receipts'
-            '--authority-seed-file'
-            '/etc/chio/seed/authority.seed'
+            '--kernel-receipt-seed-file'
+            '/etc/chio/seed/receipt.seed'
+            '--kernel-receipt-key'
+            chioKernelReceiptKey
+            '--kernel-dispatch-seed-file'
+            '/etc/chio/seed/dispatch.seed'
+            '--kernel-dispatch-key'
+            chioKernelDispatchKey
+            '--kernel-capability-seed-file'
+            '/etc/chio/seed/capability.seed'
+            '--kernel-capability-key'
+            chioKernelCapabilityKey
           ]
         }
       ]
@@ -381,7 +421,8 @@ seed from flags:
 | `--listen <addr>` | Bind address for the kernel ingress | Defaults to `127.0.0.1:9090`; the manifests bind `0.0.0.0:9090` |
 | `--spec <path>` | OpenAPI document the kernel derives its route and scope table from | The operator-provided spec, not the upstream |
 | `--receipt-store <path>` | Path to the durable SQLite audit log | Backed by the `chio_store_sqlite` backend; place it on a per-instance local disk with a single writer (see section 7) |
-| `--authority-seed-file <path>` | Path to the signing seed used to sign receipts | Delivered as a mounted secret file |
+| `--kernel-<role>-seed-file <path>` | The kernel's Receipt, Dispatch and Capability role seed files (`chio key generate --role <role>`) | One platform secret per role, each mounted as a file |
+| `--kernel-<role>-key <pk1>` | The key the operator enrolled for each role seed | Startup refuses a missing file or a different key |
 
 The receipt store is a local SQLite database (the `chio_store_sqlite` backend).
 Point `--receipt-store` at a path on a per-instance disk with a single writer so

@@ -585,7 +585,7 @@ def verify_bundle(chio, artifact, trusted_pins):
             key.write_text(pin["kernel_public_key"])
             outcome = folder / "outcomes.json"
             write(outcome, case["outcomes"])
-            args = ["--trusted-kernel-pubkey", key, "--runtime-id", pin["runtime_id"]]
+            args = ["--trusted-receipt-key", key, "--runtime-id", pin["runtime_id"]]
             for server, public_key in sorted(pin["policy_signers"].items()):
                 args.extend(
                     ["--trusted-launch-policy-signer", server + "=" + public_key]
@@ -659,7 +659,7 @@ def verify_bundle(chio, artifact, trusted_pins):
                         "receipt",
                         "verify-process-response",
                         *command,
-                        "--trusted-kernel-pubkey",
+                        "--trusted-receipt-key",
                         key,
                     )
                     require(

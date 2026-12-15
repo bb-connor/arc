@@ -24,7 +24,7 @@ use chio_kernel_core::evidence_verify::build_evidence_transparency_claims;
 use chio_store_sqlite::SqliteReceiptStore;
 
 use crate::policy::load_policy;
-use crate::{load_or_create_authority_keypair, CliError};
+use crate::CliError;
 
 mod authorities;
 pub use authorities::EvidenceExportAuthorities;
@@ -417,7 +417,8 @@ pub fn cmd_evidence_federation_policy_create(
     args: EvidenceFederationPolicyCreateArgs<'_>,
 ) -> Result<(), CliError> {
     let clock_now = unix_now()?;
-    let keypair = load_or_create_authority_keypair(args.signing_seed_file)?;
+    let signer = crate::load_schema_role_signer(args.signing_seed_file, FEDERATION_POLICY_SCHEMA)?;
+    let signer_public_key = chio_core::crypto::Signer::public_key(&signer)?;
     let created_at = clock_now;
     if created_at > args.expires_at {
         return Err(CliError::attest_error(
@@ -450,7 +451,7 @@ pub fn cmd_evidence_federation_policy_create(
         schema: FEDERATION_POLICY_SCHEMA.to_string(),
         issuer: args.issuer.to_string(),
         partner: args.partner.to_string(),
-        signer_public_key: keypair.public_key(),
+        signer_public_key: signer_public_key.clone(),
         created_at,
         expires_at: args.expires_at,
         query: EvidenceExportQuery {
@@ -464,11 +465,16 @@ pub fn cmd_evidence_federation_policy_create(
         require_proofs: args.require_proofs,
         purpose: args.purpose.map(ToOwned::to_owned),
     };
-    let signature = keypair.sign_wrapped(
+    let (outcome, _) = chio_core::crypto::sign_wrapped_for_identity(
+        &signer,
+        &signer_public_key,
         FEDERATION_POLICY_SCHEMA,
-        &chio_core::CanonicalBytes::from_serializable(&body)?,
+        &body,
     )?;
-    let policy = FederationPolicyDocument { body, signature };
+    let policy = FederationPolicyDocument {
+        body,
+        signature: outcome.signature,
+    };
     verify_federation_policy(&policy)?;
     fs::write(args.output, serde_json::to_vec_pretty(&policy)?)?;
 
@@ -589,7 +595,9 @@ pub struct HttpReceiptProjection {
 }
 
 impl HttpReceiptProjection {
-    pub fn from_trust(trust: &VerifierTrust) -> Result<Self, chio_bundle_verify::BundleVerifyError> {
+    pub fn from_trust(
+        trust: &VerifierTrust,
+    ) -> Result<Self, chio_bundle_verify::BundleVerifyError> {
         Ok(Self {
             keys: chio_bundle_verify::PinnedKernels::from_trust(trust)?,
         })

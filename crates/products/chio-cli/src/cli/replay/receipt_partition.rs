@@ -135,7 +135,7 @@ impl ReplayPartition {
     ///
     /// Format: `replay:<run_id>:<frame_id>`. The frame id is the
     /// `event_id` of the source NDJSON frame (typed
-    /// `chio_tee_frame::Frame::event_id`). Empty frame ids fail closed
+    /// `chio_tee_frame::UnverifiedFrame::event_id`). Empty frame ids fail closed
     /// to avoid shipping degenerate `replay:<run>:` ids that could
     /// collide with future schemas.
     pub fn replay_receipt_id(&self, frame_id: &str) -> Result<String, PartitionError> {

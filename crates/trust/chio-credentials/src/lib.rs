@@ -21,6 +21,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::str::FromStr;
 
+use chio_core::ppm::Ppm;
 use chio_core::{
     canonical_json_bytes,
     crypto::{AuthorityRole, KeyId, KeySet, RoleKeyResolver, RoleSigner, Signer},
@@ -28,7 +29,6 @@ use chio_core::{
     sha256_hex, ChioPortableClaimCatalog, ChioPortableIdentityBinding, PublicKey, Signature,
 };
 use chio_did::{DidChio, DidError};
-use chio_core::ppm::Ppm;
 use chio_reputation::{LocalReputationScorecard, MetricValue};
 use chrono::{DateTime, SecondsFormat, TimeZone, Utc};
 use serde::{Deserialize, Serialize};
@@ -40,10 +40,11 @@ const CHIO_CREDENTIAL_CONTEXT_V1: &str = "https://chio.world/credentials/v1";
 const VC_TYPE: &str = "VerifiableCredential";
 const REPUTATION_ATTESTATION_TYPE: &str = "ChioReputationAttestation";
 const PASSPORT_SCHEMA: &str = "chio.agent-passport.v1";
-const PASSPORT_VERIFIER_POLICY_SCHEMA: &str = "chio.passport-verifier-policy.v1";
+pub const PASSPORT_VERIFIER_POLICY_SCHEMA: &str = "chio.passport-verifier-policy.v1";
 const PASSPORT_PRESENTATION_CHALLENGE_SCHEMA: &str =
     "chio.agent-passport-presentation-challenge.v1";
-const PASSPORT_PRESENTATION_RESPONSE_SCHEMA: &str = "chio.agent-passport-presentation-response.v1";
+pub const PASSPORT_PRESENTATION_RESPONSE_SCHEMA: &str =
+    "chio.agent-passport-presentation-response.v1";
 const REPUTATION_CREDENTIAL_SCHEMA: &str = "chio.reputation-credential.v1";
 /// The proof type of every native Chio credential and presentation proof. It
 /// names no algorithm and no year: the suite is fixed.

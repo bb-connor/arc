@@ -56,35 +56,20 @@ pub(crate) fn build_underwriting_policy_input_query(
 }
 
 pub(crate) fn cmd_trust_underwriting_input_export(
-    report_trust: ReportReceiptTrust,
     args: UnderwritingPolicyInputArgs<'_>,
     backend: SignedQueryBackend<'_>,
 ) -> Result<(), CliError> {
+    let Some(url) = backend.query.control_url else {
+        return Err(crate::local_export_requires_trust_service(
+            "underwriting input export",
+        ));
+    };
     let query = build_underwriting_policy_input_query(&args);
 
-    let input = if let Some(url) = backend.query.control_url {
+    let input = {
         let token = require_control_token(backend.query.control_token)?;
         trust_control::service_runtime::client::build_client(url, token)?
             .underwriting_policy_input(&query)?
-    } else {
-        let receipt_db_path = backend.query.receipt_db_path.ok_or_else(|| {
-            CliError::cli_other_error(
-                "underwriting input export requires --receipt-db <path> when --control-url is not set"
-                    .to_string(),
-            )
-        })?;
-        let receipt_trust = report_trust.local()?;
-        let receipt_store =
-            chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path, receipt_trust.clone())?;
-        trust_control::build_signed_underwriting_policy_input(
-            &receipt_store,
-            backend.budget_db_path,
-            backend.authority_seed_path,
-            backend.authority_db_path,
-            backend.certification_registry_file,
-            &query,
-            receipt_trust,
-        )?
     };
 
     if backend.query.json_output {
@@ -316,43 +301,23 @@ pub(crate) fn load_underwriting_decision_policy(
 }
 
 pub(crate) fn cmd_trust_underwriting_decision_issue(
-    report_trust: ReportReceiptTrust,
     args: UnderwritingDecisionIssueArgs<'_>,
     backend: SignedQueryBackend<'_>,
 ) -> Result<(), CliError> {
+    let Some(url) = backend.query.control_url else {
+        return Err(crate::local_export_requires_trust_service(
+            "underwriting decision issuance",
+        ));
+    };
     let request = trust_control::UnderwritingDecisionIssueRequest {
         query: build_underwriting_policy_input_query(&args.input),
         supersedes_decision_id: args.supersedes_decision_id.map(ToOwned::to_owned),
     };
 
-    let decision = if let Some(url) = backend.query.control_url {
+    let decision = {
         let token = require_control_token(backend.query.control_token)?;
         trust_control::service_runtime::client::build_client(url, token)?
             .issue_underwriting_decision(&request)?
-    } else {
-        let receipt_db_path = backend.query.receipt_db_path.ok_or_else(|| {
-            CliError::cli_other_error(
-                "underwriting decision issuance requires --receipt-db <path> when --control-url is not set"
-                    .to_string(),
-            )
-        })?;
-        let receipt_trust = report_trust.local()?;
-        let receipt_store =
-            chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path, receipt_trust.clone())?;
-        crate::trust_commands_cli::provision_local_issuance_authority(
-            backend.authority_seed_path,
-            backend.authority_db_path,
-        )?;
-        trust_control::issue_signed_underwriting_decision(
-            &receipt_store,
-            backend.budget_db_path,
-            backend.authority_seed_path,
-            backend.authority_db_path,
-            backend.certification_registry_file,
-            &request.query,
-            request.supersedes_decision_id.as_deref(),
-            receipt_trust,
-        )?
     };
 
     if backend.query.json_output {

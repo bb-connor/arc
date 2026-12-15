@@ -1,6 +1,4 @@
 use super::*;
-use chio_control_plane::{load_role_seed, SeedBinding};
-use chio_core::AuthorityRole;
 use chio_kernel::ReceiptReadContext;
 use subtle::ConstantTimeEq;
 
@@ -215,35 +213,18 @@ async fn handle_admin_rotate_authority(
         };
     }
 
-    if let Some(path) = state.factory.config.authority_db_path.as_deref() {
-        return match chio_store_sqlite::SqliteCapabilityAuthority::open(path)
-            .and_then(|authority| authority.rotate())
-        {
-            Ok(status) => Json(json!({
-                "configured": true,
-                "backend": "sqlite",
-                "rotated": true,
-                "publicKey": status.public_key.to_text(),
-                "generation": status.generation,
-                "rotatedAt": status.rotated_at,
-                "appliesToFutureSessionsOnly": true,
-                "trustedPublicKeys": status.trusted_public_keys.into_iter().map(|key| key.to_text()).collect::<Vec<_>>(),
-            }))
-            .into_response(),
-            Err(error) => admin_backend_failure(error),
-        };
-    }
-
-    seed_rotation_refusal(state.factory.config.authority_seed_path.is_some())
+    // The local issuer is the kernel's Capability role key. It rotates only
+    // through the key log.
+    seed_rotation_refusal(state.factory.config.kernel_capability_key.is_some())
 }
 
 // A configured seed can only rotate through the key log. The refusal
 // requires no access to the seed or even to its path.
 fn seed_rotation_refusal(configured: bool) -> Response {
     let message = if configured {
-        "seed-file authority rotates through the key log: chio key rotate"
+        "the kernel's Capability role key rotates through the key log: chio key rotate"
     } else {
-        "remote authority admin requires --authority-seed-file or --authority-db"
+        "remote authority admin requires --kernel-capability-key"
     };
     plain_http_error(StatusCode::CONFLICT, message)
 }
@@ -910,22 +891,9 @@ fn load_authority_status(state: &RemoteAppState) -> Result<Value, Response> {
         }));
     }
 
-    if let Some(path) = state.factory.config.authority_db_path.as_deref() {
-        let status = chio_store_sqlite::SqliteCapabilityAuthority::open(path)
-            .and_then(|authority| authority.status())
-            .map_err(admin_backend_failure)?;
-        return Ok(json!({
-            "configured": true,
-            "backend": "sqlite",
-            "publicKey": status.public_key.to_text(),
-            "generation": status.generation,
-            "rotatedAt": status.rotated_at,
-            "appliesToFutureSessionsOnly": true,
-            "trustedPublicKeys": status.trusted_public_keys.into_iter().map(|key| key.to_text()).collect::<Vec<_>>(),
-        }));
-    }
-
-    let Some(path) = state.factory.config.authority_seed_path.as_deref() else {
+    // The local issuer is the kernel's Capability role key, loaded from its
+    // enrolled role seed file at startup.
+    let Some(public_key) = state.factory.config.kernel_capability_key.as_ref() else {
         return Ok(json!({
             "configured": false,
             "backend": Value::Null,
@@ -933,14 +901,10 @@ fn load_authority_status(state: &RemoteAppState) -> Result<Value, Response> {
             "appliesToFutureSessionsOnly": true,
         }));
     };
-
-    let public_key = load_role_seed(path, SeedBinding::Role(AuthorityRole::Capability))
-        .map_err(admin_backend_failure)?
-        .public_key()
-        .to_text();
+    let public_key = public_key.to_text();
     Ok(json!({
         "configured": true,
-        "backend": "seed_file",
+        "backend": "role_seed_file",
         "publicKey": &public_key,
         "appliesToFutureSessionsOnly": true,
         "trustedPublicKeys": [public_key],

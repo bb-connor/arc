@@ -365,7 +365,7 @@ pub(crate) fn verify_file(
     runtime: &str,
     policy_pins: &[String],
 ) -> Result<(), CliError> {
-    let key = crate::load_trusted_kernel_pubkey(key).map_err(error)?;
+    let key = crate::load_trusted_receipt_key(key).map_err(error)?;
     let signed = crate::receipt_verify::verify_original_receipt(&text(path)?, &key)?;
     let run: Outcomes = serde_json::from_value(signed.action.parameters.clone()).map_err(error)?;
     let pins = native::pins(policy_pins)?;

@@ -220,15 +220,8 @@ fn test_liability_provider_registry_issue_list_and_resolve_surfaces() {
         ])
         .output()
         .expect("run liability provider issue CLI");
-    assert!(
-        cli_issue_output.status.success(),
-        "liability provider issue CLI failed\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&cli_issue_output.stdout),
-        String::from_utf8_lossy(&cli_issue_output.stderr)
-    );
-    let cli_issued: SignedLiabilityProvider =
-        serde_json::from_slice(&cli_issue_output.stdout).expect("parse liability provider CLI");
-    assert_eq!(cli_issued.body.report.provider_id, "carrier-beta");
+
+    assert_local_export_refused(&cli_issue_output);
 
     let cli_resolve_output = Command::new(env!("CARGO_BIN_EXE_chio"))
         .current_dir(workspace_root())

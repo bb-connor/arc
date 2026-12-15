@@ -1,40 +1,27 @@
 #[path = "proof/artifacts.rs"]
 mod artifacts;
-#[path = "proof/escrow_ledger.rs"]
-mod escrow_ledger;
 #[path = "proof/room.rs"]
 mod room;
 #[path = "proof/transaction_error.rs"]
 mod transaction_error;
 use super::*;
 use artifacts::*;
-use chio_errors::_generated::error_codes::TRANSACTION_TRANSPARENCY_PREVIEW_NOT_ALLOWED;
-use escrow_ledger::load_commerce_escrow_ledger_bytes;
 use std::collections::{BTreeMap, BTreeSet};
 use transaction_error::{
     artifact_digest_mismatch, artifact_schema_invalid, claim_rejected, graph_not_closed,
-    is_transparency_preview_not_allowed_code, map_commerce_proof_error,
-    map_crypto_context_proof_error, map_disclosure_lineage_proof_error, map_proof_error,
-    map_public_settlement_proof_error, map_runtime_proof_error,
-    map_selective_disclosure_proof_error, map_swarm_proof_error, proof_verify_exit_code,
-    required_claim_missing, runtime_proof_rejected, verifier_feature_unsupported,
+    map_disclosure_lineage_proof_error, map_proof_error,
+    map_public_settlement_proof_error, map_runtime_proof_error, map_swarm_proof_error,
+    proof_verify_exit_code, required_claim_missing, runtime_proof_rejected,
+    verifier_feature_unsupported,
 };
 
 #[path = "proof/env.rs"]
 mod proof_env;
 use proof_env::{
-    agent_web_replay_store_from_env_if_configured, agent_web_verifier_trust_from_env,
     claim_set_bytes_advertise_verified_claim, claim_set_bytes_advertise_verified_prefix,
-    cognition_market_proof_trust_from_env,
-    commerce_trusted_event_authority_receipt_kernel_keys_from_env,
-    commerce_trusted_payment_signer_keys_from_env, commerce_trusted_provider_keys_from_env,
-    disclosure_lineage_verifier_trust_from_env, enterprise_trusted_approval_signer_keys_from_env,
-    enterprise_trusted_receipt_kernel_keys_from_env,
-    enterprise_trusted_risk_comptroller_signer_keys_from_env,
-    public_settlement_verifier_trust_from_env, runtime_trust_from_env,
+    cognition_market_proof_trust_from_env, public_settlement_verifier_trust_from_env,
     swarm_trusted_witness_keys_for_bundle, transaction_trusted_checkpoint_keys_from_env,
-    transaction_trusted_root_keys_from_env, trust_market_trusted_authority_keys_from_env,
-    AgentWebReplayMode,
+    transaction_trusted_root_keys_from_env,
 };
 
 const REQUIRED_RUNTIME_AUTHORITY_CLAIMS: [&str; 6] = [
@@ -62,7 +49,6 @@ const CLAIM_PREFIX_COMMERCE: &str = "claim.commerce.";
 const CLAIM_PREFIX_TRANSACTION: &str = "claim.transaction.";
 const CLAIM_PREFIX_MARKET: &str = "claim.market.";
 const CLAIM_PREFIX_FINDING: &str = "claim.finding.";
-const CLAIM_DISCLOSURE_CRYPTO_CONTEXT_BOUND: &str = "claim.disclosure.crypto_context_bound";
 const STANDALONE_TRANSACTION_VERIFIED_CLAIMS: [&str; 6] = [
     "claim.transaction.passport_root_verified",
     "claim.transaction.evidence_graph_digest_bound",
@@ -86,9 +72,61 @@ const VERIFIER_CLAIM_PREFIXES: [&str; 12] = [
     CLAIM_PREFIX_FINDING,
 ];
 
+/// Removed claim families, each with the refusal a policy that requires
+/// it gets: refused, never passed by skipping its only check. The
+/// runtime-security family went with its verifier (#2054); the D2 families
+/// had no production signer. `claim.market.` was proved only through
+/// trust-market context.
+const RETIRED_CLAIM_FAMILIES: &[(&str, RetiredClaimFamily)] = &[
+    (CLAIM_PREFIX_RUNTIME, RETIRED_RUNTIME_SECURITY),
+    (CLAIM_PREFIX_TRUST_MARKET, RETIRED_TRUST_MARKET),
+    (CLAIM_PREFIX_MARKET, RETIRED_TRUST_MARKET),
+    (CLAIM_PREFIX_COMMERCE, RETIRED_COMMERCE_ORDER),
+    (CLAIM_PREFIX_ENTERPRISE, RETIRED_ENTERPRISE_EXPORT),
+    (CLAIM_PREFIX_AGENT_WEB, RETIRED_AGENT_WEB),
+    (CLAIM_PREFIX_RISK, RETIRED_RISK),
+];
+
+/// A removed claim family: its registered refusal code and message.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct RetiredClaimFamily {
+    code: &'static chio_errors::ErrorCodeSpec,
+    message: &'static str,
+}
+
+impl RetiredClaimFamily {
+    fn refusal(self) -> CliError {
+        CliError::registry_error(self.code, self.message)
+    }
+}
+
+const RETIRED_RUNTIME_SECURITY: RetiredClaimFamily = RetiredClaimFamily {
+    code: &chio_errors::_generated::error_codes::TRANSACTION_RUNTIME_SECURITY_CLAIMS_REMOVED,
+    message: "proof verify: runtime-security claims are no longer verifiable",
+};
+const RETIRED_TRUST_MARKET: RetiredClaimFamily = RetiredClaimFamily {
+    code: &chio_errors::_generated::error_codes::TRANSACTION_TRUST_MARKET_CLAIMS_REMOVED,
+    message: "proof verify: trust-market claims are no longer verifiable",
+};
+const RETIRED_COMMERCE_ORDER: RetiredClaimFamily = RetiredClaimFamily {
+    code: &chio_errors::_generated::error_codes::TRANSACTION_COMMERCE_ORDER_CLAIMS_REMOVED,
+    message: "proof verify: commerce-order claims are no longer verifiable",
+};
+const RETIRED_ENTERPRISE_EXPORT: RetiredClaimFamily = RetiredClaimFamily {
+    code: &chio_errors::_generated::error_codes::TRANSACTION_ENTERPRISE_EXPORT_CLAIMS_REMOVED,
+    message: "proof verify: enterprise-export claims are no longer verifiable",
+};
+const RETIRED_AGENT_WEB: RetiredClaimFamily = RetiredClaimFamily {
+    code: &chio_errors::_generated::error_codes::TRANSACTION_AGENT_WEB_CLAIMS_REMOVED,
+    message: "proof verify: agent-web claims are no longer verifiable",
+};
+const RETIRED_RISK: RetiredClaimFamily = RetiredClaimFamily {
+    code: &chio_errors::_generated::error_codes::TRANSACTION_RISK_CLAIMS_REMOVED,
+    message: "proof verify: risk claims are no longer verifiable",
+};
+
 #[derive(Clone, Copy)]
 enum LocalProofFamilyRoute {
-    Commerce,
     DisclosureLineage,
     Swarm,
     PublicSettlement,
@@ -101,11 +139,6 @@ struct LocalProofFamilySpec {
 }
 
 const LOCAL_PROOF_FAMILY_SPECS: &[LocalProofFamilySpec] = &[
-    LocalProofFamilySpec {
-        prefix: CLAIM_PREFIX_COMMERCE,
-        label: "commerce",
-        route: LocalProofFamilyRoute::Commerce,
-    },
     LocalProofFamilySpec {
         prefix: CLAIM_PREFIX_DISCLOSURE,
         label: "disclosure lineage",
@@ -174,36 +207,15 @@ fn strip_negative_failure_context(mut code: &str) -> &str {
         "invalid disclosure lineage artifact: ",
         "proof-room.source-verifier.failed: ",
         "proof-room.passport.invalid: ",
-        "invalid agent web interop artifact: ",
-        "invalid Agent Web interop artifact: ",
         "invalid public settlement artifact: ",
-        "invalid enterprise export artifact: ",
-        "invalid trust market artifact: ",
         "invalid runtime security artifact: ",
         "runtime security claim failed: ",
         "invalid evidence graph artifact: ",
         "minimal governed action evidence invalid: ",
-        "commerce payment failed: ",
-        "commerce mandate failed: ",
-        "commerce event log failed: ",
-        "commerce replay failed: ",
-        "commerce recovery failed: ",
-        "commerce fraud failed: ",
         "swarm authority invalid: ",
         "public settlement proof invalid: ",
         "invalid settlement: ",
         "invalid proof: ",
-        "agent web interop invalid: ",
-        "agent web claim failed: ",
-        "Agent Web claim failed: ",
-        "enterprise export invalid: ",
-        "enterprise export claim failed: ",
-        "risk comptroller claim failed: ",
-        "trust market context invalid: ",
-        "trust market claim failed: ",
-        "trust-market claim failed: ",
-        "Trust market claim failed: ",
-        "Trust Market claim failed: ",
     ] {
         if let Some(stripped) = code.strip_prefix(prefix) {
             code = stripped.trim();
@@ -248,6 +260,8 @@ fn slug_negative_failure_code(code: &str) -> String {
 mod archive;
 #[path = "proof/assemble.rs"]
 mod assemble;
+#[path = "proof/bundle_signers.rs"]
+mod bundle_signers;
 #[path = "proof/collect.rs"]
 mod collect;
 #[path = "proof/doctor.rs"]
@@ -258,8 +272,6 @@ mod explain;
 mod export;
 #[path = "proof/fixture.rs"]
 mod fixture;
-#[path = "proof/risk.rs"]
-mod risk;
 #[path = "proof/serve.rs"]
 mod serve;
 
@@ -271,22 +283,33 @@ pub(crate) fn dispatch_proof(command: ProofCommands, json_output: bool) -> Resul
             passport_id,
             issued_at,
             out,
+            bundle_issuer_seed_file,
         } => assemble::assemble_transaction_passport(
             &artifact_dir,
             &verifier_policy,
             &passport_id,
             &issued_at,
             &out,
+            &bundle_signers::load_issuer_seed_file(&bundle_issuer_seed_file)?,
             json_output,
         ),
         ProofCommands::Collect {
             kind,
             artifact_dir,
             out,
-        } => collect::collect_proof_bundle(kind, &artifact_dir, &out, json_output),
+            bundle_issuer_seed_file,
+            bundle_dsse_seed_file,
+        } => {
+            let seed_files = bundle_signers::ProofBundleSeedFiles {
+                issuer: &bundle_issuer_seed_file,
+                dsse: &bundle_dsse_seed_file,
+            };
+            let signers = bundle_signers::ProofBundleSigners::from_seed_files(&seed_files)?;
+            collect::collect_proof_bundle(kind, &artifact_dir, &out, &signers, json_output)
+        }
         ProofCommands::Verify { path, out, require } => {
             match verify_transaction_passport(&path, out.as_deref(), &require) {
-                Ok(()) => Ok(()),
+                Ok(outcome) => exit_proof_verify_outcome(outcome),
                 Err(error) => exit_proof_verify_error(error, json_output),
             }
         }
@@ -303,7 +326,18 @@ pub(crate) fn dispatch_proof(command: ProofCommands, json_output: bool) -> Resul
             bundle,
             out,
             redact,
-        } => export::export_proof_bundle(&bundle, &out, redact, json_output),
+            bundle_issuer_seed_file,
+            bundle_dsse_seed_file,
+        } => export::export_proof_bundle(
+            &bundle,
+            &out,
+            redact,
+            export::ExportSeedFiles {
+                issuer: bundle_issuer_seed_file.as_deref(),
+                dsse: bundle_dsse_seed_file.as_deref(),
+            },
+            json_output,
+        ),
         ProofCommands::Doctor { scenario, root } => {
             let scenario = scenario.unwrap_or(ProofDoctorScenario::SingleCallAuthority);
             doctor::run_proof_doctor(scenario, root.as_deref(), json_output)
@@ -311,21 +345,25 @@ pub(crate) fn dispatch_proof(command: ProofCommands, json_output: bool) -> Resul
     }
 }
 
-pub(crate) fn dispatch_commerce(
-    command: CommerceCommands,
-    json_output: bool,
-) -> Result<(), CliError> {
-    match command {
-        CommerceCommands::Verify { path, out } => {
-            match verify_transaction_passport_with_label(
-                &path,
-                out.as_deref(),
-                &[ProofVerifyRequirement::Commerce],
-                Some(("claim.commerce.", "chio commerce verify")),
-            ) {
-                Ok(()) => Ok(()),
-                Err(error) => exit_proof_verify_error(error, json_output),
-            }
+/// How `chio proof verify` succeeded.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ProofVerifyOutcome {
+    /// Every family was verified.
+    Verified,
+    /// Every family passed, and at least one was a structural check only.
+    StructuralCheckOnly,
+}
+
+/// Exit status of a passing run whose report includes a structural check
+/// only. It is never 0, so no caller reads a structural check as verified.
+const PROOF_VERIFY_EXIT_STRUCTURAL_CHECK_ONLY: i32 = 3;
+
+fn exit_proof_verify_outcome(outcome: ProofVerifyOutcome) -> Result<(), CliError> {
+    match outcome {
+        ProofVerifyOutcome::Verified => Ok(()),
+        ProofVerifyOutcome::StructuralCheckOnly => {
+            std::io::stdout().flush()?;
+            std::process::exit(PROOF_VERIFY_EXIT_STRUCTURAL_CHECK_ONLY)
         }
     }
 }
@@ -437,7 +475,7 @@ fn verify_transaction_passport(
     path: &Path,
     out: Option<&Path>,
     requirements: &[ProofVerifyRequirement],
-) -> Result<(), CliError> {
+) -> Result<ProofVerifyOutcome, CliError> {
     verify_transaction_passport_with_label(path, out, requirements, None)
 }
 
@@ -446,7 +484,7 @@ fn verify_transaction_passport_with_label(
     out: Option<&Path>,
     requirements: &[ProofVerifyRequirement],
     report_label: Option<(&str, &str)>,
-) -> Result<(), CliError> {
+) -> Result<ProofVerifyOutcome, CliError> {
     let archive_root = archive::extract_proof_archive(path)?;
     let input_path = match archive_root.as_ref() {
         Some(archive_root) => archive_root.path(),
@@ -475,7 +513,11 @@ fn verify_transaction_passport_with_label(
     let mut stdout = std::io::stdout();
     serde_json::to_writer(&mut stdout, &report)?;
     stdout.write_all(b"\n")?;
-    Ok(())
+    if report.get("verdict").and_then(serde_json::Value::as_str) == Some(STRUCTURAL_CHECK_VERDICT) {
+        Ok(ProofVerifyOutcome::StructuralCheckOnly)
+    } else {
+        Ok(ProofVerifyOutcome::Verified)
+    }
 }
 
 fn relabel_report_claim_verifier(
@@ -596,9 +638,6 @@ fn enforce_proof_verify_requirements(
 ) -> Result<(), CliError> {
     for requirement in requirements {
         match requirement {
-            ProofVerifyRequirement::Commerce => {
-                ensure_verified_claim_family(report, requirement.as_str(), CLAIM_PREFIX_COMMERCE)?;
-            }
             ProofVerifyRequirement::Delegation => {
                 ensure_delegation_claims_verified(report)?;
             }
@@ -614,19 +653,6 @@ fn enforce_proof_verify_requirements(
                     CLAIM_PREFIX_DISCLOSURE,
                 )?;
             }
-            ProofVerifyRequirement::Enterprise => {
-                ensure_verified_claim_family(
-                    report,
-                    requirement.as_str(),
-                    CLAIM_PREFIX_ENTERPRISE,
-                )?;
-            }
-            ProofVerifyRequirement::ExternalEnvelope => {
-                ensure_verified_claim_family(report, requirement.as_str(), CLAIM_PREFIX_AGENT_WEB)?;
-            }
-            ProofVerifyRequirement::Risk => {
-                ensure_verified_claim_family(report, requirement.as_str(), CLAIM_PREFIX_RISK)?;
-            }
             ProofVerifyRequirement::Runtime => {
                 ensure_runtime_authority_claims_verified(report)?;
             }
@@ -638,13 +664,6 @@ fn enforce_proof_verify_requirements(
                     report,
                     requirement.as_str(),
                     CLAIM_PREFIX_PUBLIC_SETTLEMENT,
-                )?;
-            }
-            ProofVerifyRequirement::TrustMarket => {
-                ensure_verified_claim_family(
-                    report,
-                    requirement.as_str(),
-                    CLAIM_PREFIX_TRUST_MARKET,
                 )?;
             }
         }
@@ -670,16 +689,7 @@ fn ensure_verified_claim_family(
     label: &str,
     claim_prefix: &str,
 ) -> Result<(), CliError> {
-    let verified = verified_claims_array(report)
-        .map(|claims| {
-            claims.iter().any(|claim| {
-                claim
-                    .as_str()
-                    .is_some_and(|claim| claim.starts_with(claim_prefix))
-            })
-        })
-        .unwrap_or(false);
-    if verified {
+    if checked_claims(report).any(|claim| claim.starts_with(claim_prefix)) {
         Ok(())
     } else {
         Err(required_claim_missing(format!(
@@ -762,6 +772,19 @@ fn verified_claims_array(report: &serde_json::Value) -> Option<&Vec<serde_json::
         .and_then(serde_json::Value::as_array)
 }
 
+use chio_proof_room::structural_check::{self, STRUCTURAL_CHECK_VERDICT};
+
+/// The claims a report checked, verified or structurally checked. A required
+/// claim met only structurally leaves the overall verdict at
+/// [`STRUCTURAL_CHECK_VERDICT`].
+fn checked_claims(report: &serde_json::Value) -> impl Iterator<Item = &str> {
+    verified_claims_array(report)
+        .into_iter()
+        .flatten()
+        .filter_map(serde_json::Value::as_str)
+        .chain(structural_check::structurally_checked_claims(report))
+}
+
 fn verify_proof_room_bundle_if_present(input_path: &Path) -> Result<(), CliError> {
     let Some(manifest_path) = proof_room_bundle_manifest_path_for_input(input_path) else {
         return Ok(());
@@ -770,85 +793,6 @@ fn verify_proof_room_bundle_if_present(input_path: &Path) -> Result<(), CliError
 }
 
 pub(super) fn verify_transaction_passport_file(path: &Path) -> Result<serde_json::Value, CliError> {
-    verify_transaction_passport_file_with_mode(path, TransactionPassportVerificationMode::ReadOnly)
-}
-
-#[cfg(test)]
-pub(super) fn verify_transaction_passport_file_and_consume_agent_web_replays(
-    path: &Path,
-    expected_read_only_report: &serde_json::Value,
-) -> Result<serde_json::Value, CliError> {
-    verify_transaction_passport_file_with_mode(
-        path,
-        TransactionPassportVerificationMode::ConsumeAgentWebReplays {
-            expected_read_only_report,
-            replay_reservation_id: None,
-        },
-    )
-}
-
-pub(super) fn verify_transaction_passport_file_and_reserve_agent_web_replays(
-    path: &Path,
-    expected_read_only_report: &serde_json::Value,
-    replay_reservation_id: &str,
-) -> Result<serde_json::Value, CliError> {
-    verify_transaction_passport_file_with_mode(
-        path,
-        TransactionPassportVerificationMode::ConsumeAgentWebReplays {
-            expected_read_only_report,
-            replay_reservation_id: Some(replay_reservation_id),
-        },
-    )
-}
-
-#[derive(Clone, Copy)]
-enum TransactionPassportVerificationMode<'a> {
-    ReadOnly,
-    ConsumeAgentWebReplays {
-        expected_read_only_report: &'a serde_json::Value,
-        replay_reservation_id: Option<&'a str>,
-    },
-}
-
-impl TransactionPassportVerificationMode<'_> {
-    fn agent_web_replay_mode(self) -> AgentWebReplayMode {
-        match self {
-            Self::ReadOnly => AgentWebReplayMode::ReadOnly,
-            Self::ConsumeAgentWebReplays { .. } => AgentWebReplayMode::Consume,
-        }
-    }
-}
-
-struct DeferredAgentWebReplayReservation {
-    bundle: chio_control_plane::agent_web::AgentWebInteropBundle,
-    trust: chio_control_plane::agent_web::AgentWebVerifierTrust,
-    read_only_report: chio_control_plane::agent_web::AgentWebInteropReport,
-}
-
-#[cfg(test)]
-static FAIL_BEFORE_ROOT_CLAIM_SET_VERIFICATION_ONCE: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
-
-#[cfg(test)]
-fn fail_before_root_claim_set_verification_once() {
-    FAIL_BEFORE_ROOT_CLAIM_SET_VERIFICATION_ONCE.store(true, std::sync::atomic::Ordering::SeqCst);
-}
-
-fn enforce_pre_root_claim_set_test_hook() -> Result<(), CliError> {
-    #[cfg(test)]
-    if FAIL_BEFORE_ROOT_CLAIM_SET_VERIFICATION_ONCE.swap(false, std::sync::atomic::Ordering::SeqCst)
-    {
-        return Err(CliError::cli_other_error(
-            "injected failure before root claim set verification",
-        ));
-    }
-    Ok(())
-}
-
-fn verify_transaction_passport_file_with_mode(
-    path: &Path,
-    verification_mode: TransactionPassportVerificationMode<'_>,
-) -> Result<serde_json::Value, CliError> {
     let passport_bytes = crate::input::read(path)?;
     let passport: chio_control_plane::transaction_passport::TransactionPassport =
         crate::input::json(&passport_bytes)?;
@@ -894,76 +838,16 @@ fn verify_transaction_passport_file_with_mode(
     .map_err(map_proof_error)?;
 
     let claim_requirements = verifier_policy_claim_requirements(&verifier_policy_bytes)?;
-    if let Err(error) =
-        chio_control_plane::transaction_passport::validate_transaction_evidence_graph(
-            &evidence_graph_bytes,
-        )
-    {
-        if claim_requirements.requires(CLAIM_PREFIX_RUNTIME)
-            && is_advisory_authority_edge_proof_error(&error)
-        {
-            match verify_runtime_security_family_report(
-                &passport,
-                bundle_dir,
-                &evidence_graph_bytes,
-                &verifier_policy_bytes,
-            ) {
-                Ok(_) => return Err(map_proof_error(error)),
-                Err(runtime_error) => return Err(runtime_error),
-            }
-        }
-        return Err(map_proof_error(error));
+    if let Some(retired) = claim_requirements.retired_family() {
+        return Err(retired.refusal());
     }
-    let risk_route = risk::risk_route(
+    chio_control_plane::transaction_passport::validate_transaction_evidence_graph(
         &evidence_graph_bytes,
-        claim_requirements.requires(CLAIM_PREFIX_RISK),
-    )?;
-    let settlement_requires_trust_market_context = if claim_requirements.requires_claim(
-        chio_web3::settlement_proof::CLAIM_PUBLIC_SETTLEMENT_TRUST_MARKET_REFS_BOUND,
-    ) {
-        load_public_settlement_proof_bundle_from_graph(bundle_dir, &evidence_graph_bytes)?
-            .has_trust_market_refs()
-    } else {
-        false
-    };
+    )
+    .map_err(map_proof_error)?;
     let disclosure_evidence_present =
         evidence_graph_contains_disclosure_artifacts(&evidence_graph_bytes)?;
     let mut family_reports = Vec::new();
-    let mut deferred_agent_web_replay_reservation = None;
-    let mut expected_public_settlement_trust_market_context = None;
-    let mut expected_commerce_trust_market_context = None;
-    if claim_requirements.requires(CLAIM_PREFIX_TRUST_MARKET)
-        || risk_route.through_trust_market
-        || settlement_requires_trust_market_context
-    {
-        let trust_market_evidence_graph_bytes = scoped_evidence_graph_bytes(
-            &evidence_graph_bytes,
-            is_trust_market_evidence_graph_node,
-        )?;
-        let artifacts =
-            load_trust_market_artifacts_from_graph(bundle_dir, &trust_market_evidence_graph_bytes)?;
-        let trust_market_passport =
-            passport_for_evidence_graph(&passport, &trust_market_evidence_graph_bytes);
-        let trusted_market_authority_keys = trust_market_trusted_authority_keys_from_env()?;
-        let report = chio_control_plane::trust_market::verify_trust_market_context(
-            &chio_control_plane::trust_market::TrustMarketBundle {
-                passport: trust_market_passport,
-                evidence_graph_bytes: trust_market_evidence_graph_bytes,
-                root_evidence_graph_bytes: Some(evidence_graph_bytes.clone()),
-                verifier_policy_bytes: verifier_policy_bytes.clone(),
-                artifacts,
-                trusted_passport_signer_keys: trusted_transaction_root_keys.clone(),
-                trusted_market_authority_keys,
-            },
-        )
-        .map_err(map_proof_error)?;
-        expected_public_settlement_trust_market_context =
-            Some(public_settlement_trust_market_context_from_trust_market_report(&report));
-        expected_commerce_trust_market_context = Some(
-            commerce_trust_market_context_from_trust_market_report(&report),
-        );
-        push_family_report(&mut family_reports, report)?;
-    }
     for spec in LOCAL_PROOF_FAMILY_SPECS {
         let evidence_presence_required =
             matches!(spec.route, LocalProofFamilyRoute::DisclosureLineage)
@@ -976,94 +860,8 @@ fn verify_transaction_passport_file_with_mode(
                 bundle_dir,
                 &evidence_graph_bytes,
                 spec,
-                expected_public_settlement_trust_market_context.as_ref(),
-                expected_commerce_trust_market_context.as_ref(),
             )?;
         }
-    }
-    if risk_route.standalone {
-        family_reports.push(risk::verify_standalone_risk_claim(
-            &passport,
-            bundle_dir,
-            &evidence_graph_bytes,
-            &claim_requirements,
-            &passport_report_path,
-        )?);
-    }
-    if claim_requirements.requires(CLAIM_PREFIX_AGENT_WEB) {
-        let replay_reservation_id = match verification_mode {
-            TransactionPassportVerificationMode::ConsumeAgentWebReplays {
-                replay_reservation_id,
-                ..
-            } => replay_reservation_id,
-            TransactionPassportVerificationMode::ReadOnly => None,
-        };
-        let agent_web_trust = agent_web_verifier_trust_from_env(
-            verification_mode.agent_web_replay_mode(),
-            replay_reservation_id,
-        )?
-        .with_trusted_passport_signer_keys(trusted_transaction_root_keys.clone());
-        let artifacts = load_agent_web_artifacts_from_graph(bundle_dir, &evidence_graph_bytes)?;
-        let agent_web_evidence_graph_bytes =
-            scoped_evidence_graph_bytes(&evidence_graph_bytes, is_agent_web_evidence_graph_node)?;
-        let agent_web_passport =
-            passport_for_evidence_graph(&passport, &agent_web_evidence_graph_bytes);
-        let agent_web_bundle = chio_control_plane::agent_web::AgentWebInteropBundle {
-            passport: agent_web_passport,
-            evidence_graph_bytes: agent_web_evidence_graph_bytes,
-            root_evidence_graph_bytes: Some(evidence_graph_bytes.clone()),
-            verifier_policy_bytes: verifier_policy_bytes.clone(),
-            artifacts,
-        };
-        let report = chio_control_plane::agent_web::verify_agent_web_interop_with_trust(
-            &agent_web_bundle,
-            &agent_web_trust,
-        )
-        .map_err(map_proof_error)?;
-        push_family_report(&mut family_reports, &report)?;
-        if matches!(
-            verification_mode,
-            TransactionPassportVerificationMode::ConsumeAgentWebReplays { .. }
-        ) {
-            deferred_agent_web_replay_reservation = Some(DeferredAgentWebReplayReservation {
-                bundle: agent_web_bundle,
-                trust: agent_web_trust,
-                read_only_report: report,
-            });
-        }
-    }
-    if claim_requirements.requires(CLAIM_PREFIX_ENTERPRISE) || risk_route.through_enterprise {
-        let enterprise_evidence_graph_bytes =
-            scoped_evidence_graph_bytes(&evidence_graph_bytes, is_enterprise_evidence_graph_node)?;
-        let artifacts =
-            load_enterprise_artifacts_from_graph(bundle_dir, &enterprise_evidence_graph_bytes)?;
-        let enterprise_passport =
-            passport_for_evidence_graph(&passport, &enterprise_evidence_graph_bytes);
-        let report = chio_control_plane::enterprise_export::verify_enterprise_export(
-            &chio_control_plane::enterprise_export::EnterpriseExportBundle {
-                passport: enterprise_passport,
-                evidence_graph_bytes: enterprise_evidence_graph_bytes,
-                root_evidence_graph_bytes: Some(evidence_graph_bytes.clone()),
-                verifier_policy_bytes: verifier_policy_bytes.clone(),
-                artifacts,
-                trusted_passport_signer_keys: trusted_transaction_root_keys.clone(),
-                trusted_receipt_kernel_keys: enterprise_trusted_receipt_kernel_keys_from_env()?,
-                trusted_approval_signer_keys: enterprise_trusted_approval_signer_keys_from_env()?,
-                trusted_risk_comptroller_signer_keys:
-                    enterprise_trusted_risk_comptroller_signer_keys_from_env()?,
-            },
-        )
-        .map_err(map_proof_error)?;
-        push_family_report(&mut family_reports, report)?;
-    }
-    if claim_requirements.requires(CLAIM_PREFIX_RUNTIME) {
-        let report = verify_runtime_security_family_report(
-            &passport,
-            bundle_dir,
-            &evidence_graph_bytes,
-            &verifier_policy_bytes,
-        )?;
-        push_family_report(&mut family_reports, report)?;
     }
     let finding_claim_set_path =
         resolve_bundle_artifact_path(bundle_dir, &passport.claim_set_path)?;
@@ -1117,7 +915,6 @@ fn verify_transaction_passport_file_with_mode(
         )
         .map_err(map_proof_error)?;
     }
-    ensure_integrated_commerce_settlement_order_binding(&family_reports)?;
     let transparency_state = chio_control_plane::transaction_passport::
         transaction_evidence_graph_transparency_state_with_anchors(
             &evidence_graph_bytes,
@@ -1153,27 +950,26 @@ fn verify_transaction_passport_file_with_mode(
     }?;
     attach_runtime_proof_parity_report(bundle_dir, &evidence_graph_bytes, &mut report)?;
     ensure_policy_required_claims_verified(&claim_requirements, &report)?;
-
-    if let TransactionPassportVerificationMode::ConsumeAgentWebReplays {
-        expected_read_only_report,
-        ..
-    } = verification_mode
-    {
-        if &report != expected_read_only_report {
-            return Err(CliError::cli_other_error(
-                "proof collect: consuming verification snapshot does not match the read-only verifier report",
-            ));
-        }
-        if let Some(reservation) = deferred_agent_web_replay_reservation {
-            chio_control_plane::agent_web::verify_agent_web_interop_with_trust_and_consume_replays_if_report_matches(
-                &reservation.bundle,
-                &reservation.trust,
-                &reservation.read_only_report,
-            )
-            .map_err(map_proof_error)?;
-        }
-    }
     Ok(report)
+}
+#[cfg(test)]
+static FAIL_BEFORE_ROOT_CLAIM_SET_VERIFICATION_ONCE: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(test)]
+fn fail_before_root_claim_set_verification_once() {
+    FAIL_BEFORE_ROOT_CLAIM_SET_VERIFICATION_ONCE.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+fn enforce_pre_root_claim_set_test_hook() -> Result<(), CliError> {
+    #[cfg(test)]
+    if FAIL_BEFORE_ROOT_CLAIM_SET_VERIFICATION_ONCE.swap(false, std::sync::atomic::Ordering::SeqCst)
+    {
+        return Err(CliError::cli_other_error(
+            "injected failure before root claim set verification",
+        ));
+    }
+    Ok(())
 }
 
 fn evidence_graph_contains_disclosure_artifacts(
@@ -1208,40 +1004,22 @@ fn push_local_proof_family_report(
     bundle_dir: &Path,
     evidence_graph_bytes: &[u8],
     spec: &LocalProofFamilySpec,
-    expected_public_settlement_trust_market_context: Option<
-        &chio_web3::settlement_proof::PublicSettlementTrustMarketContext,
-    >,
-    expected_commerce_trust_market_context: Option<
-        &chio_commerce_order::CommerceVerifiedTrustMarketContext,
-    >,
 ) -> Result<(), CliError> {
     match spec.route {
-        LocalProofFamilyRoute::Commerce => {
-            let bundle = load_commerce_order_bundle_from_graph(
-                bundle_dir,
-                evidence_graph_bytes,
-                &commerce_trusted_event_authority_receipt_kernel_keys_from_env()?,
-                &commerce_trusted_payment_signer_keys_from_env()?,
-                &commerce_trusted_provider_keys_from_env()?,
-                expected_commerce_trust_market_context,
-            )?;
-            let report = chio_commerce_order::verify_commerce_order(&bundle)
-                .map_err(map_commerce_proof_error)?;
-            ensure_graph_bound_commerce_order_passport(bundle_dir, evidence_graph_bytes, &report)?;
-            push_checked_local_family_report(family_reports, claim_requirements, spec, report)
-        }
         LocalProofFamilyRoute::DisclosureLineage => {
-            let bundle = load_disclosure_lineage_bundle_from_graph(
-                bundle_dir,
-                evidence_graph_bytes,
-                claim_requirements.requires_claim(CLAIM_DISCLOSURE_CRYPTO_CONTEXT_BOUND),
-            )?;
-            let trust = disclosure_lineage_verifier_trust_from_env()?;
-            let report = chio_selective_disclosure::verify_disclosure_lineage_bundle_with_trust(
-                &bundle, &trust,
-            )
-            .map_err(map_disclosure_lineage_proof_error)?;
-            push_checked_local_family_report(family_reports, claim_requirements, spec, report)
+            // w2-trust.md:236: the lineage and its crypto context report are
+            // unsigned and the BBS proof layer is deleted, so this is a
+            // structural check, never a cryptographic verification.
+            let bundle =
+                load_disclosure_lineage_bundle_from_graph(bundle_dir, evidence_graph_bytes)?;
+            let report = chio_selective_disclosure::verify_disclosure_lineage_bundle(&bundle)
+                .map_err(map_disclosure_lineage_proof_error)?;
+            let mut report = serde_json::to_value(report).map_err(CliError::from)?;
+            ensure_required_claims_verified(claim_requirements, &report, spec.prefix, spec.label)?;
+            structural_check::label_structural_check(&mut report)
+                .map_err(|error| artifact_schema_invalid(format!("proof verify: {error}")))?;
+            family_reports.push(report);
+            Ok(())
         }
         LocalProofFamilyRoute::Swarm => {
             let bundle = load_swarm_authority_bundle_from_graph(bundle_dir, evidence_graph_bytes)?;
@@ -1254,126 +1032,24 @@ fn push_local_proof_family_report(
         LocalProofFamilyRoute::PublicSettlement => {
             let proof_bundle =
                 load_public_settlement_proof_bundle_from_graph(bundle_dir, evidence_graph_bytes)?;
-            let mut trust = public_settlement_verifier_trust_from_env(&proof_bundle)?;
-            trust.expected_trust_market_context =
-                expected_public_settlement_trust_market_context.cloned();
+            // No verified trust-market context exists: a bundle carrying
+            // trust-market refs is refused by the settlement verifier.
+            let (trust, role_keys) = public_settlement_verifier_trust_from_env(&proof_bundle)?;
             if proof_bundle.transaction_passport_id != passport.id {
                 return Err(claim_rejected(format!(
                     "proof verify: public settlement proof bundle passport mismatch: expected {}, got {}",
                     passport.id, proof_bundle.transaction_passport_id
                 )));
             }
-            let report =
-                chio_web3::settlement_proof::verify_public_settlement_proof(&proof_bundle, &trust)
-                    .map_err(map_public_settlement_proof_error)?;
+            let report = chio_web3::settlement_proof::verify_public_settlement_proof(
+                &proof_bundle,
+                &trust,
+                &role_keys,
+            )
+            .map_err(map_public_settlement_proof_error)?;
             push_checked_local_family_report(family_reports, claim_requirements, spec, report)
         }
     }
-}
-
-fn ensure_graph_bound_commerce_order_passport(
-    bundle_dir: &Path,
-    evidence_graph_bytes: &[u8],
-    report: &chio_commerce_order::CommerceOrderPassportReport,
-) -> Result<(), CliError> {
-    let graph = parse_graph_artifact_paths(evidence_graph_bytes)?;
-    let order_passport_bytes = load_required_graph_bytes_artifact(
-        bundle_dir,
-        &graph.nodes,
-        "commerce-order-passport",
-        chio_commerce_order::COMMERCE_ORDER_PASSPORT_SCHEMA_ID,
-        "commerce order passport",
-    )?;
-    let graph_bound_passport: chio_commerce_order::CommerceOrderPassportReport =
-        crate::input::json(&order_passport_bytes).map_err(CliError::from)?;
-    if &graph_bound_passport != report {
-        return Err(claim_rejected(
-            "proof verify: commerce order passport artifact mismatch".to_string(),
-        ));
-    }
-    Ok(())
-}
-
-fn public_settlement_trust_market_context_from_trust_market_report(
-    report: &chio_control_plane::trust_market::TrustMarketVerifierReport,
-) -> chio_web3::settlement_proof::PublicSettlementTrustMarketContext {
-    chio_web3::settlement_proof::PublicSettlementTrustMarketContext {
-        collateral_position_ref: report.trust_market_sections.collateral_position_ref.clone(),
-        guarantee_decision_ref: report.trust_market_sections.guarantee_decision_ref.clone(),
-        sla_remedy_ref: report.trust_market_sections.sla_remedy_ref.clone(),
-        slash_authority_ref: report.trust_market_sections.slash_authority_ref.clone(),
-    }
-}
-
-fn commerce_trust_market_context_from_trust_market_report(
-    report: &chio_control_plane::trust_market::TrustMarketVerifierReport,
-) -> chio_commerce_order::CommerceVerifiedTrustMarketContext {
-    chio_commerce_order::CommerceVerifiedTrustMarketContext {
-        provider_discovery_snapshot_ref: report
-            .trust_market_sections
-            .provider_discovery_snapshot_ref
-            .clone(),
-        provider_selection_report_ref: report
-            .trust_market_sections
-            .provider_selection_report_ref
-            .clone(),
-        trust_scorecard_ref: report.trust_market_sections.trust_scorecard_ref.clone(),
-        reputation_import_ref: report.trust_market_sections.reputation_import_ref.clone(),
-        sla_commitment_ref: report.trust_market_sections.sla_commitment_ref.clone(),
-        risk_comptroller_report_ref: report
-            .trust_market_sections
-            .risk_comptroller_report_ref
-            .clone(),
-        collateral_position_ref: report.trust_market_sections.collateral_position_ref.clone(),
-        guarantee_decision_ref: report.trust_market_sections.guarantee_decision_ref.clone(),
-        adjudication_jurisdiction_ref: report
-            .trust_market_sections
-            .adjudication_jurisdiction_ref
-            .clone(),
-        selected_provider_subject: report
-            .trust_market_sections
-            .selected_provider_subject
-            .clone(),
-    }
-}
-
-fn ensure_integrated_commerce_settlement_order_binding(
-    family_reports: &[serde_json::Value],
-) -> Result<(), CliError> {
-    let commerce_order_ids = family_report_field_values(
-        family_reports,
-        chio_commerce_order::COMMERCE_ORDER_PASSPORT_SCHEMA_ID,
-        "order_id",
-    );
-    let settlement_order_ids = family_report_field_values(
-        family_reports,
-        chio_web3::settlement_proof::CHIO_PUBLIC_SETTLEMENT_VERIFIER_REPORT_SCHEMA,
-        "commerce_order_id",
-    );
-    for commerce_order_id in &commerce_order_ids {
-        for settlement_order_id in &settlement_order_ids {
-            if commerce_order_id != settlement_order_id {
-                return Err(claim_rejected(format!(
-                    "proof verify: public settlement commerce order mismatch: commerce report order_id {}, settlement report commerce_order_id {}",
-                    commerce_order_id, settlement_order_id
-                )));
-            }
-        }
-    }
-    Ok(())
-}
-
-fn family_report_field_values(
-    family_reports: &[serde_json::Value],
-    schema: &str,
-    field: &str,
-) -> BTreeSet<String> {
-    family_reports
-        .iter()
-        .filter(|report| report.get("schema").and_then(serde_json::Value::as_str) == Some(schema))
-        .filter_map(|report| report.get(field).and_then(serde_json::Value::as_str))
-        .map(ToOwned::to_owned)
-        .collect()
 }
 
 fn push_checked_local_family_report<T: serde::Serialize>(
@@ -1434,14 +1110,24 @@ fn merge_family_verifier_reports(
             }
         }
     }
-    let claim_results = verified_claim_results(&verified_claims);
+    let mut structurally_checked_claims = Vec::new();
+    for report in &family_reports {
+        for claim in structural_check::structurally_checked_claims(report) {
+            if seen_claims.insert(claim.to_string()) {
+                structurally_checked_claims.push(claim.to_string());
+            }
+        }
+    }
+    let mut claim_results = verified_claim_results(&verified_claims);
+    claim_results.extend(structurally_checked_claims.iter().map(|claim_id| {
+        structural_check::structurally_checked_claim_result(
+            claim_id,
+            proof_verify_checker_for_claim(claim_id),
+        )
+    }));
     let checker_provenance = verified_claim_checker_provenance(&verified_claims);
-    let all_families_verified = family_reports.iter().all(family_report_is_verified);
-    let (verdict, accepted, state) = if all_families_verified {
-        ("verified", true, "verified")
-    } else {
-        ("rejected", false, "rejected")
-    };
+    let (verdict, accepted, state) =
+        structural_check::merged_verdict(&family_reports, !structurally_checked_claims.is_empty());
 
     serde_json::json!({
         "schema": "chio.transaction.verifier-report.v1",
@@ -1460,24 +1146,11 @@ fn merge_family_verifier_reports(
         "verifier_policy_path": passport.verifier_policy_path.clone(),
         "transparencyState": transparency_state,
         "verified_claims": verified_claims,
+        structural_check::STRUCTURALLY_CHECKED_CLAIMS: structurally_checked_claims,
         "claimResults": claim_results,
         "family_reports": family_reports,
         "checker_provenance": checker_provenance,
     })
-}
-
-fn family_report_is_verified(report: &serde_json::Value) -> bool {
-    let verdict_verified =
-        report.get("verdict").and_then(serde_json::Value::as_str) == Some("verified");
-    let accepted_ok = match report.get("accepted") {
-        Some(value) => value.as_bool() == Some(true),
-        None => true,
-    };
-    let state_ok = match report.get("state") {
-        Some(value) => value.as_str() == Some("verified"),
-        None => true,
-    };
-    verdict_verified && accepted_ok && state_ok
 }
 
 fn verified_claim_results(verified_claims: &[String]) -> Vec<serde_json::Value> {
@@ -1506,24 +1179,12 @@ fn verified_claim_checker_provenance(verified_claims: &[String]) -> Vec<serde_js
 }
 
 fn proof_verify_checker_for_claim(claim_id: &str) -> &'static str {
-    if claim_id.starts_with("claim.agent_web.") {
-        "chio proof verify --require external-envelope"
-    } else if claim_id.starts_with("claim.commerce.") {
-        "chio proof verify --require commerce"
-    } else if claim_id.starts_with("claim.disclosure.") {
+    if claim_id.starts_with("claim.disclosure.") {
         "chio proof verify --require disclosure"
-    } else if claim_id.starts_with("claim.enterprise.") {
-        "chio proof verify --require enterprise"
     } else if claim_id.starts_with("claim.public_settlement.") {
         "chio proof verify --require settlement"
-    } else if claim_id.starts_with("claim.risk.") {
-        "chio proof verify --require risk"
-    } else if claim_id.starts_with("claim.runtime.") {
-        "chio proof verify --require runtime"
     } else if claim_id.starts_with("claim.swarm.") {
         "chio proof verify --require delegation"
-    } else if claim_id.starts_with("claim.trust_market.") {
-        "chio proof verify --require trust-market"
     } else if claim_id.starts_with("claim.finding.") {
         "chio proof verify (cognition-market)"
     } else {
@@ -1884,6 +1545,22 @@ impl VerifierPolicyClaimRequirements {
             .iter()
             .any(|claim| claim.as_str() == Some(claim_ref))
     }
+
+    /// The refusal for a removed family this policy needs: a claim of a
+    /// retired family or the public settlement trust-market claim.
+    fn retired_family(&self) -> Option<RetiredClaimFamily> {
+        for (prefix, retired) in RETIRED_CLAIM_FAMILIES {
+            if self.requires(prefix) {
+                return Some(*retired);
+            }
+        }
+        if self.requires_claim(
+            chio_web3::settlement_proof::CLAIM_PUBLIC_SETTLEMENT_TRUST_MARKET_REFS_BOUND,
+        ) {
+            return Some(RETIRED_TRUST_MARKET);
+        }
+        None
+    }
 }
 
 fn verifier_policy_claim_requirements(
@@ -1934,272 +1611,6 @@ struct GraphArtifactNode {
     sha256: Option<String>,
     #[serde(default)]
     schema: Option<String>,
-}
-
-#[derive(serde::Deserialize)]
-struct CommerceMandateProtocolPayloadRefs {
-    protocol_projections: Vec<CommerceMandateProtocolPayloadRef>,
-}
-
-#[derive(serde::Deserialize)]
-struct CommerceMandateProtocolPayloadRef {
-    protocol: String,
-    purpose: String,
-    payload_path: String,
-}
-
-fn load_commerce_mandate_protocol_payloads(
-    bundle_dir: &Path,
-    budget: &mut crate::input::collection::Budget,
-    nodes: &[GraphArtifactNode],
-    mandate_ledger_bytes: &[u8],
-) -> Result<Vec<chio_commerce_order::CommerceMandateProtocolPayload>, CliError> {
-    let refs: CommerceMandateProtocolPayloadRefs =
-        crate::input::json(mandate_ledger_bytes).map_err(CliError::from)?;
-    if refs.protocol_projections.len() > crate::input::collection::MAX_ENTRIES {
-        return Err(artifact_schema_invalid(
-            "commerce projection entry limit exceeded",
-        ));
-    }
-    let mut payloads = Vec::new();
-    for projection in refs.protocol_projections {
-        let payload_bytes = load_required_graph_bytes_artifact_by_path(
-            bundle_dir,
-            budget,
-            nodes,
-            &projection.payload_path,
-            chio_commerce_order::COMMERCE_PROTOCOL_PAYLOAD_SCHEMA_ID,
-            "commerce mandate protocol payload",
-        )?;
-        payloads.push(chio_commerce_order::CommerceMandateProtocolPayload {
-            protocol: projection.protocol,
-            purpose: projection.purpose,
-            payload_bytes,
-        });
-    }
-    Ok(payloads)
-}
-
-fn load_commerce_order_bundle_from_graph(
-    bundle_dir: &Path,
-    evidence_graph_bytes: &[u8],
-    trusted_event_authority_receipt_kernel_keys: &[chio_core_types::PublicKey],
-    trusted_payment_signer_keys: &[chio_core_types::PublicKey],
-    trusted_provider_trust_signer_keys: &[chio_core_types::PublicKey],
-    verified_trust_market_context: Option<&chio_commerce_order::CommerceVerifiedTrustMarketContext>,
-) -> Result<chio_commerce_order::CommerceOrderVerificationBundle, CliError> {
-    let graph = parse_graph_artifact_paths(evidence_graph_bytes)?;
-    let mut budget = crate::input::collection::Budget::default();
-    budget.charge(evidence_graph_bytes.len())?;
-    let order_context: chio_commerce_order::CommerceOrderContext =
-        load_required_graph_json_artifact_bounded(
-            bundle_dir,
-            &mut budget,
-            &graph.nodes,
-            "commerce-order-context",
-            chio_commerce_order::COMMERCE_ORDER_CONTEXT_SCHEMA_ID,
-            "commerce",
-        )?;
-    let event_log_bytes = load_required_graph_bytes_artifact_by_path(
-        bundle_dir,
-        &mut budget,
-        &graph.nodes,
-        &order_context.event_log_path,
-        chio_commerce_order::COMMERCE_EVENT_LOG_SCHEMA_ID,
-        "commerce",
-    )?;
-    let event_authority_receipts = load_commerce_event_authority_receipts(
-        bundle_dir,
-        &mut budget,
-        &graph.nodes,
-        &event_log_bytes,
-    )?;
-    let payment_lifecycle_bytes = load_required_graph_bytes_artifact_by_path(
-        bundle_dir,
-        &mut budget,
-        &graph.nodes,
-        &order_context.payment_lifecycle_path,
-        chio_commerce_order::COMMERCE_PAYMENT_LIFECYCLE_SCHEMA_ID,
-        "commerce",
-    )?;
-    let mandate_ledger_bytes = load_required_graph_bytes_artifact_by_path(
-        bundle_dir,
-        &mut budget,
-        &graph.nodes,
-        &order_context.mandate_ledger_path,
-        chio_commerce_order::COMMERCE_MANDATE_ALLOWANCE_LEDGER_SCHEMA_ID,
-        "commerce",
-    )?;
-    let mandate_protocol_payloads = load_commerce_mandate_protocol_payloads(
-        bundle_dir,
-        &mut budget,
-        &graph.nodes,
-        &mandate_ledger_bytes,
-    )?;
-    let provider_passport_bytes = load_required_graph_bytes_artifact_by_path(
-        bundle_dir,
-        &mut budget,
-        &graph.nodes,
-        &order_context.provider_passport_path,
-        chio_commerce_order::COMMERCE_PROVIDER_PASSPORT_SCHEMA_ID,
-        "commerce",
-    )?;
-    let reputation_snapshot_bytes = load_required_graph_bytes_artifact_by_path(
-        bundle_dir,
-        &mut budget,
-        &graph.nodes,
-        &order_context.reputation_snapshot_path,
-        chio_commerce_order::COMMERCE_REPUTATION_SNAPSHOT_SCHEMA_ID,
-        "commerce",
-    )?;
-    let federation_trust_bundle_bytes = load_required_graph_bytes_artifact_by_path(
-        bundle_dir,
-        &mut budget,
-        &graph.nodes,
-        &order_context.federation_trust_bundle_path,
-        chio_commerce_order::COMMERCE_FEDERATION_TRUST_BUNDLE_SCHEMA_ID,
-        "commerce",
-    )?;
-    let settlement_packet_bytes = load_required_graph_bytes_artifact_by_path(
-        bundle_dir,
-        &mut budget,
-        &graph.nodes,
-        &order_context.settlement_packet_path,
-        chio_commerce_order::COMMERCE_SETTLEMENT_PACKET_SCHEMA_ID,
-        "commerce",
-    )?;
-    let risk_comptroller_report_bytes = if let Some(requirement) = order_context
-        .coverage_requirement
-        .as_ref()
-        .filter(|requirement| requirement.required)
-    {
-        Some(load_required_graph_bytes_artifact_by_path(
-            bundle_dir,
-            &mut budget,
-            &graph.nodes,
-            &requirement.risk_comptroller_report_path,
-            "chio.risk.comptroller-report.v1",
-            "commerce",
-        )?)
-    } else {
-        None
-    };
-    let escrow_ledger_bytes = load_commerce_escrow_ledger_bytes(
-        bundle_dir,
-        &mut budget,
-        &graph.nodes,
-        &order_context,
-        "commerce",
-    )?;
-
-    Ok(chio_commerce_order::CommerceOrderVerificationBundle {
-        order_context,
-        event_log_bytes,
-        event_authority_receipts,
-        payment_lifecycle_bytes,
-        mandate_ledger_bytes,
-        provider_passport_bytes,
-        reputation_snapshot_bytes,
-        federation_trust_bundle_bytes,
-        settlement_packet_bytes,
-        mandate_protocol_payloads,
-        risk_comptroller_report_bytes,
-        escrow_ledger_bytes,
-        verified_trust_market_context: verified_trust_market_context.cloned(),
-        trusted_event_authority_receipt_kernel_keys: trusted_event_authority_receipt_kernel_keys
-            .to_vec(),
-        trusted_payment_signer_keys: trusted_payment_signer_keys.to_vec(),
-        trusted_provider_trust_signer_keys: trusted_provider_trust_signer_keys.to_vec(),
-        trusted_risk_comptroller_signer_keys:
-            enterprise_trusted_risk_comptroller_signer_keys_from_env()?,
-    })
-}
-
-fn load_commerce_event_authority_receipts(
-    bundle_dir: &Path,
-    budget: &mut crate::input::collection::Budget,
-    nodes: &[GraphArtifactNode],
-    event_log_bytes: &[u8],
-) -> Result<Vec<chio_commerce_order::CommerceEventAuthorityReceiptArtifact>, CliError> {
-    let refs = commerce_event_authority_receipt_refs(event_log_bytes)?;
-    // Scan each candidate once. Both the index and every retained copy consume
-    // the bundle budget, so repeated references cannot multiply retained bytes.
-    let mut candidates = Vec::new();
-    for (node, schema) in nodes.iter().filter_map(|node| {
-        node.schema
-            .as_deref()
-            .filter(|schema| *schema == chio_core_types::receipt::body::CHIO_RECEIPT_SCHEMA)
-            .map(|schema| (node, schema))
-    }) {
-        let bytes = load_graph_bytes_artifact_bounded(
-            bundle_dir,
-            node,
-            schema,
-            "commerce authority receipt",
-            budget,
-        )?;
-        let receipt: serde_json::Value = crate::input::json(&bytes)?;
-        let id = receipt
-            .get("id")
-            .and_then(serde_json::Value::as_str)
-            .map(str::to_owned);
-        candidates.push((node, schema, id, bytes));
-    }
-    let mut receipts = Vec::new();
-    for receipt_ref in refs {
-        let path = format!("authority-receipts/{receipt_ref}.json");
-        let mut matches = candidates
-            .iter()
-            .filter(|(node, _, id, _)| node.path == path || id.as_deref() == Some(&receipt_ref));
-        let (_, schema, _, bytes) = matches.next().ok_or_else(|| {
-            graph_not_closed("proof verify: missing commerce authority receipt artifact")
-        })?;
-        if matches.next().is_some() {
-            return Err(artifact_schema_invalid(
-                "proof verify: multiple commerce authority receipt artifacts",
-            ));
-        }
-        budget.enter(0)?;
-        budget.charge(bytes.len())?;
-        receipts.push(chio_commerce_order::CommerceEventAuthorityReceiptArtifact {
-            receipt_ref,
-            schema: (*schema).to_string(),
-            receipt_bytes: bytes.clone(),
-        });
-    }
-    Ok(receipts)
-}
-
-fn commerce_event_authority_receipt_refs(event_log_bytes: &[u8]) -> Result<Vec<String>, CliError> {
-    let event_log: serde_json::Value = crate::input::json(event_log_bytes)?;
-    let events = event_log
-        .get("events")
-        .and_then(serde_json::Value::as_array)
-        .ok_or_else(|| {
-            artifact_schema_invalid(
-                "proof verify: commerce event log events must be an array".to_string(),
-            )
-        })?;
-    if events.len() > crate::input::collection::MAX_ENTRIES {
-        return Err(artifact_schema_invalid(
-            "commerce event entry limit exceeded",
-        ));
-    }
-    events
-        .iter()
-        .map(|event| {
-            event
-                .get("authority_receipt_ref")
-                .and_then(serde_json::Value::as_str)
-                .filter(|receipt_ref| !receipt_ref.is_empty())
-                .map(str::to_string)
-                .ok_or_else(|| {
-                    graph_not_closed(
-                        "proof verify: commerce event missing authority receipt ref".to_string(),
-                    )
-                })
-        })
-        .collect()
 }
 
 fn ensure_required_claims_verified(
@@ -2254,11 +1665,8 @@ fn ensure_policy_required_claims_verified(
 }
 
 fn report_verifies_required_claim(report: &serde_json::Value, required_claim: &str) -> bool {
-    verified_claims_array(report).is_some_and(|claims| {
-        claims
-            .iter()
-            .any(|verified_claim| verified_claim.as_str() == Some(required_claim))
-    }) || transaction_report_verifies_claim(report, required_claim)
+    checked_claims(report).any(|claim| claim == required_claim)
+        || transaction_report_verifies_claim(report, required_claim)
 }
 
 fn transaction_report_verifies_claim(report: &serde_json::Value, required_claim: &str) -> bool {
@@ -2276,7 +1684,6 @@ fn transaction_report_verifies_claim(report: &serde_json::Value, required_claim:
 fn load_disclosure_lineage_bundle_from_graph(
     bundle_dir: &Path,
     evidence_graph_bytes: &[u8],
-    require_crypto_context_material: bool,
 ) -> Result<chio_selective_disclosure::DisclosureLineageBundle, CliError> {
     let graph = parse_graph_artifact_paths(evidence_graph_bytes)?;
     let capsule: chio_selective_disclosure::DisclosureCapsule = load_required_graph_json_artifact(
@@ -2318,39 +1725,6 @@ fn load_disclosure_lineage_bundle_from_graph(
             chio_selective_disclosure::DISCLOSURE_CRYPTO_CONTEXT_REPORT_SCHEMA_V1,
             "disclosure lineage",
         )?;
-    let report_claims_crypto_context = crypto_context_report.as_ref().is_some_and(|report| {
-        report
-            .verified_claims
-            .iter()
-            .any(|claim| claim == CLAIM_DISCLOSURE_CRYPTO_CONTEXT_BOUND)
-    });
-    if require_crypto_context_material || report_claims_crypto_context {
-        if let Some(report) = &crypto_context_report {
-            let context =
-                load_required_disclosure_crypto_verification_context(bundle_dir, &graph.nodes)?;
-            ensure_disclosure_crypto_context_matches_report(&context, report)?;
-            let proof =
-                load_required_disclosure_selective_disclosure_proof(bundle_dir, &graph.nodes)?;
-            let projection_manifest =
-                load_required_disclosure_bbs_projection_manifest(bundle_dir, &graph.nodes)?;
-            let transparency_inclusion =
-                load_required_disclosure_transparency_inclusion_proof_for_anchored_context(
-                    bundle_dir,
-                    &graph.nodes,
-                    &context,
-                    &privacy_profile,
-                )?;
-            ensure_disclosure_selective_disclosure_proof_matches_context(
-                &capsule,
-                &proof,
-                &projection_manifest,
-                transparency_inclusion.as_ref(),
-                &context,
-                &privacy_profile,
-                report,
-            )?;
-        }
-    }
 
     Ok(chio_selective_disclosure::DisclosureLineageBundle {
         capsule,
@@ -2359,314 +1733,6 @@ fn load_disclosure_lineage_bundle_from_graph(
         leakage_ledger,
         crypto_context_report,
     })
-}
-
-fn load_required_disclosure_crypto_verification_context(
-    bundle_dir: &Path,
-    nodes: &[GraphArtifactNode],
-) -> Result<chio_selective_disclosure::CryptoVerificationContext, CliError> {
-    let matches = graph_nodes_by_role(nodes, "crypto-verification-context");
-    match matches.as_slice() {
-        [node] => load_graph_json_artifact(
-            bundle_dir,
-            node,
-            chio_selective_disclosure::CRYPTO_VERIFICATION_CONTEXT_SCHEMA_V1,
-            "disclosure lineage",
-        ),
-        [] => Err(verifier_feature_unsupported(
-            "proof verify: missing disclosure crypto verification context".to_string(),
-        )),
-        _ => Err(artifact_schema_invalid(
-            "proof verify: multiple disclosure crypto verification contexts".to_string(),
-        )),
-    }
-}
-
-fn ensure_disclosure_crypto_context_matches_report(
-    context: &chio_selective_disclosure::CryptoVerificationContext,
-    report: &chio_selective_disclosure::DisclosureCryptoContextReport,
-) -> Result<(), CliError> {
-    if context.context_id != report.context_id {
-        return Err(claim_rejected(
-            "proof verify: disclosure crypto verification context id mismatch".to_string(),
-        ));
-    }
-    if context.artifact_ref != report.artifact_ref {
-        return Err(claim_rejected(
-            "proof verify: disclosure crypto verification context artifact mismatch".to_string(),
-        ));
-    }
-    if context.proof_mechanism != "bbs" {
-        return Err(verifier_feature_unsupported(
-            "proof verify: disclosure crypto verification context must use bbs".to_string(),
-        ));
-    }
-    Ok(())
-}
-
-fn load_required_disclosure_selective_disclosure_proof(
-    bundle_dir: &Path,
-    nodes: &[GraphArtifactNode],
-) -> Result<chio_selective_disclosure::SelectiveDisclosureProof, CliError> {
-    let matches = graph_nodes_by_role(nodes, "selective-disclosure-proof");
-    match matches.as_slice() {
-        [node] => load_graph_json_artifact(
-            bundle_dir,
-            node,
-            chio_selective_disclosure::SELECTIVE_DISCLOSURE_PROOF_SCHEMA_V1,
-            "disclosure lineage",
-        ),
-        [] => Err(verifier_feature_unsupported(
-            "proof verify: missing disclosure selective disclosure proof".to_string(),
-        )),
-        _ => Err(artifact_schema_invalid(
-            "proof verify: multiple disclosure selective disclosure proofs".to_string(),
-        )),
-    }
-}
-
-fn load_required_disclosure_bbs_projection_manifest(
-    bundle_dir: &Path,
-    nodes: &[GraphArtifactNode],
-) -> Result<chio_selective_disclosure::BbsProjectionManifest, CliError> {
-    let matches = graph_nodes_by_role(nodes, "bbs-projection-manifest");
-    match matches.as_slice() {
-        [node] => load_graph_json_artifact(
-            bundle_dir,
-            node,
-            chio_selective_disclosure::BBS_PROJECTION_MANIFEST_SCHEMA_V1,
-            "disclosure lineage",
-        ),
-        [] => Err(graph_not_closed(
-            "proof verify: missing disclosure BBS projection manifest".to_string(),
-        )),
-        _ => Err(artifact_schema_invalid(
-            "proof verify: multiple disclosure BBS projection manifests".to_string(),
-        )),
-    }
-}
-
-fn load_required_disclosure_transparency_inclusion_proof_for_anchored_context(
-    bundle_dir: &Path,
-    nodes: &[GraphArtifactNode],
-    context: &chio_selective_disclosure::CryptoVerificationContext,
-    profile: &chio_selective_disclosure::DisclosureVerifierPrivacyProfile,
-) -> Result<Option<chio_selective_disclosure::TransparencyInclusionProof>, CliError> {
-    if context.transparency_state < chio_selective_disclosure::TransparencyState::Anchored
-        && profile.required_transparency_state
-            < chio_selective_disclosure::TransparencyState::Anchored
-    {
-        return Ok(None);
-    }
-    let matches = graph_nodes_by_role(nodes, "transparency-inclusion-proof");
-    match matches.as_slice() {
-        [node] => load_graph_json_artifact(
-            bundle_dir,
-            node,
-            chio_selective_disclosure::TRANSPARENCY_INCLUSION_PROOF_SCHEMA_V1,
-            "disclosure lineage",
-        )
-        .map(Some),
-        [] => Err(graph_not_closed(
-            "proof verify: missing disclosure transparency inclusion proof".to_string(),
-        )),
-        _ => Err(artifact_schema_invalid(
-            "proof verify: multiple disclosure transparency inclusion proofs".to_string(),
-        )),
-    }
-}
-
-fn ensure_disclosure_selective_disclosure_proof_matches_context(
-    capsule: &chio_selective_disclosure::DisclosureCapsule,
-    proof: &chio_selective_disclosure::SelectiveDisclosureProof,
-    projection_manifest: &chio_selective_disclosure::BbsProjectionManifest,
-    transparency_inclusion: Option<&chio_selective_disclosure::TransparencyInclusionProof>,
-    context: &chio_selective_disclosure::CryptoVerificationContext,
-    profile: &chio_selective_disclosure::DisclosureVerifierPrivacyProfile,
-    report: &chio_selective_disclosure::DisclosureCryptoContextReport,
-) -> Result<(), CliError> {
-    ensure_projection_manifest_declares_capsule_hidden_predicates(capsule, projection_manifest)?;
-    chio_selective_disclosure::verify_bbs_projection_manifest(proof, projection_manifest).map_err(
-        |error| map_selective_disclosure_proof_error(&error, format!("proof verify: {error}")),
-    )?;
-    if let Some(inclusion) = transparency_inclusion {
-        chio_selective_disclosure::verify_transparency_inclusion_proof(proof, inclusion).map_err(
-            |error| map_selective_disclosure_proof_error(&error, format!("proof verify: {error}")),
-        )?;
-    }
-    if report.projection_manifest_ref != projection_manifest.manifest_id {
-        return Err(claim_rejected(
-            "proof verify: disclosure crypto report projection manifest ref mismatch".to_string(),
-        ));
-    }
-
-    let public_key_bytes = hex::decode(&proof.issuer_public_key_hex).map_err(|error| {
-        claim_rejected(format!(
-            "proof verify: malformed disclosure proof issuer public key: {error}"
-        ))
-    })?;
-    let issuer_fingerprint = chio_core::sha256_hex(&public_key_bytes);
-    if issuer_fingerprint != proof.issuer_fingerprint {
-        return Err(claim_rejected(
-            "proof verify: disclosure proof issuer public key fingerprint mismatch".to_string(),
-        ));
-    }
-
-    let mut registry = chio_selective_disclosure::InMemoryIssuerRegistry::default();
-    registry.insert(
-        proof.issuer_fingerprint.clone(),
-        proof.issuer_public_key_hex.clone(),
-    );
-
-    let mut proof_context = context.clone();
-    proof_context.artifact_ref = proof.subject_sha256_hex.clone();
-    let recomputed = chio_selective_disclosure::verify_selective_disclosure_with_context(
-        proof,
-        &registry,
-        &proof_context,
-        profile,
-    )
-    .map_err(|error| {
-        map_crypto_context_proof_error(
-            &error,
-            format!("proof verify: disclosure selective disclosure proof rejected: {error}"),
-        )
-    })?;
-
-    if recomputed.verdict != chio_selective_disclosure::DisclosureContextVerdict::Verified {
-        let rejected_codes = recomputed
-            .rejected_checks
-            .iter()
-            .map(|check| check.code.as_str())
-            .collect::<Vec<_>>();
-        let message = format!(
-            "proof verify: {}: disclosure crypto context rejected",
-            rejected_codes.join(", ")
-        );
-        return if rejected_codes
-            .iter()
-            .any(|code| is_transparency_preview_not_allowed_code(code))
-        {
-            Err(CliError::registry_error(
-                &TRANSACTION_TRANSPARENCY_PREVIEW_NOT_ALLOWED,
-                message,
-            ))
-        } else {
-            Err(claim_rejected(message))
-        };
-    }
-    if !recomputed.cryptographic_proof_verified {
-        return Err(claim_rejected(
-            "proof verify: disclosure cryptographic proof was not verified".to_string(),
-        ));
-    }
-    if report.projection_manifest_ref != recomputed.projection_manifest_ref {
-        return Err(claim_rejected(
-            "proof verify: disclosure crypto report projection manifest ref mismatch".to_string(),
-        ));
-    }
-
-    ensure_same_string_set(
-        "disclosure crypto report verified claims",
-        &report.verified_claims,
-        &recomputed.verified_claims,
-    )?;
-    ensure_same_string_set(
-        "disclosure crypto report disclosed fields",
-        &report.disclosed_fields,
-        &recomputed.disclosed_fields,
-    )?;
-    Ok(())
-}
-
-fn ensure_projection_manifest_declares_capsule_hidden_predicates(
-    capsule: &chio_selective_disclosure::DisclosureCapsule,
-    projection_manifest: &chio_selective_disclosure::BbsProjectionManifest,
-) -> Result<(), CliError> {
-    let declared = projection_manifest
-        .hidden_predicates
-        .iter()
-        .map(|predicate| (predicate.predicate_id.as_str(), predicate))
-        .collect::<BTreeMap<_, _>>();
-    if declared.len() != projection_manifest.hidden_predicates.len() {
-        return Err(claim_rejected(
-            "proof verify: disclosure projection manifest has duplicate hidden predicates"
-                .to_string(),
-        ));
-    }
-    for predicate in &capsule.hidden_predicates {
-        let Some(declared_predicate) = declared.get(predicate.predicate_id.as_str()) else {
-            return Err(claim_rejected(format!(
-                "proof verify: disclosure hidden predicate missing from projection manifest: {}",
-                predicate.predicate_id
-            )));
-        };
-        if declared_predicate.field != predicate.field {
-            return Err(claim_rejected(format!(
-                "proof verify: disclosure hidden predicate field mismatch with projection manifest: {}",
-                predicate.predicate_id
-            )));
-        }
-        if declared_predicate.operator != predicate.operator {
-            return Err(claim_rejected(format!(
-                "proof verify: disclosure hidden predicate operator mismatch with projection manifest: {}",
-                predicate.predicate_id
-            )));
-        }
-        let projection_slot = u16::try_from(predicate.projection_slot).map_err(|_| {
-            claim_rejected(format!(
-                "proof verify: disclosure hidden predicate projection slot out of range: {}",
-                predicate.predicate_id
-            ))
-        })?;
-        let Some(slot) = projection_manifest
-            .message_slots
-            .iter()
-            .find(|slot| slot.slot == projection_slot)
-        else {
-            return Err(claim_rejected(format!(
-                "proof verify: disclosure hidden predicate projection slot missing from projection manifest: {}",
-                predicate.predicate_id
-            )));
-        };
-        if slot.field != predicate.field {
-            return Err(claim_rejected(format!(
-                "proof verify: disclosure hidden predicate projection slot field mismatch with projection manifest: {}",
-                predicate.predicate_id
-            )));
-        }
-        if slot.disclosure != chio_selective_disclosure::BbsProjectionDisclosure::Hidden {
-            return Err(claim_rejected(format!(
-                "proof verify: disclosure hidden predicate projection slot is not hidden in projection manifest: {}",
-                predicate.predicate_id
-            )));
-        }
-        if let Some(expected_value_sha256) = declared_predicate.value_sha256.as_deref() {
-            let actual_value_sha256 = chio_core::sha256_hex(predicate.operand.as_bytes());
-            if expected_value_sha256 != actual_value_sha256 {
-                return Err(artifact_digest_mismatch(format!(
-                    "proof verify: disclosure hidden predicate value hash mismatch with projection manifest: {}",
-                    predicate.predicate_id
-                )));
-            }
-        }
-    }
-    Ok(())
-}
-
-fn ensure_same_string_set(
-    label: &str,
-    actual: &[String],
-    expected: &[String],
-) -> Result<(), CliError> {
-    let actual = actual.iter().map(String::as_str).collect::<BTreeSet<_>>();
-    let expected = expected.iter().map(String::as_str).collect::<BTreeSet<_>>();
-    if actual != expected {
-        return Err(claim_rejected(format!(
-            "proof verify: {label} did not match recomputed BBS verification"
-        )));
-    }
-    Ok(())
 }
 
 fn load_swarm_authority_bundle_from_graph(
@@ -2781,323 +1847,26 @@ fn load_public_settlement_proof_bundle_from_graph(
     )
 }
 
-fn load_runtime_artifacts_from_graph(
-    bundle_dir: &Path,
-    evidence_graph_bytes: &[u8],
-) -> Result<BTreeMap<String, Vec<u8>>, CliError> {
-    load_graph_artifacts_matching(bundle_dir, evidence_graph_bytes, |node| {
-        is_runtime_artifact_node(&node.role, node.schema.as_deref())
-    })
-}
-
-fn is_runtime_artifact_node(role: &str, schema: Option<&str>) -> bool {
-    if role == "receipt" {
-        return schema == Some("chio.runtime.terminal-receipt.v1");
-    }
-    if role == "trust-root" {
-        return schema == Some("chio.trust.root.v1");
-    }
-    if role == "request" {
-        return schema == Some("chio.request.digest.v1");
-    }
-    if role == "claim-set" {
-        return schema == Some("chio.transaction.claim-set.v1");
-    }
-    is_runtime_artifact_role(role)
-}
-
-fn verify_runtime_security_family_report(
-    passport: &chio_control_plane::transaction_passport::TransactionPassport,
-    bundle_dir: &Path,
-    evidence_graph_bytes: &[u8],
-    verifier_policy_bytes: &[u8],
-) -> Result<chio_control_plane::transaction_passport::RuntimeSecurityReport, CliError> {
-    let runtime_evidence_graph_bytes =
-        scoped_evidence_graph_bytes(evidence_graph_bytes, is_runtime_evidence_graph_node)?;
-    let artifacts = load_runtime_artifacts_from_graph(bundle_dir, &runtime_evidence_graph_bytes)?;
-    let runtime_trust = runtime_trust_from_env()?;
-    chio_control_plane::transaction_passport::verify_runtime_security_claims_with_trust(
-        &chio_control_plane::transaction_passport::RuntimeSecurityBundle {
-            passport: passport.clone(),
-            evidence_graph_bytes: runtime_evidence_graph_bytes,
-            root_evidence_graph_bytes: Some(evidence_graph_bytes.to_vec()),
-            verifier_policy_bytes: verifier_policy_bytes.to_vec(),
-            artifacts,
-        },
-        &runtime_trust,
+fn sign_transaction_passport_value(
+    passport: &mut serde_json::Value,
+    issuer: &chio_core::crypto::RoleSigner,
+) -> Result<(), CliError> {
+    let issuer_key = chio_core::crypto::Signer::public_key(issuer)
+        .map_err(|error| CliError::cli_other_error(error.to_string()))?;
+    passport["issuer"] =
+        serde_json::Value::String(format!("did:chio:{}", issuer_key.id().to_hex()));
+    let placeholder = chio_core::Signature::from_bytes(&[0; chio_core::crypto::SIGNATURE_LEN])
+        .map_err(|error| CliError::cli_other_error(error.to_string()))?;
+    passport["signature"] = serde_json::Value::String(placeholder.to_text());
+    let typed_passport: chio_control_plane::transaction_passport::TransactionPassport =
+        crate::input::project(passport.clone())?;
+    let signature = chio_control_plane::transaction_passport::sign_transaction_passport(
+        &typed_passport,
+        issuer,
     )
-    .map_err(map_proof_error)
-}
-
-fn is_runtime_evidence_graph_node(node: &serde_json::Value) -> bool {
-    let Some(role) = node.get("role").and_then(serde_json::Value::as_str) else {
-        return false;
-    };
-    if node
-        .get("path")
-        .and_then(serde_json::Value::as_str)
-        .is_none()
-    {
-        return false;
-    }
-    let schema = node.get("schema").and_then(serde_json::Value::as_str);
-    if role == "receipt" {
-        return schema == Some("chio.runtime.terminal-receipt.v1");
-    }
-    matches!(
-        role,
-        "advisory-observation" | "claim-set" | "request" | "trust-root" | "verifier-policy"
-    ) || is_runtime_artifact_role(role)
-}
-
-fn is_runtime_artifact_role(role: &str) -> bool {
-    matches!(
-        role,
-        "execution-lease"
-            | "policy-activation-receipt"
-            | "tool-server-ack"
-            | "trusted-time-proof"
-            | "revocation-freshness-proof"
-            | "sandbox-attestation"
-            | "swarm-task-graph"
-            | "swarm-budget-pool"
-            | "swarm-join-receipt"
-            | "swarm-route-plan-receipt"
-            | "runtime-attack-simulation-report"
-            | "runtime-chaos-run-report"
-    )
-}
-
-fn load_enterprise_artifacts_from_graph(
-    bundle_dir: &Path,
-    evidence_graph_bytes: &[u8],
-) -> Result<BTreeMap<String, Vec<u8>>, CliError> {
-    let graph = parse_graph_artifact_paths(evidence_graph_bytes)?;
-    let mut budget = crate::input::collection::Budget::default();
-    budget.charge(evidence_graph_bytes.len())?;
-    let mut artifacts = BTreeMap::new();
-    let mut export_bundle_paths = Vec::new();
-    for node in graph
-        .nodes
-        .iter()
-        .filter(|node| is_enterprise_artifact_role(&node.role))
-    {
-        budget.enter(0)?;
-        let path = resolve_bundle_artifact_path(bundle_dir, &node.path)?;
-        let bytes = budget.read(&path)?;
-        if node.role == "evidence-export-bundle" {
-            export_bundle_paths.push(node.path.clone());
-        }
-        artifacts.insert(node.path.clone(), bytes);
-    }
-
-    for export_bundle_path in export_bundle_paths {
-        let Some(export_bundle_bytes) = artifacts.get(&export_bundle_path) else {
-            continue;
-        };
-        let sidecar_paths = enterprise_export_sidecar_paths(export_bundle_bytes)?;
-        for sidecar_path in sidecar_paths {
-            if artifacts.contains_key(&sidecar_path) {
-                continue;
-            }
-            let artifact_path = resolve_bundle_artifact_path(bundle_dir, &sidecar_path)?;
-            budget.enter(0)?;
-            artifacts.insert(sidecar_path, budget.read(&artifact_path)?);
-        }
-    }
-    Ok(artifacts)
-}
-
-fn enterprise_export_sidecar_paths(export_bundle_bytes: &[u8]) -> Result<Vec<String>, CliError> {
-    #[derive(serde::Deserialize)]
-    struct ExportBundlePaths {
-        artifacts: Vec<ExportArtifactPath>,
-    }
-
-    #[derive(serde::Deserialize)]
-    struct ExportArtifactPath {
-        path: String,
-    }
-
-    let export_bundle: ExportBundlePaths = crate::input::json(export_bundle_bytes)?;
-    Ok(export_bundle
-        .artifacts
-        .into_iter()
-        .map(|artifact| artifact.path)
-        .collect())
-}
-
-fn is_enterprise_artifact_role(role: &str) -> bool {
-    matches!(
-        role,
-        "risk-comptroller-report"
-            | "data-governance-report"
-            | "evidence-export-bundle"
-            | "telemetry-projection"
-            | "approval-case"
-            | "control-evidence-map"
-            | "adjudication-jurisdiction-receipt"
-    )
-}
-
-fn is_enterprise_evidence_graph_node(node: &serde_json::Value) -> bool {
-    let Some(role) = node.get("role").and_then(serde_json::Value::as_str) else {
-        return false;
-    };
-    is_enterprise_evidence_graph_role(role)
-}
-
-fn is_enterprise_evidence_graph_role(role: &str) -> bool {
-    matches!(
-        role,
-        "adjudication-jurisdiction-receipt" | "claim-set" | "verifier-policy" | "report"
-    ) || is_enterprise_artifact_role(role)
-}
-
-fn load_agent_web_artifacts_from_graph(
-    bundle_dir: &Path,
-    evidence_graph_bytes: &[u8],
-) -> Result<BTreeMap<String, Vec<u8>>, CliError> {
-    load_graph_artifacts_matching(bundle_dir, evidence_graph_bytes, |node| {
-        is_agent_web_evidence_graph_node_parts(&node.role, &node.path, node.schema.as_deref())
-    })
-}
-
-fn is_agent_web_artifact_role(role: &str) -> bool {
-    matches!(
-        role,
-        "agent-web-proof-envelope"
-            | "external-projection-manifest"
-            | "external-subject"
-            | "verifier-policy"
-            | "report"
-    )
-}
-
-fn is_agent_web_evidence_graph_node(node: &serde_json::Value) -> bool {
-    let Some(role) = node.get("role").and_then(serde_json::Value::as_str) else {
-        return false;
-    };
-    if node
-        .get("path")
-        .and_then(serde_json::Value::as_str)
-        .is_none()
-    {
-        return false;
-    }
-    let Some(path) = node.get("path").and_then(serde_json::Value::as_str) else {
-        return false;
-    };
-    let schema = node.get("schema").and_then(serde_json::Value::as_str);
-    is_agent_web_evidence_graph_node_parts(role, path, schema)
-}
-
-fn is_agent_web_evidence_graph_node_parts(role: &str, _path: &str, schema: Option<&str>) -> bool {
-    if role == "receipt" {
-        return schema == Some("chio.receipt.v1");
-    }
-    role == "claim-set" || is_agent_web_artifact_role(role)
-}
-
-fn scoped_evidence_graph_bytes(
-    evidence_graph_bytes: &[u8],
-    include_node: fn(&serde_json::Value) -> bool,
-) -> Result<Vec<u8>, CliError> {
-    let mut graph: serde_json::Value = crate::input::json(evidence_graph_bytes)?;
-    let Some(nodes) = graph
-        .get_mut("nodes")
-        .and_then(serde_json::Value::as_array_mut)
-    else {
-        return Err(artifact_schema_invalid(
-            "proof verify: evidence graph nodes must be an array",
-        ));
-    };
-
-    let mut retained_ids = BTreeSet::new();
-    nodes.retain(|node| {
-        if !include_node(node) {
-            return false;
-        }
-        let Some(id) = node.get("id").and_then(serde_json::Value::as_str) else {
-            return false;
-        };
-        retained_ids.insert(id.to_string());
-        true
-    });
-
-    if let Some(edges) = graph
-        .get_mut("edges")
-        .and_then(serde_json::Value::as_array_mut)
-    {
-        edges.retain(|edge| {
-            let Some(from) = edge.get("from").and_then(serde_json::Value::as_str) else {
-                return false;
-            };
-            let Some(to) = edge.get("to").and_then(serde_json::Value::as_str) else {
-                return false;
-            };
-            retained_ids.contains(from) && retained_ids.contains(to)
-        });
-    }
-
-    serde_json::to_vec(&graph).map_err(CliError::from)
-}
-
-fn passport_for_evidence_graph(
-    passport: &chio_control_plane::transaction_passport::TransactionPassport,
-    evidence_graph_bytes: &[u8],
-) -> chio_control_plane::transaction_passport::TransactionPassport {
-    let mut scoped_passport = passport.clone();
-    scoped_passport.evidence_graph_sha256 = chio_core::sha256_hex(evidence_graph_bytes);
-    scoped_passport
-}
-
-fn load_trust_market_artifacts_from_graph(
-    bundle_dir: &Path,
-    evidence_graph_bytes: &[u8],
-) -> Result<BTreeMap<String, Vec<u8>>, CliError> {
-    load_graph_artifacts_matching(bundle_dir, evidence_graph_bytes, |node| {
-        is_trust_market_artifact_role(&node.role)
-    })
-}
-
-fn is_trust_market_artifact_role(role: &str) -> bool {
-    matches!(
-        role,
-        "provider-discovery-snapshot"
-            | "receipt"
-            | "provider-selection-report"
-            | "trust-scorecard-snapshot"
-            | "reputation-import-report"
-            | "sla-commitment"
-            | "sla-performance-report"
-            | "risk-comptroller-report"
-            | "collateral-position-report"
-            | "guarantee-decision"
-            | "adjudication-jurisdiction-receipt"
-    )
-}
-
-fn is_trust_market_evidence_graph_node(node: &serde_json::Value) -> bool {
-    let Some(role) = node.get("role").and_then(serde_json::Value::as_str) else {
-        return false;
-    };
-    is_trust_market_evidence_graph_role(role)
-}
-
-fn is_trust_market_evidence_graph_role(role: &str) -> bool {
-    matches!(role, "claim-set" | "receipt" | "verifier-policy" | "report")
-        || is_trust_market_artifact_role(role)
-}
-
-fn is_advisory_authority_edge_proof_error(
-    error: &chio_control_plane::transaction_passport::TransactionPassportError,
-) -> bool {
-    matches!(
-        error,
-        chio_control_plane::transaction_passport::TransactionPassportError::InvalidEvidenceGraphArtifact(message)
-            if message == "advisory evidence cannot satisfy authority edge"
-    )
+    .map_err(map_proof_error)?;
+    passport["signature"] = serde_json::Value::String(signature.to_text());
+    Ok(())
 }
 
 #[cfg(test)]
