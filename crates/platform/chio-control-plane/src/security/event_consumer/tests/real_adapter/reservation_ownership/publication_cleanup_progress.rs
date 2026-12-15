@@ -2,7 +2,7 @@
 //! every recovery pass before refusing cleanup that another lease holder owns.
 use super::*;
 use chio_kernel::approval::{
-    ApprovalReservationCreateOutcome, ApprovalReservationMember, ApprovalSetReservationInput,
+    ApprovalReservationInsertOutcome, ApprovalReservationMember, ApprovalSetReservationInput,
 };
 use chio_kernel::security_admission_operation::{
     AdmissionCleanupAction, AdmissionCleanupActionClaimOutcome,
@@ -149,7 +149,7 @@ fn seed_reserved_operation(
         matches!(&created, AdmissionCleanupActionCreateOutcome::Created(action) if *action == anchor),
         "{created:?}"
     );
-    let ApprovalReservationCreateOutcome::Created(reservation) = fixture
+    let ApprovalReservationInsertOutcome::Created(reservation) = fixture
         .runtime
         .approvals
         .reserve_approval_set(operation.operation_id(), &approval_set)
