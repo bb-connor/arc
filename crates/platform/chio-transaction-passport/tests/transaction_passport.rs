@@ -140,7 +140,8 @@ fn transaction_verifier_report_schema_requires_machine_result_fields() {
 /// Placeholder `sig1.` signature for passports whose signature the test does
 /// not verify. It never verifies under any key.
 fn placeholder_signature() -> Signature {
-    Signature::from_bytes(&[0u8; SIGNATURE_LEN]).test_expect("placeholder signature has the ML-DSA-87 length")
+    Signature::from_bytes(&[0u8; SIGNATURE_LEN])
+        .test_expect("placeholder signature has the ML-DSA-87 length")
 }
 
 fn did_chio(keypair: &Keypair) -> String {
@@ -582,8 +583,8 @@ fn first_run_trust_roots_with_signature(
 #[test]
 fn trust_roots_refuse_unknown_member_and_unsorted_roots() {
     for retired in ["authority", "key_digest", "root_id"] {
-        let mut value: Value = serde_json::from_slice(&first_run_trust_roots_bytes())
-            .test_expect("trust roots parse");
+        let mut value: Value =
+            serde_json::from_slice(&first_run_trust_roots_bytes()).test_expect("trust roots parse");
         value[retired] = json!("retired-member");
         let bytes = serde_json::to_vec(&value).test_expect("trust roots serialize");
         let error = chio_transaction_passport::verify_first_run_trust_roots(
@@ -701,7 +702,9 @@ fn standalone_minimal_passport_rejects_legacy_trust_root_schema() {
     .test_expect_err("the retired chio.trust.root.v1 node must not satisfy the trust root");
 
     assert!(
-        error.to_string().contains("unsupported evidence graph node schema")
+        error
+            .to_string()
+            .contains("unsupported evidence graph node schema")
             || error
                 .to_string()
                 .contains("trust root schema is not chio.proof.first-run.trust-roots.v1"),
@@ -1567,7 +1570,7 @@ fn standalone_minimal_passport_report_surfaces_transparency_state() {
 }
 
 #[test]
-fn root_claim_set_rejects_policy_required_commerce_state_without_claim() {
+fn root_claim_set_rejects_retired_required_commerce_states_field() {
     let mut artifacts = governed_action_artifacts();
     let verifier_policy_bytes = verifier_policy_with_rich_gates(json!({
         "required_commerce_states": ["settled"]
@@ -1588,11 +1591,12 @@ fn root_claim_set_rejects_policy_required_commerce_state_without_claim() {
         &artifacts,
         &governed_action_trusted_root_keys(),
     )
-    .test_expect_err("commerce-state policy gate must require settlement claim");
+    .test_expect_err("a policy naming the retired commerce-state gate must be refused");
 
     assert!(
-        error.to_string().contains(
-            "claim set missing required claim: claim.commerce.settlement_lifecycle_bound"
+        matches!(
+            error,
+            chio_transaction_passport::TransactionPassportError::Input(_)
         ),
         "{error}"
     );

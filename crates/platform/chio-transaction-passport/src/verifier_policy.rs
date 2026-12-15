@@ -17,15 +17,6 @@ const SUPPORTED_TRANSACTION_CLAIMS: &[&str] = &[
 
 const TRANSPARENCY_STATES: &[&str] = &["trust_anchored", "transparency_preview", "not_present"];
 
-const COMMERCE_STATE_CLAIMS: &[(&str, &str)] = &[
-    ("authorized", "claim.commerce.order_replay_consistent"),
-    ("fulfilled", "claim.commerce.order_replay_consistent"),
-    ("settled", "claim.commerce.settlement_lifecycle_bound"),
-    ("disputed", "claim.commerce.settlement_lifecycle_bound"),
-    ("refunded", "claim.commerce.payment_lifecycle_bound"),
-];
-const COMMERCE_STATES: &[&str] = &["authorized", "fulfilled", "settled", "disputed", "refunded"];
-
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct TransactionVerifierPolicy {
@@ -46,8 +37,6 @@ pub(super) struct TransactionVerifierPolicy {
     required_evidence_roles: Vec<String>,
     #[serde(default)]
     accepted_transparency_states: Vec<String>,
-    #[serde(default)]
-    required_commerce_states: Vec<String>,
 }
 
 impl TransactionVerifierPolicy {
@@ -67,20 +56,8 @@ impl TransactionVerifierPolicy {
         &self.accepted_transparency_states
     }
 
-    pub(super) fn effective_required_claims(&self) -> Vec<String> {
-        let mut claims = self.required_claims.clone();
-        let mut seen = claims.iter().cloned().collect::<BTreeSet<_>>();
-        for state in &self.required_commerce_states {
-            if let Some((_, claim)) = COMMERCE_STATE_CLAIMS
-                .iter()
-                .find(|(candidate, _)| *candidate == state.as_str())
-            {
-                if seen.insert((*claim).to_string()) {
-                    claims.push((*claim).to_string());
-                }
-            }
-        }
-        claims
+    pub(super) fn required_claims(&self) -> &[String] {
+        &self.required_claims
     }
 }
 
@@ -122,11 +99,6 @@ pub(super) fn validate_verifier_policy(
         &policy.accepted_transparency_states,
         "accepted_transparency_states",
         TRANSPARENCY_STATES,
-    )?;
-    validate_enum_list(
-        &policy.required_commerce_states,
-        "required_commerce_states",
-        COMMERCE_STATES,
     )?;
     Ok(())
 }

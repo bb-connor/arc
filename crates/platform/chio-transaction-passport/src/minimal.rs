@@ -154,8 +154,11 @@ pub fn sign_transaction_passport(
     passport: &TransactionPassport,
     signer: &dyn Signer,
 ) -> Result<Signature, TransactionPassportError> {
-    ensure_schema_role(TRANSACTION_PASSPORT_SCHEMA_ID, AuthorityRole::ProofBundleIssuer)
-        .map_err(|error| TransactionPassportError::InvalidPassportSignature(error.to_string()))?;
+    ensure_schema_role(
+        TRANSACTION_PASSPORT_SCHEMA_ID,
+        AuthorityRole::ProofBundleIssuer,
+    )
+    .map_err(|error| TransactionPassportError::InvalidPassportSignature(error.to_string()))?;
     let issuer = passport_issuer_key_id(&passport.issuer)?;
     let signer_key = signer
         .public_key()
@@ -184,8 +187,11 @@ pub fn verify_transaction_passport_signature(
     if trusted_root_signer_keys.is_empty() {
         return Err(TransactionPassportError::MissingTrustedTransactionRootKeys);
     }
-    ensure_schema_role(TRANSACTION_PASSPORT_SCHEMA_ID, AuthorityRole::ProofBundleIssuer)
-        .map_err(|error| TransactionPassportError::InvalidPassportSignature(error.to_string()))?;
+    ensure_schema_role(
+        TRANSACTION_PASSPORT_SCHEMA_ID,
+        AuthorityRole::ProofBundleIssuer,
+    )
+    .map_err(|error| TransactionPassportError::InvalidPassportSignature(error.to_string()))?;
     let issuer = passport_issuer_key_id(&passport.issuer)?;
     let signer_key = trusted_root_signer_keys
         .iter()
@@ -606,7 +612,6 @@ fn verify_signed_root_graph_binding(
         artifacts,
         trusted_checkpoint_signer_keys,
     )?;
-    let effective_required_claims = verifier_policy.effective_required_claims();
     let nodes = evidence_graph_nodes(&evidence_graph)?;
     let claim_set_path = validate_root_graph_node_binding(
         nodes,
@@ -624,7 +629,7 @@ fn verify_signed_root_graph_binding(
         artifacts,
         &claim_set_path,
         &passport.claim_set_sha256,
-        &effective_required_claims,
+        verifier_policy.required_claims(),
         externally_verified_claims,
     )
 }
@@ -1558,7 +1563,6 @@ fn verify_standalone_minimal_passport_artifacts_bound(
     let verifier_policy: TransactionVerifierPolicy =
         crate::decode_evidence_json(verifier_policy_bytes)?;
     validate_standalone_transaction_claims(&verifier_policy)?;
-    let effective_required_claims = verifier_policy.effective_required_claims();
     let evidence_graph: TransactionEvidenceGraph =
         crate::decode_evidence_json(evidence_graph_bytes)?;
     validate_minimal_governed_action_evidence(&evidence_graph)?;
@@ -1573,7 +1577,11 @@ fn verify_standalone_minimal_passport_artifacts_bound(
         &passport.verifier_policy_sha256,
     )?;
     validate_evidence_graph_artifact_bytes(&evidence_graph, artifacts)?;
-    validate_claim_set_artifact_bindings(&evidence_graph, artifacts, &effective_required_claims)?;
+    validate_claim_set_artifact_bindings(
+        &evidence_graph,
+        artifacts,
+        verifier_policy.required_claims(),
+    )?;
     validate_minimal_governed_action_artifact_bindings(
         &evidence_graph,
         artifacts,
@@ -1583,7 +1591,7 @@ fn verify_standalone_minimal_passport_artifacts_bound(
         artifacts,
         &passport.claim_set_path,
         &passport.claim_set_sha256,
-        &effective_required_claims,
+        verifier_policy.required_claims(),
         &[],
     )?;
     Ok(report.with_claim_results(claim_results))
