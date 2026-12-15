@@ -4,7 +4,7 @@
   "title": "Chio Finding Voluntary Retraction",
   "type": "object",
   "additionalProperties": false,
-  "required": ["body", "signerKey", "signature"],
+  "required": ["body", "signer", "signature"],
   "properties": {
     "body": {
       "type": "object",
@@ -21,10 +21,11 @@
         "inclusion_deadline": { "$ref": "#/$defs/nonzero" }
       }
     },
-    "signerKey": { "$ref": "#/$defs/sha256" },
+    "signer": { "$ref": "#/$defs/keyId" },
     "signature": { "type": "string", "minLength": 6175, "maxLength": 6175, "pattern": "^sig1\\.[A-Za-z0-9_-]*[AQgw]$" }
   },
   "$defs": {
+    "keyId": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
     "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
     "id": { "type": "string", "pattern": "\\S", "maxLength": 512 },
     "nonzero": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 }

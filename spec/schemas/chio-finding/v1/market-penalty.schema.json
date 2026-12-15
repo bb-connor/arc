@@ -6,7 +6,7 @@
   "additionalProperties": false,
   "required": [
     "body",
-    "signerKey",
+    "signer",
     "signature"
   ],
   "properties": {
@@ -123,9 +123,7 @@
         }
       }
     },
-    "signerKey": {
-      "$ref": "#/$defs/ed25519PublicKey"
-    },
+    "signer": { "$ref": "#/$defs/keyId" },
     "signature": {
       "type": "string",
       "minLength": 6175,
@@ -134,10 +132,7 @@
     }
   },
   "$defs": {
-    "ed25519PublicKey": {
-      "type": "string",
-      "pattern": "^[0-9a-f]{64}$"
-    },
+    "keyId": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
     "evidenceReference": {
       "type": "object",
       "required": [
