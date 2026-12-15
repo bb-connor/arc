@@ -1734,13 +1734,6 @@ start = "2026-08-01"
 end = "2027-08-29"
 notes = "First-party Chio publisher for workspace crates; scoped to currently required packages and the cargo-vet trust window."
 
-[[trusted.chio-agent-web-interop]]
-criteria = "safe-to-deploy"
-user-id = 386786 # connor (bb-connor)
-start = "2026-08-01"
-end = "2027-08-29"
-notes = "First-party Chio publisher for workspace crates; scoped to currently required packages and the cargo-vet trust window."
-
 [[trusted.chio-anchor]]
 criteria = "safe-to-deploy"
 user-id = 386786 # connor (bb-connor)
@@ -1853,13 +1846,6 @@ start = "2026-08-01"
 end = "2027-08-29"
 notes = "First-party Chio publisher for workspace crates; scoped to currently required packages and the cargo-vet trust window."
 
-[[trusted.chio-commerce-order]]
-criteria = "safe-to-deploy"
-user-id = 386786 # connor (bb-connor)
-start = "2026-08-01"
-end = "2027-08-29"
-notes = "First-party Chio publisher for workspace crates; scoped to currently required packages and the cargo-vet trust window."
-
 [[trusted.chio-config]]
 criteria = "safe-to-deploy"
 user-id = 386786 # connor (bb-connor)
@@ -1966,13 +1952,6 @@ end = "2027-08-29"
 notes = "First-party Chio publisher for workspace crates; scoped to currently required packages and the cargo-vet trust window."
 
 [[trusted.chio-egress-contract]]
-criteria = "safe-to-deploy"
-user-id = 386786 # connor (bb-connor)
-start = "2026-08-01"
-end = "2027-08-29"
-notes = "First-party Chio publisher for workspace crates; scoped to currently required packages and the cargo-vet trust window."
-
-[[trusted.chio-enterprise-export]]
 criteria = "safe-to-deploy"
 user-id = 386786 # connor (bb-connor)
 start = "2026-08-01"
@@ -2322,13 +2301,6 @@ start = "2026-08-01"
 end = "2027-08-29"
 notes = "First-party Chio publisher for workspace crates; scoped to currently required packages and the cargo-vet trust window."
 
-[[trusted.chio-risk-comptroller]]
-criteria = "safe-to-deploy"
-user-id = 386786 # connor (bb-connor)
-start = "2026-08-01"
-end = "2027-08-29"
-notes = "First-party Chio publisher for workspace crates; scoped to currently required packages and the cargo-vet trust window."
-
 [[trusted.chio-runtime]]
 criteria = "safe-to-deploy"
 user-id = 386786 # connor (bb-connor)
@@ -2449,13 +2421,6 @@ end = "2027-08-29"
 notes = "First-party Chio publisher for workspace crates; scoped to currently required packages and the cargo-vet trust window."
 
 [[trusted.chio-transaction-passport]]
-criteria = "safe-to-deploy"
-user-id = 386786 # connor (bb-connor)
-start = "2026-08-01"
-end = "2027-08-29"
-notes = "First-party Chio publisher for workspace crates; scoped to currently required packages and the cargo-vet trust window."
-
-[[trusted.chio-trust-market-context]]
 criteria = "safe-to-deploy"
 user-id = 386786 # connor (bb-connor)
 start = "2026-08-01"

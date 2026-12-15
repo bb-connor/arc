@@ -126,10 +126,12 @@ pub(crate) struct DomainInput {
 pub enum HostedMarketDomainArtifact {
     Finding(Finding),
     ReplayRecipe(FindingReplayRecipeInput),
-    VerifierProfile(SignedFindingChallengeVerifierProfile),
+    // The two largest payloads are boxed so every variant stays within the
+    // enum size budget.
+    VerifierProfile(Box<SignedFindingChallengeVerifierProfile>),
     BondBacking(SignedFindingBondBacking),
     MarketTerms(SignedFindingMarketTerms),
-    Admission(SignedFindingAdmission),
+    Admission(Box<SignedFindingAdmission>),
     Participation(SignedFindingClaimAllocation),
     Purchase(SignedFindingPurchaseRecord),
     Reveal(SignedFindingPurchaseResult),
@@ -351,10 +353,10 @@ impl HostedMarketDomainArtifact {
         let bytes = match self {
             Self::Finding(artifact) => canonical_json_bytes(artifact),
             Self::ReplayRecipe(artifact) => canonical_json_bytes(artifact),
-            Self::VerifierProfile(artifact) => canonical_json_bytes(artifact),
+            Self::VerifierProfile(artifact) => canonical_json_bytes(artifact.as_ref()),
             Self::BondBacking(artifact) => canonical_json_bytes(artifact),
             Self::MarketTerms(artifact) => canonical_json_bytes(artifact),
-            Self::Admission(artifact) => canonical_json_bytes(artifact),
+            Self::Admission(artifact) => canonical_json_bytes(artifact.as_ref()),
             Self::Participation(artifact) => canonical_json_bytes(artifact),
             Self::Purchase(artifact) => canonical_json_bytes(artifact),
             Self::Reveal(artifact) => canonical_json_bytes(artifact),
