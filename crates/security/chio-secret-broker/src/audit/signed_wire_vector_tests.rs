@@ -62,8 +62,7 @@ fn runner() -> SignedBrokerAuditRunnerAuthorization {
 
 fn comparison_body(runner: &SignedBrokerAuditRunnerAuthorization) -> BrokerAuditComparisonBody {
     let runner_sha256 =
-        runner_authorization_digest(runner, &backend(RUNNER_SEED).public_key().test_unwrap())
-            .test_unwrap();
+        runner_authorization_digest(runner, &backend(RUNNER_SEED).public_key()).test_unwrap();
     BrokerAuditComparisonBody {
         schema: BROKER_AUDIT_COMPARISON_SCHEMA.to_string(),
         issued_at_unix_seconds: 1_784_160_010,
@@ -103,7 +102,7 @@ fn authority_request() -> crate::authority_ipc::SignedAuthorityRequest {
             schema: AUTHORITY_REQUEST_SCHEMA.to_string(),
             request_id: REQUEST_ID.to_string(),
             issued_at_unix_seconds: REQUEST_ISSUED_AT,
-            broker: broker.public_key().test_unwrap(),
+            broker: broker.public_key(),
             operation: AuthorityOperation::Capabilities,
         },
         &broker,
@@ -194,23 +193,17 @@ fn committed_broker_signed_wire_positives_match_the_signing_paths() {
 fn committed_broker_signed_wire_positives_verify_against_the_pinned_keys() {
     let runner = SignedBrokerAuditRunnerAuthorization::from_canonical_bytes(
         &canonical_of("positive/broker-audit-runner-authorization-envelope-v1.json"),
-        &backend(RUNNER_SEED).public_key().test_unwrap(),
+        &backend(RUNNER_SEED).public_key(),
     )
     .test_unwrap();
-    assert_eq!(
-        runner.signer,
-        backend(RUNNER_SEED).public_key().test_unwrap()
-    );
+    assert_eq!(runner.signer, backend(RUNNER_SEED).public_key());
     let comparison = SignedBrokerAuditComparison::from_canonical_bytes(
         &canonical_of("positive/broker-audit-comparison-envelope-v1.json"),
-        &backend(COMPARISON_SEED).public_key().test_unwrap(),
+        &backend(COMPARISON_SEED).public_key(),
     )
     .test_unwrap();
-    verify_broker_audit_comparison(
-        &comparison,
-        &backend(COMPARISON_SEED).public_key().test_unwrap(),
-    )
-    .test_unwrap();
+    verify_broker_audit_comparison(&comparison, &backend(COMPARISON_SEED).public_key())
+        .test_unwrap();
     assert_eq!(
         comparison.body,
         comparison_body(&runner),
@@ -228,7 +221,7 @@ fn committed_broker_signed_wire_positives_verify_against_the_pinned_keys() {
     verify_authority_exchange(
         request,
         response,
-        &backend(AUTHORITY_SEED).public_key().test_unwrap(),
+        &backend(AUTHORITY_SEED).public_key(),
         RESPONSE_ISSUED_AT,
         CLOCK_SKEW_SECONDS,
     )
@@ -262,11 +255,8 @@ fn pins(
     role: chio_core_types::crypto::AuthorityRole,
     seed: u8,
 ) -> chio_core_types::crypto::DisjointRoleKeys {
-    chio_core_types::crypto::DisjointRoleKeys::from_pins([(
-        role,
-        backend(seed).public_key().test_unwrap(),
-    )])
-    .test_unwrap()
+    chio_core_types::crypto::DisjointRoleKeys::from_pins([(role, backend(seed).public_key())])
+        .test_unwrap()
 }
 
 #[test]
@@ -291,7 +281,7 @@ fn runner_authorization_verifies_only_under_its_pinned_runner_role() {
         expected
     );
     let bytes = runner.canonical_bytes().test_unwrap();
-    let other = backend(COMPARISON_SEED).public_key().test_unwrap();
+    let other = backend(COMPARISON_SEED).public_key();
     assert_eq!(
         denied(SignedBrokerAuditRunnerAuthorization::from_canonical_bytes(
             &bytes, &other
@@ -326,7 +316,7 @@ fn comparison_verifies_only_under_its_pinned_broker_role() {
     assert_eq!(
         denied(SignedBrokerAuditComparison::from_canonical_bytes(
             &bytes,
-            &backend(RUNNER_SEED).public_key().test_unwrap(),
+            &backend(RUNNER_SEED).public_key(),
         )),
         expected
     );

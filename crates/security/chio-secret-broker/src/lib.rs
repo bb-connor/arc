@@ -60,6 +60,8 @@ mod encrypted_blob_backend;
 mod private_request_wire;
 #[cfg(all(test, target_os = "linux"))]
 mod process_boundary_tests;
+#[cfg(all(test, feature = "kernel-admission"))]
+mod test_kernel;
 
 pub use adapter_error::AdapterErrorCause;
 pub use encrypted_blob_backend::{

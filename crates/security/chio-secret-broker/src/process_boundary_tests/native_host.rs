@@ -15,8 +15,8 @@ use chio_core_types::{AuthorityRole, RoleSigner, Signer};
 use chio_flow::CategoryLabelMap;
 use chio_kernel::admission_operation::{AdmissionIdentifier, NativeSecurityAuthorityBindingV1};
 use chio_kernel::{
-    BlockingToolServerAdapter, ChioKernel, KernelConfig, SecurityInvocationContext,
-    SecurityInvocationContextV1, SecurityPreDispatchPolicy, ToolCallRequest,
+    BlockingToolServerAdapter, ChioKernel, SecurityInvocationContext, SecurityInvocationContextV1,
+    SecurityPreDispatchPolicy, ToolCallRequest,
 };
 use chio_manifest::{
     sign_manifest, RuntimeToolTopology, ToolAnnotations, ToolDefinition, ToolFlowDeclaration,
@@ -94,32 +94,22 @@ impl NativeHost {
         } = keys;
         let database = directory.join("kernel-authority.sqlite3");
         let kernel_keypair = chio_core_types::crypto::Keypair::from_seed(&[0x5e; 32]);
-        let runtime = DurableAdmissionRuntime::open(&database, &kernel_keypair.public_key())?;
+        let runtime = DurableAdmissionRuntime::open(&database, &crate::test_kernel::receipt_key())?;
         let authority = runtime
             .local_authority_store()
             .ok_or("native broker requires the host's local admission authority")?;
-        let mut kernel = ChioKernel::new(KernelConfig {
-            ca_public_keys: vec![parent.as_ref().map_or_else(
-                || authority_signer.public_key(),
-                |parent| parent.issuer.clone(),
-            )],
-            keypair: kernel_keypair,
-            max_delegation_depth: 5,
-            policy_hash: chio_core_types::crypto::sha256_hex(b"native-broker-process-policy"),
-            allow_sampling: false,
-            allow_sampling_tool_use: false,
-            allow_elicitation: false,
-            max_stream_duration_secs: chio_kernel::DEFAULT_MAX_STREAM_DURATION_SECS,
-            max_stream_total_bytes: chio_kernel::DEFAULT_MAX_STREAM_TOTAL_BYTES,
-            require_web3_evidence: false,
-            allow_ephemeral_receipt_log: false,
-            allow_ephemeral_revocation_store: false,
-            checkpoint_batch_size: chio_kernel::DEFAULT_CHECKPOINT_BATCH_SIZE,
-            retention_config: None,
-            memory_budget: chio_kernel::MemoryBudgetConfig::defaults(),
-            deadlines: chio_kernel::HotPathDeadlineConfig::default(),
-        });
-        let receipts = SqliteReceiptStore::open(directory.join("kernel-receipts.sqlite3"))?;
+        // The parent is issued by the external authority signer, which the
+        // kernel trusts alongside its own Capability key.
+        let mut kernel = crate::test_kernel::kernel(
+            kernel_keypair,
+            &[authority_signer.public_key()],
+            chio_core_types::crypto::sha256_hex(b"native-broker-process-policy"),
+            true,
+        )?;
+        let receipts = SqliteReceiptStore::open(
+            directory.join("kernel-receipts.sqlite3"),
+            crate::test_kernel::receipt_trust()?,
+        )?;
         receipts.wait_for_writer_ready(Duration::from_secs(30))?;
         kernel.set_receipt_store_handle(Arc::new(receipts))?;
         runtime.attach(&mut kernel, None)?;
@@ -129,8 +119,8 @@ impl NativeHost {
             None => CapabilityToken::sign(
                 CapabilityTokenBody {
                     id: "native-parent-process-boundary".into(),
-                    issuer: authority_signer.public_key(),
-                    subject: caller.public_key(),
+                    issuer: authority_signer.public_key().id(),
+                    subject: caller.public_key().id(),
                     issued_at: now.saturating_sub(1),
                     expires_at: now + 300,
                     delegation_chain: Vec::new(),
@@ -141,7 +131,10 @@ impl NativeHost {
                         root_binding: None,
                     }),
                 },
-                authority_signer,
+                &chio_core_types::crypto::RoleSigner::new(
+                    chio_core_types::crypto::AuthorityRole::Capability,
+                    Arc::new(authority_signer.clone()),
+                ),
             )?,
         };
         kernel.register_delegation_parent(&parent)?;

@@ -612,7 +612,7 @@ fn signed_receipt(signer: &Keypair) -> chio_secret_broker::receipt::SignedBroker
             capture_event_id: "capture-event-production-1".to_string(),
             parent_capability_id: "parent-capability-production-1".to_string(),
             broker_capability_id: "broker-capability-production-1".to_string(),
-            subject: Keypair::from_seed(&[42; 32]).public_key(),
+            subject: Keypair::from_seed(&[42; 32]).public_key().id(),
             credential_reference_hash: credential_reference_hash(&credential)
                 .test_expect("credential reference hash"),
             credential_version: credential.version,

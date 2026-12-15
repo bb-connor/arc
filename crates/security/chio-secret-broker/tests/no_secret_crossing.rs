@@ -47,7 +47,7 @@ fn public_response_and_daemon_diagnostics_do_not_contain_seeded_credential() {
             capture_event_id: "capture".to_string(),
             parent_capability_id: "parent-capability".to_string(),
             broker_capability_id: "broker-capability".to_string(),
-            subject: Keypair::from_seed(&[78; 32]).public_key(),
+            subject: Keypair::from_seed(&[78; 32]).public_key().id(),
             credential_reference_hash: "e".repeat(64),
             credential_version: 1,
             normalized_destination: BrokerDestination::parse(

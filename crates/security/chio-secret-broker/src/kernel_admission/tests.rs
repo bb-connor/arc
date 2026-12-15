@@ -4,6 +4,7 @@ use crate::proof::{body_digest, issue_request_proof};
 use crate::protocol::*;
 use chio_core_types::Keypair;
 use chio_kernel::supplemental_quota::BROKER_CAPABILITY_EXECUTION_PROFILE;
+use chio_test_support::prelude::*;
 
 type TestResult<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -124,7 +125,7 @@ fn fixture() -> TestResult<(
         capability_digest: "a".repeat(64),
         request_namespace_digest: "b".repeat(64),
         operation_id: "c".repeat(64),
-        subject: caller.public_key(),
+        subject: caller.public_key().id(),
         request_id: "request-1".into(),
         normalized_destination: r#"{"server_id":"broker-tools","tool_name":"execute"}"#.into(),
         arguments_hash: hex::encode(Sha256::digest(canonical_json_bytes(&execute)?)),
@@ -167,7 +168,7 @@ fn signed_broker_request_cannot_move_between_kernel_requests() -> TestResult {
     changed.capability_id = "other-parent".into();
     mutations.push(changed);
     let mut changed = context.clone();
-    changed.subject = Keypair::generate().public_key();
+    changed.subject = Keypair::generate().public_key().id();
     mutations.push(changed);
     let mut changed = context.clone();
     changed.request_id = "other-request".into();

@@ -607,7 +607,7 @@ mod tests {
                 capture_event_id: attempt.registration.ids.capture_event_id.clone(),
                 parent_capability_id: attempt.registration.parent_capability_id.clone(),
                 broker_capability_id: attempt.registration.broker_capability_id.clone(),
-                subject: Keypair::from_seed(&[72; 32]).public_key(),
+                subject: Keypair::from_seed(&[72; 32]).public_key().id(),
                 credential_reference_hash: "f".repeat(64),
                 credential_version: 1,
                 normalized_destination: BrokerDestination::parse(

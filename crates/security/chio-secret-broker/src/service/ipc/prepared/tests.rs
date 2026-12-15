@@ -63,9 +63,7 @@ impl BrokerIpcHandler for PreparedHandler {
             &authenticated.registration,
             RegisterAttemptAction::Prepare,
             &request.tenant_scope,
-            &authority()
-                .public_key()
-                .map_err(|error| BrokerError::AuthorityUnavailable(error.to_string()))?,
+            &authority().public_key(),
             now,
             0,
         )?;

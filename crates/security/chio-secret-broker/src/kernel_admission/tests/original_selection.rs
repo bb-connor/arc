@@ -25,7 +25,7 @@ use chio_kernel::supplemental_admission::{
     SupplementalAdmissionParticipant, SupplementalAdmissionRegistrationContext,
 };
 use chio_kernel::{
-    ChioKernel, KernelConfig, KernelError, NestedFlowBridge, SecurityInvocationContext,
+    ChioKernel, KernelError, NestedFlowBridge, SecurityInvocationContext,
     SecurityInvocationContextV1, SecurityPreDispatchPolicy, SessionOperationResponse,
     ToolCallRequest, ToolCallResponse, ToolDispatchContext, ToolServerConnection, Verdict,
 };
@@ -267,25 +267,11 @@ impl DurableStore {
 
     fn kernel(&self, authority: &SqliteAuthorityStore) -> TestResult<ChioKernel> {
         let signer = Keypair::generate();
-        let mut kernel = ChioKernel::new(KernelConfig {
-            ca_public_keys: vec![signer.public_key()],
-            keypair: signer,
-            max_delegation_depth: 5,
-            policy_hash: "a".repeat(64),
-            allow_sampling: false,
-            allow_sampling_tool_use: false,
-            allow_elicitation: false,
-            max_stream_duration_secs: 30,
-            max_stream_total_bytes: 1_048_576,
-            require_web3_evidence: false,
-            allow_ephemeral_receipt_log: false,
-            allow_ephemeral_revocation_store: false,
-            checkpoint_batch_size: 0,
-            retention_config: None,
-            memory_budget: chio_kernel::MemoryBudgetConfig::defaults(),
-            deadlines: Default::default(),
-        });
-        let receipts = SqliteReceiptStore::open(self.directory.path().join("receipts.db"))?;
+        let mut kernel = crate::test_kernel::kernel(signer, &[], "a".repeat(64), false)?;
+        let receipts = SqliteReceiptStore::open(
+            self.directory.path().join("receipts.db"),
+            crate::test_kernel::receipt_trust()?,
+        )?;
         receipts.wait_for_writer_ready(std::time::Duration::from_secs(30))?;
         kernel.set_receipt_store_handle(Arc::new(receipts))?;
         kernel.set_revocation_store(Box::new(authority.revocation_store()));
@@ -796,8 +782,10 @@ fn manifests() -> TestResult<Arc<VerifiedManifestRegistry>> {
         BTreeSet::new(),
     )?;
     let mut registry = VerifiedManifestRegistry::default();
+    let server_id = manifest.server_id.clone();
     registry.register(
         sign_manifest(&manifest, &signer)?,
+        &server_id,
         &key.public_key(),
         &BTreeMap::from([(BROKER_TOOL.into(), policy)]),
         &BTreeMap::from([(BROKER_TOOL.into(), RuntimeToolTopology::remote())]),

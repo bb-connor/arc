@@ -80,6 +80,11 @@ fn fixture() -> (Keypair, Keypair, BrokerExecuteRequest) {
         &caller,
     )
     .test_expect("proof");
+    let keys = chio_secret_broker::protocol::SubjectKey::new(
+        caller.public_key().id(),
+        caller.public_key(),
+    )
+    .test_expect("subject key");
     (
         issuer,
         caller,
@@ -89,11 +94,7 @@ fn fixture() -> (Keypair, Keypair, BrokerExecuteRequest) {
             capability,
             proof,
             request,
-            keys: chio_secret_broker::protocol::SubjectKey::new(
-                caller.public_key().id(),
-                caller.public_key(),
-            )
-            .test_expect("subject key"),
+            keys,
         },
     )
 }
