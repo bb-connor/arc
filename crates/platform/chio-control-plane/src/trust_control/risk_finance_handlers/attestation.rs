@@ -61,8 +61,12 @@ pub(crate) async fn handle_runtime_attestation_appraisal_import(
             return plain_http_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string())
         }
     };
-    Json::<RuntimeAttestationAppraisalImportReport>(
-        build_runtime_attestation_appraisal_import_report(&request, now),
-    )
-    .into_response()
+    let keys = match state.config.runtime_attestation_import_keys() {
+        Ok(keys) => keys,
+        Err(error) => return plain_http_error(StatusCode::FORBIDDEN, &error.to_string()),
+    };
+    match build_runtime_attestation_appraisal_import_report(&request, now, keys) {
+        Ok(report) => Json::<RuntimeAttestationAppraisalImportReport>(report).into_response(),
+        Err(error) => plain_http_error(StatusCode::BAD_REQUEST, &error.to_string()),
+    }
 }

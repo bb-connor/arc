@@ -64,6 +64,7 @@ fn metrics_state(service_token: &str) -> TrustServiceState {
         enterprise_providers_file: None,
         federation_policies_file: None,
         federation_identity: None,
+        runtime_attestation_import_signers: None,
         scim_lifecycle_file: None,
         verifier_policies_file: None,
         verifier_challenge_db_path: None,

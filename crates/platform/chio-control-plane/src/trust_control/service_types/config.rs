@@ -110,6 +110,9 @@ pub struct TrustServiceConfig {
     /// Enrolled own-organization FederationIdentity keys. `None` refuses
     /// every federation admission policy.
     pub federation_identity: Option<Arc<chio_core::crypto::DisjointRoleKeys>>,
+    /// Enrolled signers of imported runtime-attestation appraisal results.
+    /// `None` refuses every import.
+    pub runtime_attestation_import_signers: Option<Arc<chio_core::crypto::DisjointRoleKeys>>,
     pub scim_lifecycle_file: Option<PathBuf>,
     pub verifier_policies_file: Option<PathBuf>,
     pub verifier_challenge_db_path: Option<PathBuf>,
@@ -162,6 +165,20 @@ impl TrustServiceConfig {
                     .to_string(),
             )
         })
+    }
+
+    /// The one resolver for imported appraisal result signers.
+    pub(crate) fn runtime_attestation_import_keys(
+        &self,
+    ) -> Result<&chio_core::crypto::DisjointRoleKeys, CliError> {
+        self.runtime_attestation_import_signers
+            .as_deref()
+            .ok_or_else(|| {
+                CliError::cli_other_error(
+                    "runtime attestation appraisal import requires enrolled result signers"
+                        .to_string(),
+                )
+            })
     }
 
     /// Isolated configuration tests have no issuing kernel. Supply only a
@@ -537,6 +554,7 @@ mod service_config_tests {
             enterprise_providers_file: None,
             federation_policies_file: None,
             federation_identity: None,
+            runtime_attestation_import_signers: None,
             scim_lifecycle_file: None,
             verifier_policies_file: None,
             verifier_challenge_db_path: None,
