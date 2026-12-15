@@ -164,8 +164,8 @@ pub use normalized::{
     NormalizedVerdict, NormalizedVerifiedCapability,
 };
 pub use receipts::{
-    evaluate_for_receipt, sign_receipt, sign_receipt_relaying_trusted_body,
-    sign_receipt_with_handle, DurableTerminalBinding, DurableTerminalSigner,
+    evaluate_for_receipt, sign_receipt, sign_receipt_for_verified_capability,
+    sign_receipt_relaying_trusted_body, sign_receipt_with_handle, DurableTerminalBinding, DurableTerminalSigner,
     NativeCancellationAdmission, NativeCancellationBinding, NativeCancellationPayment,
     NativeCancellationReturn, NativeCancellationReturnSigner, NativeCancellationSigner,
     NativeCleanupBinding, NativeCleanupSigner, NativeReceiptBinding, NativeReceiptSigner,

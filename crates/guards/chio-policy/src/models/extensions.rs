@@ -5,6 +5,7 @@ use super::enums::{DetectionLevel, OriginDefaultBehavior, TransitionTrigger};
 use super::rules::{EgressRule, ToolAccessRule};
 use chio_core::appraisal::AttestationVerifierFamily;
 use chio_core::capability::{runtime_attestation::RuntimeAssuranceTier, scope::MonetaryAmount};
+use chio_core::ppm::Ppm;
 use serde::{Deserialize, Serialize};
 
 // ---------------------------------------------------------------------------
@@ -277,37 +278,49 @@ pub struct ReputationScoringConfig {
     pub temporal_decay_half_life_days: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub probationary_receipt_count: Option<u64>,
+    /// Highest score, in parts per million, an agent still in probation may hold.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub probationary_score_ceiling: Option<f64>,
+    pub probationary_score_ceiling_ppm: Option<Ppm>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub probationary_min_days: Option<u64>,
 }
 
+/// Metric weights for the local reputation score. Each weight is parts per
+/// million (`0..=1_000_000`), so the hashed policy carries no float.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReputationWeights {
+    /// Weight of the boundary pressure metric, in parts per million.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub boundary_pressure: Option<f64>,
+    pub boundary_pressure_ppm: Option<Ppm>,
+    /// Weight of the resource stewardship metric, in parts per million.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub resource_stewardship: Option<f64>,
+    pub resource_stewardship_ppm: Option<Ppm>,
+    /// Weight of the least privilege metric, in parts per million.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub least_privilege: Option<f64>,
+    pub least_privilege_ppm: Option<Ppm>,
+    /// Weight of the history depth metric, in parts per million.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub history_depth: Option<f64>,
+    pub history_depth_ppm: Option<Ppm>,
+    /// Weight of the tool diversity metric, in parts per million.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tool_diversity: Option<f64>,
+    pub tool_diversity_ppm: Option<Ppm>,
+    /// Weight of the delegation hygiene metric, in parts per million.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub delegation_hygiene: Option<f64>,
+    pub delegation_hygiene_ppm: Option<Ppm>,
+    /// Weight of the reliability metric, in parts per million.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reliability: Option<f64>,
+    pub reliability_ppm: Option<Ppm>,
+    /// Weight of the incident correlation metric, in parts per million.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub incident_correlation: Option<f64>,
+    pub incident_correlation_ppm: Option<Ppm>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReputationTier {
-    pub score_range: [f64; 2],
+    /// Inclusive `[low, high]` score band of the tier, in parts per million.
+    pub score_range_ppm: [Ppm; 2],
     pub max_scope: ReputationTierScope,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub promotion: Option<ReputationPromotion>,
@@ -337,8 +350,9 @@ pub struct ReputationTierScope {
 #[serde(deny_unknown_fields)]
 pub struct ReputationPromotion {
     pub target: String,
+    /// Lowest score, in parts per million, that allows promotion.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub min_score: Option<f64>,
+    pub min_score_ppm: Option<Ppm>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_receipts: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -350,14 +364,18 @@ pub struct ReputationPromotion {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReputationRequiredMetrics {
+    /// Highest boundary pressure, in parts per million, that allows promotion.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub boundary_pressure_max: Option<f64>,
+    pub boundary_pressure_max_ppm: Option<Ppm>,
+    /// Lowest reliability, in parts per million, that allows promotion.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reliability_min: Option<f64>,
+    pub reliability_min_ppm: Option<Ppm>,
+    /// Lowest least-privilege score, in parts per million, that allows promotion.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub least_privilege_min: Option<f64>,
+    pub least_privilege_min_ppm: Option<Ppm>,
+    /// Lowest delegation hygiene, in parts per million, that allows promotion.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub delegation_hygiene_min: Option<f64>,
+    pub delegation_hygiene_min_ppm: Option<Ppm>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -373,8 +391,9 @@ pub struct ReputationDemotion {
 pub struct ReputationTrigger {
     #[serde(rename = "type")]
     pub kind: String,
+    /// Score threshold, in parts per million, for score-based triggers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub threshold: Option<f64>,
+    pub threshold_ppm: Option<Ppm>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub count: Option<u64>,
 }
@@ -444,8 +463,9 @@ pub struct ThreatIntelDetection {
     pub enabled: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pattern_db: Option<String>,
+    /// Lowest cosine similarity, in parts per million, that counts as a threat-intel match.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub similarity_threshold: Option<f64>,
+    pub similarity_threshold_ppm: Option<Ppm>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub top_k: Option<usize>,
 }

@@ -36,10 +36,10 @@ mod authorities {
     };
 }
 
-#[path = "support/role_authorities.rs"]
-mod role_authorities;
 #[path = "support/receipt_snapshot.rs"]
 mod receipt_snapshot;
+#[path = "support/role_authorities.rs"]
+mod role_authorities;
 use receipt_snapshot::receipt_snapshot;
 
 const KERNEL_SEED: [u8; 32] = [
@@ -166,6 +166,7 @@ async fn full_signing_queue_increments_block_counter_without_dropping() -> Resul
     let snapshot = receipt_snapshot(&keypair)
         .map_err(|error| format!("receipt slot install failed: {error}"))?;
     let handle = signing_task::SigningTaskHandle::with_capacity(1);
+    let _metric = signing_task::QUEUE_BLOCK_METRIC_TEST_LOCK.lock().await;
 
     let (queued_body, queued_content) = make_body(1, &keypair)?;
     // The signer binds the signing nonce and recomputes the id before
@@ -174,17 +175,14 @@ async fn full_signing_queue_increments_block_counter_without_dropping() -> Resul
     // SHA-256 hash of the fixture.
     let queued_expected_id = expected_signed_id(&queued_body)?;
     let queued = handle
-        .try_sign(Arc::clone(&snapshot), queued_body, queued_content)
+        .try_sign(Arc::clone(&snapshot), queued_body, queued_content, None)
         .map_err(|_| "first request should queue before spawned task runs".to_string())?;
     let before = rendered_signing_queue_block_total()?;
 
     let (blocked_body, blocked_content) = make_body(2, &keypair)?;
     let blocked_expected_id = expected_signed_id(&blocked_body)?;
-    let mut blocked = Box::pin(handle.sign(
-        Arc::clone(&snapshot),
-        blocked_body,
-        blocked_content,
-    ));
+    let mut blocked =
+        Box::pin(handle.sign(Arc::clone(&snapshot), blocked_body, blocked_content, None));
     let waker = noop_waker();
     let mut context = Context::from_waker(&waker);
     // A full queue routes the producer to the INLINE
