@@ -4918,10 +4918,6 @@
       "path": "crates/kernel/chio-kernel-core/src/capability_verify.rs"
     },
     {
-      "type": "VerifiedPassport",
-      "path": "crates/kernel/chio-kernel-core/src/passport_verify.rs"
-    },
-    {
       "type": "ReceiptReadContext",
       "path": "crates/kernel/chio-kernel/src/receipt_query.rs"
     },
@@ -4967,8 +4963,6 @@
       "path": "crates/products/chio-proof-room/src/verified.rs"
     }
   ],
-  "frost_secret_owner": "crates/platform/chio-store-sqlite/src/frost_store/ceremony/inbox.rs",
-  "frost_secret_extraction_sites": 2,
   "decoder_census": {
     "crates/core/chio-adversarial-suite/src/lib.rs": [
       "from_slice::from_slice"

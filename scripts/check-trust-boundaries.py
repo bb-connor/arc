@@ -467,14 +467,12 @@ def check(root, catalog):
         ):
             errors.append(f"proof implements Deserialize: {proof['type']}")
     for path, text in files.items():
-        if re.search(r"\.secret_bytes\s*\(", text) and path != catalog["frost_secret_owner"]:
-            errors.append(f"FROST plaintext extracted outside encrypted custody: {path}")
+        if re.search(r"\.secret_bytes\s*\(", text):
+            errors.append(f"FROST plaintext extracted after encrypted custody was retired: {path}")
         if "FrostAuthenticatedDkgPackage" in text:
             errors.append(f"removed shared FROST package reintroduced: {path}")
         if "with_strict_tenant_isolation" in text or "include_null_tenant" in text:
             errors.append(f"tenant compatibility fallback reintroduced: {path}")
-    if len(re.findall(r"\.secret_bytes\s*\(", files[catalog["frost_secret_owner"]])) != catalog["frost_secret_extraction_sites"]:
-        errors.append("encrypted custody FROST plaintext extraction inventory changed")
     return errors, found
 
 
