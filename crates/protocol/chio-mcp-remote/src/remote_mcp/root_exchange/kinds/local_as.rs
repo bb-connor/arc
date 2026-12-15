@@ -24,21 +24,20 @@
 //! values, and inherits the subject root's `assertion_exp`. It is open to the client the subject token was issued to,
 //! public clients included.
 
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use base64::Engine as _;
 use chio_core::capability::anchor::AnchorKind;
 use chio_core::capability::scope::ChioScope;
 use chio_core::crypto::PublicKey;
-use chio_core::root_authority::{Jwk, JwsAlgorithm, Sha256Digest};
+use chio_core::root_authority::Sha256Digest;
 use chio_core::sha256;
 use serde::Serialize;
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value};
 
 use super::super::claims::{required_seconds, required_string, scope_values, string};
 use super::super::error::RootExchangeError;
 use super::super::evidence::AnchorEvidence;
 use super::super::jws::{CompactJws, VerifyingKey};
 use super::super::replay::{ReplayKey, ReplayNamespace};
+use crate::jws_algorithm::JwsAlgorithm;
 use crate::{ChioSenderConstraintClaims, SenderRequest};
 
 const KIND: AnchorKind = AnchorKind::ChioLocalAs;
@@ -249,16 +248,8 @@ struct LocalToken {
     sender_constraint: Option<ChioSenderConstraintClaims>,
 }
 
-fn local_key(server: &LocalAuthorizationServer<'_>) -> Result<VerifyingKey, RootExchangeError> {
-    let jwk: Jwk = serde_json::from_value(json!({
-        "kid": "local-as",
-        "kty": "OKP",
-        "crv": "Ed25519",
-        "alg": "EdDSA",
-        "x": URL_SAFE_NO_PAD.encode(server.key.ed25519_bytes().map_err(|_| RootExchangeError::IdpKeyUnusable)?),
-    }))
-    .map_err(|error| RootExchangeError::Canonicalization(error.to_string()))?;
-    VerifyingKey::from_jwk(&jwk).ok_or(RootExchangeError::IdpKeyUnusable)
+fn local_key(server: &LocalAuthorizationServer<'_>) -> VerifyingKey {
+    VerifyingKey::ml_dsa_87(server.key.clone())
 }
 
 fn verify_token(
@@ -268,10 +259,10 @@ fn verify_token(
     now: u64,
 ) -> Result<LocalToken, RootExchangeError> {
     let jws = CompactJws::parse(token)?;
-    if jws.header().alg != JwsAlgorithm::EdDSA {
+    if jws.header().alg != JwsAlgorithm::MlDsa87 {
         return Err(RootExchangeError::AlgorithmNotAdmitted);
     }
-    let jws = jws.verify_with(&local_key(server)?)?;
+    let jws = jws.verify_with(&local_key(server))?;
     let claims = jws.claims();
     if required_string(claims, "iss")? != server.issuer {
         return Err(RootExchangeError::IssuerMismatch);

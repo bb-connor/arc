@@ -472,7 +472,7 @@
           "maxItems": 10,
           "uniqueItems": true,
           "items": {
-            "$ref": "root-anchor.schema.json#/$defs/JwsAlgorithm"
+            "$ref": "root-anchor.schema.json#/$defs/JwsAlgLabel"
           }
         },
         "claims": {
