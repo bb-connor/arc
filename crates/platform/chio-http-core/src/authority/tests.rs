@@ -123,6 +123,18 @@ fn signers_with_capability(capability: &Keypair) -> HttpAuthoritySigners {
     }
 }
 
+/// A receipt store's trust in the authority's own Receipt signer.
+fn signer_receipt_trust(
+    signers: &HttpAuthoritySigners,
+) -> Result<chio_kernel::receipt_store::ReceiptTrustSource, Box<dyn std::error::Error>> {
+    let key = signers.receipt.public_key()?;
+    let trusted = chio_kernel::test_support::edge::receipt_trust(key)
+        .map_err(|error| -> Box<dyn std::error::Error> { error })?;
+    Ok(chio_kernel::receipt_store::ReceiptTrustSource::fixed(
+        trusted,
+    ))
+}
+
 fn role_signers() -> HttpAuthoritySigners {
     signers_with_capability(&Keypair::generate())
 }
@@ -296,9 +308,12 @@ fn builder_with_durable_stores_evaluates_without_persistence_deny(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let dir = tempfile::tempdir()?;
     secure_directory(dir.path())?;
-    let receipt_store: Arc<dyn chio_kernel::ReceiptStore> = Arc::new(
-        chio_store_sqlite::SqliteReceiptStore::open(dir.path().join("receipts.db"))?,
-    );
+    let signers = role_signers();
+    let receipt_store: Arc<dyn chio_kernel::ReceiptStore> =
+        Arc::new(chio_store_sqlite::SqliteReceiptStore::open(
+            dir.path().join("receipts.db"),
+            signer_receipt_trust(&signers)?,
+        )?);
     let revocation_store: Arc<dyn chio_kernel::RevocationStore> = Arc::new(
         chio_store_sqlite::SqliteRevocationStore::open(dir.path().join("revocations.db"))?,
     );
@@ -323,7 +338,7 @@ fn builder_with_durable_stores_evaluates_without_persistence_deny(
             custody.clone(),
             custody,
         )
-        .build(role_signers(), sha256_hex(b"policy"))?;
+        .build(signers, sha256_hex(b"policy"))?;
 
     let query = HashMap::new();
     let result = authority.evaluate(safe_get_input(&query)).test_unwrap();
@@ -738,9 +753,12 @@ fn configured_external_issuer_allows_deny_by_default() {
 #[test]
 fn revoked_presented_capability_denies_deny_by_default() -> Result<(), Box<dyn std::error::Error>> {
     let dir = tempfile::tempdir()?;
-    let receipt_store: Arc<dyn chio_kernel::ReceiptStore> = Arc::new(
-        chio_store_sqlite::SqliteReceiptStore::open(dir.path().join("receipts.db"))?,
-    );
+    let signers = role_signers();
+    let receipt_store: Arc<dyn chio_kernel::ReceiptStore> =
+        Arc::new(chio_store_sqlite::SqliteReceiptStore::open(
+            dir.path().join("receipts.db"),
+            signer_receipt_trust(&signers)?,
+        )?);
     let revocation_store: Arc<dyn chio_kernel::RevocationStore> = Arc::new(
         chio_store_sqlite::SqliteRevocationStore::open(dir.path().join("revocations.db"))?,
     );
@@ -753,7 +771,7 @@ fn revoked_presented_capability_denies_deny_by_default() -> Result<(), Box<dyn s
         .receipt_store(receipt_store)
         .revocation_store(revocation_store)
         .trusted_capability_issuers(vec![external_issuer.public_key()])
-        .build(role_signers(), "policy-hash".to_string())?;
+        .build(signers, "policy-hash".to_string())?;
 
     let capability = signed_capability_token_json(&external_issuer, "cap-revoked");
     let query = HashMap::new();

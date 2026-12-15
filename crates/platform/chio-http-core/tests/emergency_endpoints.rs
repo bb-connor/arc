@@ -22,12 +22,13 @@ use chio_http_core::{
     EmergencyStatusResponse, EMERGENCY_ADMIN_TOKEN_HEADER, EMERGENCY_RESUME_PATH,
     EMERGENCY_STATUS_PATH, EMERGENCY_STOP_PATH,
 };
+use chio_kernel::test_support::edge::{pin_capability_scope, test_kernel};
 use chio_kernel::Verdict as KernelVerdict;
 use chio_kernel::{
-    ChioKernel, KernelConfig, KernelError, NestedFlowBridge, ServerId, ToolCallRequest,
-    ToolServerConnection, DEFAULT_CHECKPOINT_BATCH_SIZE, DEFAULT_MAX_STREAM_DURATION_SECS,
-    DEFAULT_MAX_STREAM_TOTAL_BYTES, EMERGENCY_STOP_DENY_REASON,
+    ChioKernel, KernelError, NestedFlowBridge, ServerId, ToolCallRequest, ToolServerConnection,
+    EMERGENCY_STOP_DENY_REASON,
 };
+use chio_test_support::prelude::TestResultOk;
 
 const ADMIN_TOKEN: &str = "unit-test-admin-token";
 
@@ -84,24 +85,7 @@ impl ToolServerConnection for EchoServer {
 }
 
 fn build_kernel() -> ChioKernel {
-    let mut kernel = ChioKernel::new(KernelConfig {
-        keypair: Keypair::generate(),
-        ca_public_keys: vec![],
-        max_delegation_depth: 4,
-        policy_hash: "http-emergency-test-policy".to_string(),
-        allow_sampling: false,
-        allow_sampling_tool_use: false,
-        allow_elicitation: false,
-        max_stream_duration_secs: DEFAULT_MAX_STREAM_DURATION_SECS,
-        max_stream_total_bytes: DEFAULT_MAX_STREAM_TOTAL_BYTES,
-        require_web3_evidence: false,
-        allow_ephemeral_receipt_log: true,
-        allow_ephemeral_revocation_store: true,
-        checkpoint_batch_size: DEFAULT_CHECKPOINT_BATCH_SIZE,
-        retention_config: None,
-        memory_budget: chio_kernel::MemoryBudgetConfig::defaults(),
-        deadlines: chio_kernel::HotPathDeadlineConfig::default(),
-    });
+    let mut kernel = test_kernel().test_expect("test kernel");
     kernel.register_tool_server(Box::new(EchoServer {
         id: "srv-a".to_string(),
         tool: "read_file".to_string(),
@@ -128,6 +112,7 @@ fn issue_capability(admin: &EmergencyAdmin, agent: &Keypair) -> CapabilityToken 
         resource_grants: Vec::new(),
         prompt_grants: Vec::new(),
     };
+    pin_capability_scope(admin.kernel(), &scope).test_expect("pin capability scope");
     admin
         .kernel()
         .issue_capability(&agent.public_key(), scope, 300)

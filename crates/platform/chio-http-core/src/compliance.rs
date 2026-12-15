@@ -156,6 +156,8 @@ pub fn handle_compliance_score(
 mod tests {
     use super::*;
     use chio_core::receipt::evidence::{EvidenceChildReceiptScope, EvidenceExportQuery};
+    use chio_kernel::test_support::edge::test_kernel;
+    use chio_test_support::prelude::TestResultOk;
 
     fn clean_report() -> ComplianceReport {
         ComplianceReport {
@@ -199,25 +201,7 @@ mod tests {
             config: None,
         })
         .unwrap();
-        let keypair = chio_core_types::crypto::Keypair::generate();
-        let kernel = Arc::new(ChioKernel::new(chio_kernel::KernelConfig {
-            keypair,
-            ca_public_keys: vec![],
-            max_delegation_depth: 1,
-            policy_hash: "ph".to_string(),
-            allow_sampling: false,
-            allow_sampling_tool_use: false,
-            allow_elicitation: false,
-            max_stream_duration_secs: chio_kernel::DEFAULT_MAX_STREAM_DURATION_SECS,
-            max_stream_total_bytes: chio_kernel::DEFAULT_MAX_STREAM_TOTAL_BYTES,
-            require_web3_evidence: false,
-            allow_ephemeral_receipt_log: true,
-            allow_ephemeral_revocation_store: true,
-            checkpoint_batch_size: chio_kernel::DEFAULT_CHECKPOINT_BATCH_SIZE,
-            retention_config: None,
-            memory_budget: chio_kernel::MemoryBudgetConfig::defaults(),
-            deadlines: chio_kernel::HotPathDeadlineConfig::default(),
-        }));
+        let kernel = Arc::new(test_kernel().test_expect("compliance test kernel"));
         let err = handle_compliance_score(&kernel, &source, &body, 0).unwrap_err();
         assert_eq!(err.status(), 400);
     }
@@ -235,25 +219,7 @@ mod tests {
             config: None,
         })
         .unwrap();
-        let keypair = chio_core_types::crypto::Keypair::generate();
-        let kernel = Arc::new(ChioKernel::new(chio_kernel::KernelConfig {
-            keypair,
-            ca_public_keys: vec![],
-            max_delegation_depth: 1,
-            policy_hash: "ph".to_string(),
-            allow_sampling: false,
-            allow_sampling_tool_use: false,
-            allow_elicitation: false,
-            max_stream_duration_secs: chio_kernel::DEFAULT_MAX_STREAM_DURATION_SECS,
-            max_stream_total_bytes: chio_kernel::DEFAULT_MAX_STREAM_TOTAL_BYTES,
-            require_web3_evidence: false,
-            allow_ephemeral_receipt_log: true,
-            allow_ephemeral_revocation_store: true,
-            checkpoint_batch_size: chio_kernel::DEFAULT_CHECKPOINT_BATCH_SIZE,
-            retention_config: None,
-            memory_budget: chio_kernel::MemoryBudgetConfig::defaults(),
-            deadlines: chio_kernel::HotPathDeadlineConfig::default(),
-        }));
+        let kernel = Arc::new(test_kernel().test_expect("compliance test kernel"));
         let resp = handle_compliance_score(&kernel, &source, &body, 0).unwrap();
         assert!(resp.score.score > 900);
     }
