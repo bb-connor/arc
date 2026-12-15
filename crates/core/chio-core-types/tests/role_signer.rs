@@ -1419,14 +1419,14 @@ fn role_table_matches_the_card() {
         (ChannelFunding, 2),
         (ChannelReservation, 1),
         (ChannelReleasePublisher, 1),
-        (Subject, 130),
+        (Subject, 126),
         (QuorumMember, 2),
         (EpochAnchor, 1),
         (SlotAnchor, 1),
         (FederationIdentity, 4),
         (ReleaseBuilder, 1),
         (GovernanceAuthority, 6),
-        (OperatorConfig, 7),
+        (OperatorConfig, 8),
         (SecretBroker, 7),
         (AttestationAuthority, 3),
         (ProofBundleIssuer, 2),
@@ -1447,7 +1447,7 @@ fn role_table_matches_the_card() {
         *actual.entry(*role).or_default() += 1;
     }
     assert_eq!(actual, expected);
-    assert_eq!(schema_role_rows().len(), 291);
+    assert_eq!(schema_role_rows().len(), 288);
 }
 
 #[test]
