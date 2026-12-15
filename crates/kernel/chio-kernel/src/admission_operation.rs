@@ -79,9 +79,10 @@ pub use nonce_preflight::{
 };
 pub(crate) use original_authority::OriginalEnrollmentId;
 pub use original_authority::{
-    AdmissionAuthorityUse, OriginalAdmissionAuthorities, OriginalAdmissionAuthority,
-    OriginalThresholdAuthority, OriginalThresholdRoute, OriginalToolEnrollment,
-    OriginalToolRotationGuard, UnavailableOriginalAdmissionAuthorities,
+    AdmissionAuthorityUse, FenceStore, InProcessToolCustody, IndependentToolCustody,
+    OriginalAdmissionAuthorities, OriginalAdmissionAuthority, OriginalThresholdAuthority,
+    OriginalThresholdRoute, OriginalToolEnrollment, OriginalToolRotationGuard, RetainedToolOrigins,
+    UnavailableOriginalAdmissionAuthorities,
 };
 pub use projection::*;
 pub use recovery::*;
