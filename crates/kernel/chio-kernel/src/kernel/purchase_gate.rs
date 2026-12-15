@@ -24,6 +24,10 @@ use crate::runtime::ToolCallRequest;
 
 use super::{ChioKernel, KernelError};
 
+/// Named denial for a pool debit presented without durable admission.
+pub(crate) const POOL_DEBIT_REQUIRES_BOUND_CALLER: &str =
+    "finding pool debit requires a bound durable caller";
+
 /// The purchase marker and its paired output digest recovered from one
 /// selected grant, before context verification.
 pub(crate) struct PurchaseMarkedGrant<'a> {
@@ -37,6 +41,7 @@ fn validate_verified_purchase_binding(
     request: &ToolCallRequest,
     verified: &VerifiedFindingPurchase,
     verifier: &dyn FindingPurchaseVerifier,
+    binding: &FindingCallerBinding<'_>,
     caller: &PublicKey,
     usage: PurchaseSubjectUse,
 ) -> Result<(), FindingDenial> {
@@ -57,13 +62,7 @@ fn validate_verified_purchase_binding(
             "purchase context omits the advertised reveal media type",
         ));
     }
-    let purchaser = verifier.resolve_purchase_subject(
-        &request.request_id,
-        &request.capability.id,
-        verified,
-        &request.capability.subject,
-        usage,
-    )?;
+    let purchaser = verifier.resolve_purchase_subject(binding, verified, usage)?;
     if purchaser.as_bytes() != caller.as_bytes()
         || !pool_payer_matches(
             &purchaser,
@@ -227,12 +226,12 @@ impl ChioKernel {
         Ok(caller)
     }
 
-    fn require_purchase_caller(
+    fn require_purchase_caller<'b>(
         &self,
         request: &ToolCallRequest,
-        caller_binding: Option<&FindingCallerBinding<'_>>,
+        caller_binding: Option<&FindingCallerBinding<'b>>,
         usage: PurchaseSubjectUse,
-    ) -> Result<PublicKey, FindingDenial> {
+    ) -> Result<(FindingCallerBinding<'b>, PublicKey), FindingDenial> {
         let binding = caller_binding.ok_or_else(|| {
             FindingDenial::unavailable("marked purchase requires the original caller binding")
         })?;
@@ -241,14 +240,14 @@ impl ChioKernel {
                 "purchase caller binding belongs to another request",
             ));
         }
-        self.resolve_finding_purchase_caller(binding, usage)
+        let caller = self.resolve_finding_purchase_caller(binding, usage)?;
+        Ok((*binding, caller))
     }
 
     pub(crate) fn verified_finding_pool_funding(
         &self,
+        binding: &FindingCallerBinding<'_>,
         purchase: &VerifiedFindingPurchase,
-        operation_id: &str,
-        tenant_id: Option<&str>,
         caller: &PublicKey,
     ) -> Result<
         crate::finding_purchase::FindingPoolFunding,
@@ -258,7 +257,7 @@ impl ChioKernel {
         self.finding_purchase_verifier
             .as_deref()
             .ok_or(FindingPoolLedgerError::PoolBindingConflict)?
-            .verify_funding(purchase, operation_id, tenant_id, caller)
+            .verify_funding(binding, purchase, caller)
             .map_err(|_| FindingPoolLedgerError::PoolBindingConflict)
     }
 
@@ -340,9 +339,12 @@ impl ChioKernel {
 
     pub(crate) fn verify_purchase_context_for_pool(
         &self,
+        caller: Option<&FindingCallerBinding<'_>>,
         view: &FindingPurchaseContextView<'_>,
         purchaser: &PublicKey,
     ) -> Result<VerifiedFindingPurchase, FindingDenial> {
+        let caller =
+            caller.ok_or_else(|| FindingDenial::unavailable(POOL_DEBIT_REQUIRES_BOUND_CALLER))?;
         let verifier = self.finding_purchase_verifier.as_ref().ok_or_else(|| {
             FindingDenial::unavailable(
                 "finding pool debit requires the kernel's configured purchase verifier",
@@ -354,7 +356,7 @@ impl ChioKernel {
             ));
         }
         let verified = verifier
-            .verify_purchase(view)
+            .verify_purchase(caller, view)
             .map_err(|denial| denial.prefixed("purchase context rejected"))?;
         if verified.finding_id != view.marker.finding_id
             || verified.listing_id != view.marker.listing_id
@@ -370,17 +372,20 @@ impl ChioKernel {
 
     pub(crate) fn verify_purchase_admission_for_pool(
         &self,
+        caller: Option<&FindingCallerBinding<'_>>,
         view: &FindingPurchaseContextView<'_>,
         verified: &VerifiedFindingPurchase,
         now_unix_secs: u64,
     ) -> Result<(), FindingDenial> {
+        let caller =
+            caller.ok_or_else(|| FindingDenial::unavailable(POOL_DEBIT_REQUIRES_BOUND_CALLER))?;
         let verifier = self.finding_purchase_verifier.as_ref().ok_or_else(|| {
             FindingDenial::unavailable(
                 "finding pool debit requires the kernel's configured purchase verifier",
             )
         })?;
         verifier
-            .verify_purchase_admission(view, verified, now_unix_secs)
+            .verify_purchase_admission(caller, view, verified, now_unix_secs)
             .map_err(|denial| denial.prefixed("purchase admission rejected"))
     }
 
@@ -429,7 +434,7 @@ impl ChioKernel {
                 "purchase-marked delivery requires a configured purchase verifier",
             ));
         };
-        let caller =
+        let (binding, caller) =
             self.require_purchase_caller(request, caller_binding, PurchaseSubjectUse::Fresh)?;
         let view = FindingPurchaseContextView {
             caller_subject: caller.id(),
@@ -442,7 +447,7 @@ impl ChioKernel {
             expected_output_digest: marked.expected_output_digest,
         };
         let mut verified = verifier
-            .verify_purchase(&view)
+            .verify_purchase(&binding, &view)
             .map_err(|denial| denial.prefixed("purchase context rejected"))?;
         validate_verified_purchase_binding(
             &marked,
@@ -450,6 +455,7 @@ impl ChioKernel {
             request,
             &verified,
             verifier.as_ref(),
+            &binding,
             &caller,
             PurchaseSubjectUse::Fresh,
         )?;
@@ -499,7 +505,7 @@ impl ChioKernel {
         let verifier = self.finding_purchase_verifier.as_deref().ok_or_else(|| {
             FindingDenial::unavailable("durable purchase requires the original purchase verifier")
         })?;
-        let caller =
+        let (binding, caller) =
             self.require_purchase_caller(request, caller_binding, PurchaseSubjectUse::Historical)?;
         validate_verified_purchase_binding(
             &marked,
@@ -507,6 +513,7 @@ impl ChioKernel {
             request,
             &verified,
             verifier,
+            &binding,
             &caller,
             PurchaseSubjectUse::Historical,
         )?;
@@ -684,9 +691,12 @@ impl ChioKernel {
                 "purchase-marked delivery requires a configured purchase verifier",
             ));
         };
+        let caller = caller_binding.ok_or_else(|| {
+            FindingDenial::unavailable("marked purchase requires the original caller binding")
+        })?;
         // Reuse the exact view checked against the original Fresh caller.
         verifier
-            .verify_purchase_admission(&view, &verified, now_unix_secs)
+            .verify_purchase_admission(caller, &view, &verified, now_unix_secs)
             .map_err(|denial| denial.prefixed("purchase admission rejected"))?;
         if let Some(status) = verified.status_proof.as_ref() {
             let proof_b64 = request
@@ -932,10 +942,12 @@ mod tests {
 
         fn verify_purchase(
             &self,
+            caller: &FindingCallerBinding<'_>,
             view: &FindingPurchaseContextView<'_>,
         ) -> Result<VerifiedFindingPurchase, FindingDenial> {
             self.pure_checks.fetch_add(1, Ordering::SeqCst);
-            if view.caller_subject != self.enrolled_id
+            if caller.durable_operation_id != PURCHASE_OPERATION
+                || view.caller_subject != self.enrolled_id
                 || view.context_b64 != "cHVyY2hhc2U="
                 || view.capability.id != self.capability_id
             {
@@ -948,17 +960,15 @@ mod tests {
 
         fn resolve_purchase_subject(
             &self,
-            request_id: &str,
-            capability_id: &str,
+            caller: &FindingCallerBinding<'_>,
             purchase: &VerifiedFindingPurchase,
-            expected: &KeyId,
             usage: PurchaseSubjectUse,
         ) -> Result<PublicKey, FindingDenial> {
             self.calls.fetch_add(1, Ordering::SeqCst);
-            if request_id != "purchase-snapshot-rotation"
-                || capability_id != self.capability_id
+            if caller.request.request_id != "purchase-snapshot-rotation"
+                || caller.admission.id() != self.capability_id
                 || purchase.purchase_intent_id != "purchase-intent-1"
-                || expected != &self.enrolled_id
+                || caller.admission.subject() != self.enrolled_id
                 || usage != self.usage
             {
                 return Err(FindingDenial::unavailable("no matching purchase pin"));
@@ -968,9 +978,8 @@ mod tests {
 
         fn verify_funding(
             &self,
+            _: &FindingCallerBinding<'_>,
             _: &VerifiedFindingPurchase,
-            _: &str,
-            _: Option<&str>,
             _: &PublicKey,
         ) -> Result<FindingPoolFunding, FindingDenial> {
             Err(FindingDenial::unavailable(
@@ -980,12 +989,14 @@ mod tests {
 
         fn verify_purchase_admission(
             &self,
+            caller: &FindingCallerBinding<'_>,
             view: &FindingPurchaseContextView<'_>,
             verified: &VerifiedFindingPurchase,
             _: u64,
         ) -> Result<(), FindingDenial> {
             self.live_checks.fetch_add(1, Ordering::SeqCst);
-            if view.caller_subject != self.enrolled_id
+            if caller.durable_operation_id != PURCHASE_OPERATION
+                || view.caller_subject != self.enrolled_id
                 || verified != &self.purchase
                 || self.usage != PurchaseSubjectUse::Fresh
             {
@@ -996,6 +1007,7 @@ mod tests {
 
         fn mark_capture_pending(
             &self,
+            _: &FindingCallerBinding<'_>,
             _: &VerifiedFindingPurchase,
             _: u64,
         ) -> Result<(), FindingDenial> {
@@ -1406,11 +1418,20 @@ mod tests {
             arguments: &fixture.request.arguments,
             expected_output_digest: marked.expected_output_digest,
         };
+        let binding = purchase_binding(&fixture.request, &fixture.admission);
+        assert_eq!(
+            fixture
+                .kernel
+                .verify_purchase_context_for_pool(None, &view, &fixture.buyer)
+                .expect_err("a pool debit needs a bound durable caller")
+                .detail(),
+            POOL_DEBIT_REQUIRES_BOUND_CALLER
+        );
         for purchaser in [&fixture.buyer, &other] {
             assert_eq!(
                 fixture
                     .kernel
-                    .verify_purchase_context_for_pool(&view, purchaser)
+                    .verify_purchase_context_for_pool(Some(&binding), &view, purchaser)
                     .expect_err("caller must match both purchaser and capability")
                     .code(),
                 FindingDenialCode::BindingMismatch
@@ -1420,7 +1441,7 @@ mod tests {
         view.caller_subject = fixture.buyer.id();
         let verified = fixture
             .kernel
-            .verify_purchase_context_for_pool(&view, &fixture.buyer)
+            .verify_purchase_context_for_pool(Some(&binding), &view, &fixture.buyer)
             .expect("pinned pool purchaser");
         assert_eq!(verified.payer_key_hex, fixture.buyer.to_text());
         assert_eq!(pin.pure_checks.load(Ordering::SeqCst), 1);
