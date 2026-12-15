@@ -287,7 +287,7 @@ jobs:
           sudo apt-get install -y musl-tools
           rustup target add x86_64-unknown-linux-musl
           cargo auditable build --release --locked --target x86_64-unknown-linux-gnu \
-            -p chio-secret-broker -p chio-active-response-authority -p chio-keyring --bins
+            -p chio-secret-broker -p chio-keyring --bins
           cargo auditable build --release --locked --target x86_64-unknown-linux-musl \
             -p chio-cage-init --bin chio-cage-init --features real-linux-enforcement
           cargo auditable build --release --locked --target x86_64-unknown-linux-musl \
@@ -402,7 +402,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for binary in chio-secret-brokerd chio-active-response-authorityd chio-keylog-witness chio-keylog-audit chio-cage-init chio-broker-mcp chio-tool-repo-reader chio-tool-artifact-writer chio-tool-digest; do
+          for binary in chio-secret-brokerd chio-keylog-witness chio-keylog-audit chio-cage-init chio-broker-mcp chio-tool-repo-reader chio-tool-artifact-writer chio-tool-digest; do
             target=x86_64-unknown-linux-gnu
             case "$binary" in
               chio-cage-init|chio-broker-mcp|chio-tool-*) target=x86_64-unknown-linux-musl ;;

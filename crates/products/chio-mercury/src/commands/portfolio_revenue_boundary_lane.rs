@@ -207,11 +207,12 @@ fn build_portfolio_revenue_boundary_profile(
 
 fn export_portfolio_revenue_boundary(
     output: &Path,
+    authorities: &MercuryAuthorities,
 ) -> Result<MercuryPortfolioRevenueBoundaryExportSummary, CliError> {
     ensure_empty_directory(output)?;
 
     let program_family_stage = TempStage::new("chio-mercury-portfolio-revenue-stage");
-    let program_family = export_program_family(program_family_stage.path())?;
+    let program_family = export_program_family(program_family_stage.path(), authorities)?;
     let workflow_id = program_family.workflow_id.clone();
 
     let program_family_dir = output.join("program-family");
@@ -667,8 +668,9 @@ fn print_validation_summary(
 pub fn cmd_mercury_portfolio_revenue_boundary_export(
     output: &Path,
     json_output: bool,
+    authorities: &MercuryAuthorities,
 ) -> Result<(), CliError> {
-    let summary = export_portfolio_revenue_boundary(output)?;
+    let summary = export_portfolio_revenue_boundary(output, authorities)?;
 
     if json_output {
         println!("{}", serde_json::to_string_pretty(&summary)?);
@@ -682,11 +684,12 @@ pub fn cmd_mercury_portfolio_revenue_boundary_export(
 pub fn cmd_mercury_portfolio_revenue_boundary_validate(
     output: &Path,
     json_output: bool,
+    authorities: &MercuryAuthorities,
 ) -> Result<(), CliError> {
     ensure_empty_directory(output)?;
 
     let revenue_boundary_dir = output.join("portfolio-revenue-boundary");
-    let summary = export_portfolio_revenue_boundary(&revenue_boundary_dir)?;
+    let summary = export_portfolio_revenue_boundary(&revenue_boundary_dir, authorities)?;
     let validation_report_file = output.join("validation-report.json");
     let decision_record = MercuryPortfolioRevenueBoundaryDecisionRecord {
         workflow_id: summary.workflow_id.clone(),

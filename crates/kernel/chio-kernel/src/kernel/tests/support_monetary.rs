@@ -990,7 +990,7 @@ pub(super) fn make_credit_bond(fixture: CreditBondFixture<'_>) -> SignedCreditBo
             mixed_currency_book: false,
             confidence: CreditScorecardConfidence::High,
             band: CreditScorecardBand::Prime,
-            overall_score: 0.95,
+            overall_score_ppm: chio_core_types::Ppm::from_const(950_000),
             anomaly_count: 0,
             probationary: false,
         },
