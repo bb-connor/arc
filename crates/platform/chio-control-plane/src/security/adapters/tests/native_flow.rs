@@ -37,7 +37,6 @@ fn registry_with_description(
     clearance: InformationLabel,
     description: Option<String>,
 ) -> TestResult<Arc<VerifiedManifestRegistry>> {
-    let signer = Keypair::from_seed(&[73; 32]);
     let manifest = ToolManifest {
         schema: TOOL_MANIFEST_SCHEMA.into(),
         server_id: "server-a".into(),
@@ -61,14 +60,18 @@ fn registry_with_description(
         }],
         server_tools: Vec::new(),
         required_permissions: None,
-        public_key: signer.public_key().to_hex(),
+        signer: crate::test_keys::key_id(73),
     };
     let policy =
         AuthoritativeToolPolicy::new(vec![clearance], InformationLabel::bottom(), BTreeSet::new())?;
     let mut registry = VerifiedManifestRegistry::default();
     registry.register(
-        sign_manifest(&manifest, &signer)?,
-        &signer.public_key(),
+        sign_manifest(
+            &manifest,
+            &crate::test_keys::role_signer(73, chio_core::crypto::AuthorityRole::Manifest),
+        )?,
+        "server-a",
+        &crate::test_keys::public_key(73),
         &BTreeMap::from([("send".into(), policy)]),
         &BTreeMap::from([(
             "send".into(),

@@ -25,3 +25,23 @@ pub(crate) fn secure_directory(path: &Path) {
     #[cfg(not(unix))]
     let _ = path;
 }
+
+/// Pin `scope` as the operator policy for `kernel`'s local Capability
+/// issuer, before any capability for it is evaluated. A later pin for the
+/// same issuer replaces it, so pin the exact scope the test issues.
+pub(crate) fn pin_capability_scope(
+    kernel: &chio_kernel::ChioKernel,
+    scope: &chio_core::capability::scope::ChioScope,
+) -> Result<(), Box<dyn std::error::Error>> {
+    use chio_core::crypto::Signer;
+    let issuer = kernel
+        .authority_snapshot()
+        .authorities()
+        .capability()
+        .public_key()?;
+    kernel.set_capability_trust_root(
+        issuer,
+        chio_core::capability::attenuation::scope_hash(scope)?,
+    )?;
+    Ok(())
+}

@@ -2,7 +2,6 @@ pub(super) use super::build_attested_finding_batch_publication;
 pub(super) use super::AttestedFindingAdmissionArtifacts;
 pub(super) use super::AttestedFindingBatchPlanner;
 pub(super) use super::AttestedFindingDispatchCommittedResume;
-pub(super) use super::AttestedFindingPreDispatchReconstruction;
 pub(super) use super::AttestedFindingResponseCompletionProof;
 pub(super) use super::AttestedFindingResponseCoordinator;
 pub(super) use super::AttestedFindingResponsePolicyPlanner;
@@ -12,7 +11,6 @@ pub(super) use super::CorrelationAttestor;
 pub(super) use super::CorrelationPort;
 pub(super) use super::DurableAttestedFindingBatchPlanner;
 pub(super) use super::DurableCorrelationIngress;
-pub(super) use super::KernelActiveResponseApprovalVerifier;
 pub(super) use super::KernelAttestedFindingResponseCoordinator;
 pub(super) use super::NativeSecurityEventVerifier;
 pub(super) use super::PreparedAttestedFindingResponse;
@@ -35,7 +33,7 @@ pub(super) use chio_core::capability::governance::GOVERNED_RESPONSE_PLAN_SCHEMA;
 pub(super) use chio_core::capability::scope::{ChioScope, Operation, ToolGrant};
 pub(super) use chio_core::capability::threshold_approval::ThresholdApproverIdentity;
 pub(super) use chio_core::capability::token::CapabilityTokenBody;
-pub(super) use chio_core::{canonical_json_bytes, Ed25519Backend, Keypair};
+pub(super) use chio_core::{canonical_json_bytes, Keypair};
 pub(super) use chio_core_types::receipt::body::{ChioReceipt, ChioReceiptBody};
 pub(super) use chio_core_types::receipt::decision::ToolCallAction;
 pub(super) use chio_core_types::receipt::kinds::{
@@ -50,9 +48,11 @@ pub(super) use chio_kernel::security_admission_operation::{
     AdmissionOperationKind, AdmissionOperationState, AdmissionOperationStore,
     ReplayReservationState,
 };
+pub(super) use chio_kernel::test_support::active_response::{
+    self as kernel_fixture, FixtureFindingAuthority,
+};
 pub(super) use chio_kernel::threshold_approval::ThresholdApprovalProposalBody;
 pub(super) use chio_kernel::threshold_approval::ThresholdApprovalRequirement;
-pub(super) use chio_kernel::ActiveResponseArtifactAuthorityAttestationBody;
 pub(super) use chio_kernel::ActiveResponseCommittedDispatch;
 pub(super) use chio_kernel::ActiveResponseExecutionApproval;
 pub(super) use chio_kernel::ActiveResponseExecutionRequest;
@@ -230,9 +230,8 @@ pub(super) fn signed_event_kind_at(
     .unwrap_or_else(|error| panic!("event body: {error}"));
     let canonical_body =
         canonical_json_bytes(&body).unwrap_or_else(|error| panic!("canonical body: {error}"));
-    let signed =
-        SignedSecurityEvent::sign_with_backend(body.clone(), &Ed25519Backend::new(keypair.clone()))
-            .unwrap_or_else(|error| panic!("sign event: {error}"));
+    let signed = SignedSecurityEvent::sign(body.clone(), &keypair.clone())
+        .unwrap_or_else(|error| panic!("sign event: {error}"));
     let source_evidence = canonical_json_bytes(&signed)
         .unwrap_or_else(|error| panic!("canonical signed event: {error}"));
     UnverifiedSecurityEvent {
@@ -311,7 +310,7 @@ pub(super) fn receipt_event(
         "projection_version": SECURITY_EVENT_RECEIPT_PROJECTION_VERSION,
     }))
     .unwrap_or_else(|error| panic!("receipt action: {error}"));
-    let receipt = ChioReceipt::sign_with_backend(
+    let receipt = ChioReceipt::sign(
         ChioReceiptBody {
             id: String::new(),
             timestamp: ingest_time_unix_ms / 1_000,
@@ -332,10 +331,10 @@ pub(super) fn receipt_event(
             metadata: Some(json!({"security_event_projection": projection})),
             trust_level: TrustLevel::Verified,
             tenant_id: Some(body.tenant_id.as_str().to_string()),
-            kernel_key: keypair.public_key(),
-            bbs_projection_version: None,
+            signer: keypair.public_key().id(),
+            subject: None,
         },
-        &Ed25519Backend::new(keypair.clone()),
+        &keypair.clone(),
     )
     .unwrap_or_else(|error| panic!("receipt sign: {error}"));
     let source_evidence =
@@ -543,35 +542,6 @@ pub(super) fn reverse_lexicographic_findings() -> Vec<AuthoritativeCorrelatedFin
     findings
 }
 
-pub(super) struct TestFindingAuthority {
-    pub(super) findings: BTreeMap<OpaqueReceiptRef, AuthoritativeCorrelatedFindingEvidence>,
-}
-
-impl TestFindingAuthority {
-    pub(super) fn new(findings: &[AuthoritativeCorrelatedFindingEvidence]) -> Self {
-        Self {
-            findings: findings
-                .iter()
-                .map(|finding| (finding.evidence_id().clone(), finding.clone()))
-                .collect(),
-        }
-    }
-}
-
-impl ActiveResponseFindingAuthority for TestFindingAuthority {
-    fn ensure_ready(&self) -> Result<(), ActiveResponseFindingAuthorityError> {
-        Ok(())
-    }
-
-    fn load_correlated_finding(
-        &self,
-        evidence_id: &OpaqueReceiptRef,
-    ) -> Result<Option<AuthoritativeCorrelatedFindingEvidence>, ActiveResponseFindingAuthorityError>
-    {
-        Ok(self.findings.get(evidence_id).cloned())
-    }
-}
-
 pub(super) fn response_policy_selection() -> AttestedFindingResponsePolicySelection {
     let canonical_contribution = CanonicalBody::new(b"{\"maximum_invocations\":1}".to_vec())
         .unwrap_or_else(|error| panic!("policy contribution: {error}"));
@@ -613,10 +583,6 @@ pub(super) struct RecordingResponsePolicy;
 impl AttestedFindingResponsePolicyPlanner for RecordingResponsePolicy {
     fn ensure_ready(&self) -> PortResult<()> {
         Ok(())
-    }
-
-    fn trusted_artifact_authority(&self) -> PortResult<chio_core::PublicKey> {
-        Ok(Keypair::from_seed(&[91_u8; 32]).public_key())
     }
 
     fn select_response_policy(
@@ -665,21 +631,6 @@ impl AttestedFindingResponseCoordinator for RecordingResponseCoordinator {
         _: &PreparedActiveResponseDispatchBinding,
     ) -> PortResult<AttestedFindingDispatchCommittedResume> {
         Ok(AttestedFindingDispatchCommittedResume::NotDispatchCommitted)
-    }
-
-    fn reconstruct_pre_dispatch(
-        &self,
-        plan: &ReservedAttestedFindingResponsePlan,
-        artifacts: AttestedFindingAdmissionArtifacts,
-        binding: &PreparedActiveResponseDispatchBinding,
-    ) -> PortResult<AttestedFindingPreDispatchReconstruction> {
-        let prepared = self.prepare_admission(plan, artifacts)?;
-        if prepared.durable_dispatch_binding(plan.response_plan())? != *binding {
-            return Err(PortError::integrity_failure());
-        }
-        Ok(AttestedFindingPreDispatchReconstruction::Prepared(
-            Box::new(prepared),
-        ))
     }
 
     fn terminate_never_committed(
@@ -761,21 +712,6 @@ impl AttestedFindingResponseCoordinator for ArtifactEnforcingCoordinator {
         Ok(AttestedFindingDispatchCommittedResume::NotDispatchCommitted)
     }
 
-    fn reconstruct_pre_dispatch(
-        &self,
-        plan: &ReservedAttestedFindingResponsePlan,
-        artifacts: AttestedFindingAdmissionArtifacts,
-        binding: &PreparedActiveResponseDispatchBinding,
-    ) -> PortResult<AttestedFindingPreDispatchReconstruction> {
-        let prepared = self.prepare_admission(plan, artifacts)?;
-        if prepared.durable_dispatch_binding(plan.response_plan())? != *binding {
-            return Err(PortError::integrity_failure());
-        }
-        Ok(AttestedFindingPreDispatchReconstruction::Prepared(
-            Box::new(prepared),
-        ))
-    }
-
     fn terminate_never_committed(
         &self,
         _: &chio_security_types::ResponsePlan,
@@ -830,10 +766,6 @@ impl AttestedFindingResponsePolicyPlanner for MissingArtifactResponsePolicy {
         Ok(())
     }
 
-    fn trusted_artifact_authority(&self) -> PortResult<chio_core::PublicKey> {
-        Ok(Keypair::from_seed(&[91_u8; 32]).public_key())
-    }
-
     fn select_response_policy(
         &self,
         _: &AuthoritativeCorrelatedFindingEvidence,
@@ -850,10 +782,6 @@ pub(super) struct SelectiveArtifactResponsePolicy {
 impl AttestedFindingResponsePolicyPlanner for SelectiveArtifactResponsePolicy {
     fn ensure_ready(&self) -> PortResult<()> {
         Ok(())
-    }
-
-    fn trusted_artifact_authority(&self) -> PortResult<chio_core::PublicKey> {
-        Ok(Keypair::from_seed(&[91_u8; 32]).public_key())
     }
 
     fn select_response_policy(
@@ -1089,7 +1017,7 @@ pub(super) fn durable_test_planner(
         DurableAttestedFindingBatchPlanner::new(
             Arc::clone(store) as Arc<dyn AttestedFindingBatchStore>,
             Arc::clone(store) as Arc<dyn AttestedFindingResponseOutboxStore>,
-            Arc::new(TestFindingAuthority::new(std::slice::from_ref(&finding))),
+            Arc::new(FixtureFindingAuthority::new(std::slice::from_ref(&finding))),
             Arc::new(RecordingResponsePolicy),
             Arc::new(RecordingResponseCoordinator::default()),
             Arc::new(FixedClock(10_002)),
@@ -1251,10 +1179,6 @@ impl AttestedFindingResponsePolicyPlanner for RecoveryPolicy {
         Ok(())
     }
 
-    fn trusted_artifact_authority(&self) -> PortResult<chio_core::PublicKey> {
-        Ok(Keypair::from_seed(&[91_u8; 32]).public_key())
-    }
-
     fn select_response_policy(
         &self,
         _: &AuthoritativeCorrelatedFindingEvidence,
@@ -1288,10 +1212,6 @@ pub(super) struct GovernedRecoveryPolicy {
 impl AttestedFindingResponsePolicyPlanner for GovernedRecoveryPolicy {
     fn ensure_ready(&self) -> PortResult<()> {
         Ok(())
-    }
-
-    fn trusted_artifact_authority(&self) -> PortResult<chio_core::PublicKey> {
-        Ok(Keypair::from_seed(&[91_u8; 32]).public_key())
     }
 
     fn select_response_policy(
@@ -1354,24 +1274,6 @@ impl RecoveryCoordinator {
             recovery_calls: None,
             resume_calls: None,
             termination_calls: Arc::new(AtomicUsize::new(0)),
-            cancel_calls: Arc::new(AtomicUsize::new(0)),
-            effects,
-        }
-    }
-
-    fn never_committed(effects: Arc<AtomicUsize>, termination_calls: Arc<AtomicUsize>) -> Self {
-        Self {
-            fail_prepare: false,
-            fail_execute: false,
-            never_committed: true,
-            allow_expired_termination: false,
-            live_ready: true,
-            committed_recovery: None,
-            dispatch_committed_recovery: None,
-            resume_integrity_failure: false,
-            recovery_calls: None,
-            resume_calls: None,
-            termination_calls,
             cancel_calls: Arc::new(AtomicUsize::new(0)),
             effects,
         }
@@ -1527,21 +1429,6 @@ impl AttestedFindingResponseCoordinator for RecoveryCoordinator {
         ))
     }
 
-    fn reconstruct_pre_dispatch(
-        &self,
-        plan: &ReservedAttestedFindingResponsePlan,
-        artifacts: AttestedFindingAdmissionArtifacts,
-        binding: &PreparedActiveResponseDispatchBinding,
-    ) -> PortResult<AttestedFindingPreDispatchReconstruction> {
-        let prepared = self.prepare_admission(plan, artifacts)?;
-        if prepared.durable_dispatch_binding(plan.response_plan())? != *binding {
-            return Err(PortError::integrity_failure());
-        }
-        Ok(AttestedFindingPreDispatchReconstruction::Prepared(
-            Box::new(prepared),
-        ))
-    }
-
     fn terminate_never_committed(
         &self,
         response_plan: &chio_security_types::ResponsePlan,
@@ -1640,7 +1527,7 @@ pub(super) fn recovery_planner(
     DurableAttestedFindingBatchPlanner::new(
         Arc::clone(&store) as Arc<dyn AttestedFindingBatchStore>,
         store as Arc<dyn AttestedFindingResponseOutboxStore>,
-        Arc::new(TestFindingAuthority::new(findings)),
+        Arc::new(FixtureFindingAuthority::new(findings)),
         policy,
         coordinator,
         clock,
@@ -1845,8 +1732,6 @@ mod operation_committed_dispatch_resumes_after_executor_readback_is_missing;
 
 mod rewritten_prepared_binding_resume_failure_stays_outcome_unknown;
 
-mod authoritative_never_committed_probe_closes_prepared_dispatch_terminally;
-
 mod expired_prepared_dispatch_terminates_without_mutable_live_dependencies;
 
 mod startup_drain_does_not_confuse_deferred_backlog_with_empty_due_scan;
@@ -1855,6 +1740,8 @@ mod startup_drain_fails_closed_at_the_record_backlog_limit;
 
 mod planner_api_accepts_only_authoritative_signed_finding_evidence;
 
-mod prepared_crash_is_recovered_exactly_once_with_two_workers;
+mod prepared_crash_is_never_resumed_by_two_workers;
+
+mod restarted_coordinator_does_not_resume_a_prepared_response_and_expiry_sweeps_it;
 
 mod authority_boundaries;

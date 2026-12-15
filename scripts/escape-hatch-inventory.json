@@ -35,8 +35,6 @@
     "crates/kernel/chio-kernel/src/tool_outcome/release/terminal.rs::sign_channel_terminal_outcome_commitment_for_test": 1,
     "crates/kernel/chio-kernel/src/tool_outcome/security_release.rs::inspect_for_test": 1,
     "crates/platform/chio-control-plane/src/security/active_response/executor.rs::execute_automatic_for_test": 1,
-    "crates/platform/chio-control-plane/src/security/active_response_authority/client.rs::new_for_test_with_same_process_policy": 1,
-    "crates/platform/chio-control-plane/src/security/active_response_authority/protocol.rs::new_for_test_with_same_process_policy": 1,
     "crates/platform/chio-control-plane/src/security/orchestration/teardown.rs::run_detached_teardown_inline_for_test": 1,
     "crates/platform/chio-control-plane/src/security/scheduler_worker/custody.rs::acquire_without_service_for_test": 1,
     "crates/platform/chio-control-plane/src/security/scheduler_worker/custody.rs::take_retained_job_for_test": 1,

@@ -5,6 +5,7 @@ use chio_core::PublicKey;
 use chio_kernel::IndexedSecurityEvidenceStore;
 use chio_security_types::ports::{LineageFenceMaintenanceRequest, ScheduledWork};
 use chio_security_types::ResponsePlan;
+use chio_test_support::prelude::TestResultOk;
 pub(super) struct DryRunStateSource(pub(super) Arc<SqliteSecurityStateStore>);
 impl chio_security_types::response_simulation::ResponseSimulationSnapshotSource
     for DryRunStateSource
@@ -19,23 +20,19 @@ impl chio_security_types::response_simulation::ResponseSimulationSnapshotSource
 
 // Parent and recovery subprocess share this test-only Receipt enrollment.
 // The executor, operator and submitted artifacts supply no receipt authority.
-const DRY_RUN_RECEIPT_SEED: &[u8; 32] = b"chio.cp7.dry-run.receipt.test.v1";
+pub(super) const DRY_RUN_RECEIPT_SEED: u8 = 0x84;
 
+// Enroll a faulting backend under the dry-run Receipt pin.
 fn enrolled_receipt_authority(backend: Arc<dyn Signer>) -> Arc<SecurityReceiptAuthority> {
-    let pinned = Keypair::from_seed(DRY_RUN_RECEIPT_SEED).public_key();
     let signer = Arc::new(RoleSigner::new(AuthorityRole::Receipt, backend));
     Arc::new(
-        SecurityReceiptAuthority::new(signer, pinned)
+        SecurityReceiptAuthority::new(signer, crate::test_keys::public_key(DRY_RUN_RECEIPT_SEED))
             .unwrap_or_else(|error| panic!("receipt enrollment: {error}")),
     )
 }
 
-pub(super) fn dry_run_receipt_authority() -> Arc<SecurityReceiptAuthority> {
-    enrolled_receipt_authority(Arc::new(Keypair::from_seed(DRY_RUN_RECEIPT_SEED)))
-}
-
 pub(super) fn signed_receipt_bytes(receipt: &ChioReceipt) -> Vec<u8> {
-    let pinned = Keypair::from_seed(DRY_RUN_RECEIPT_SEED).public_key();
+    let pinned = crate::test_keys::public_key(DRY_RUN_RECEIPT_SEED);
     assert!(receipt
         .verify_signature(&pinned)
         .unwrap_or_else(|error| panic!("receipt verification: {error}")));
@@ -81,7 +78,7 @@ pub(super) fn dry_run_service(
             .unwrap_or_else(|e| panic!("simulation state: {e}")),
     );
     let store = Arc::new(
-        SqliteReceiptStore::open(&fixture.paths.receipts)
+        SqliteReceiptStore::open(&fixture.paths.receipts, real_adapter_receipt_trust())
             .unwrap_or_else(|e| panic!("simulation receipts: {e}")),
     );
     let receipts: Arc<dyn chio_kernel::IndexedSecurityEvidenceStore> = match failure {
@@ -96,7 +93,8 @@ pub(super) fn dry_run_service(
         crate::security::ProductionResponseSimulator::new(
             Arc::new(DryRunStateSource(state)),
             receipts,
-            dry_run_receipt_authority(),
+            crate::test_keys::security_receipt_authority(DRY_RUN_RECEIPT_SEED)
+                .test_expect("test key fixture"),
             Digest32::new([0x91; 32]),
         )
         .unwrap_or_else(|e| panic!("simulation service: {e}")),
@@ -219,30 +217,6 @@ fn response_dry_run_receipt_failures_do_not_create_authority_or_effects() {
     }
 }
 
-fn resign_dry_run_artifacts(
-    fixture: &RealAdapterFixture,
-    artifacts: &mut AttestedFindingAdmissionArtifacts,
-) {
-    let AttestedFindingAdmissionArtifactPayload::Kernel(payload) = &mut artifacts.payload else {
-        panic!("native payload required");
-    };
-    let mut body = payload.authority_attestation.body.clone();
-    body.artifact_payload_digest = chio_kernel::active_response_admission_artifact_payload_digest(
-        &fixture.plan.response_plan().authorization_body(),
-        &payload.operator_capability,
-        &payload.governed_intent,
-        &payload.submission_proof,
-        &payload.threshold_proposal,
-        &payload.approval_tokens,
-    )
-    .unwrap_or_else(|e| panic!("artifact digest: {e}"));
-    payload.authority_attestation = ActiveResponseArtifactAuthorityAttestation::sign_with_backend(
-        body,
-        &Ed25519Backend::new(fixture.submission_authority.clone()),
-    )
-    .unwrap_or_else(|e| panic!("authority attestation: {e}"));
-}
-
 #[test]
 fn response_dry_run_missing_and_expired_real_approvals_are_denied_without_reservation() {
     for expired in [false, true] {
@@ -254,14 +228,14 @@ fn response_dry_run_missing_and_expired_real_approvals_are_denied_without_reserv
             panic!("native payload required");
         };
         if expired {
-            let approver = Keypair::from_seed(&[0x86; 32]);
             let original = &payload.approval_tokens[0];
-            let now = real_adapter_now_unix_seconds();
+            let now =
+                kernel_fixture::now_unix_seconds().unwrap_or_else(|error| panic!("clock: {error}"));
             payload.approval_tokens = vec![GovernedApprovalToken::sign(
                 GovernedApprovalTokenBody {
                     id: original.id.clone(),
-                    approver: original.approver.clone(),
-                    subject: original.subject.clone(),
+                    approver: original.approver,
+                    subject: original.subject,
                     governed_intent_hash: original.governed_intent_hash.clone(),
                     threshold_proposal_hash: original.threshold_proposal_hash.clone(),
                     request_id: original.request_id.clone(),
@@ -269,13 +243,15 @@ fn response_dry_run_missing_and_expired_real_approvals_are_denied_without_reserv
                     expires_at: now - 1,
                     decision: GovernedApprovalDecision::Approved,
                 },
-                &approver,
+                &crate::test_keys::role_signer(
+                    kernel_fixture::APPROVER_SEED[0],
+                    chio_core::crypto::AuthorityRole::Subject,
+                ),
             )
             .unwrap_or_else(|e| panic!("expired token: {e}"))];
         } else {
             payload.approval_tokens.clear();
         }
-        resign_dry_run_artifacts(&fixture, &mut artifacts);
         let request = artifacts
             .into_simulation_request(fixture.plan.response_plan().clone())
             .unwrap_or_else(|e| panic!("simulation request: {e}"));
@@ -321,14 +297,10 @@ fn response_dry_run_profile_cannot_prepare_live_dispatch() {
 
 pub(super) struct DryRunFixturePolicy {
     pub(super) artifacts: AttestedFindingAdmissionArtifacts,
-    pub(super) authority: PublicKey,
 }
 impl AttestedFindingResponsePolicyPlanner for DryRunFixturePolicy {
     fn ensure_ready(&self) -> PortResult<()> {
         Ok(())
-    }
-    fn trusted_artifact_authority(&self) -> PortResult<PublicKey> {
-        Ok(self.authority.clone())
     }
     fn load_admission_artifacts(
         &self,
@@ -405,7 +377,6 @@ fn response_dry_run_scheduler_outbox_completes_without_live_work_and_recovers_re
             std::slice::from_ref(&fixture.finding),
             Arc::new(DryRunFixturePolicy {
                 artifacts: fixture.artifacts.clone(),
-                authority: fixture.submission_authority.public_key(),
             }),
             coordinator,
             fixture.clock.clone(),
@@ -566,7 +537,8 @@ fn response_dry_run_diagnostic_preserves_integrity_class_after_uncertain_append(
         Arc::new(DiagnosticReadbackFailure {
             reads: std::sync::atomic::AtomicUsize::new(0),
         }),
-        dry_run_receipt_authority(),
+        crate::test_keys::security_receipt_authority(DRY_RUN_RECEIPT_SEED)
+            .test_expect("test key fixture"),
         Digest32::new([0x91; 32]),
     )
     .unwrap_or_else(|error| panic!("service: {error}"));
@@ -641,7 +613,8 @@ fn response_dry_run_diagnostic_retains_readiness_native_and_clock_failures() {
         let error = crate::security::ProductionResponseSimulator::new(
             Arc::new(DryRunStateSource(source)),
             Arc::new(DiagnosticReadinessFailure { clock }),
-            dry_run_receipt_authority(),
+            crate::test_keys::security_receipt_authority(DRY_RUN_RECEIPT_SEED)
+                .test_expect("test key fixture"),
             Digest32::new([0x91; 32]),
         )
         .err()
@@ -743,14 +716,14 @@ fn assert_signing_failure(fault: SigningFault) {
     );
     let receipts = Arc::new(DryRunReceiptFailure {
         inner: Arc::new(
-            SqliteReceiptStore::open(&fixture.paths.receipts)
+            SqliteReceiptStore::open(&fixture.paths.receipts, real_adapter_receipt_trust())
                 .unwrap_or_else(|error| panic!("receipts: {error}")),
         ),
         after_commit: false,
         append_calls: AtomicUsize::new(0),
     });
     let backend = Arc::new(DiagnosticSigningFailure {
-        key: Keypair::from_seed(DRY_RUN_RECEIPT_SEED),
+        key: crate::test_keys::keypair(DRY_RUN_RECEIPT_SEED),
         unavailable: AtomicBool::new(false),
         calls: AtomicUsize::new(0),
         fault,

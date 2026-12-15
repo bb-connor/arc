@@ -5,14 +5,16 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Wake, Waker};
 
+use chio_core::capability::attenuation::scope_hash;
 use chio_core::capability::scope::{ChioScope, MonetaryAmount, Operation, ToolGrant};
 use chio_core::capability::token::CapabilityToken;
-use chio_core::crypto::Keypair;
+use chio_core::crypto::{AuthorityRole, Keypair};
 use chio_core::receipt::body::ChioReceipt;
 use chio_core::receipt::lineage::ChildRequestReceipt;
 use chio_core::session::{
     CreateElicitationOperation, CreateElicitationResult, CreateMessageOperation,
-    CreateMessageResult, OperationContext, RequestId, RootDefinition, ToolCallOperation,
+    CreateMessageResult, OAuthBearerFederatedClaims, OAuthBearerSessionAuthInput,
+    OperationContext, RequestId, RootDefinition, SessionAuthContext, ToolCallOperation,
 };
 use chio_kernel::admission_operation::DurableAdmissionMode;
 use chio_kernel::budget_store::{BudgetEventAuthority, BudgetMutationKind, BudgetMutationRecord};
@@ -1620,14 +1622,20 @@ fn kernel_config() -> Result<KernelConfig, String> {
 }
 
 /// A kernel config whose Receipt slot is `receipt`, for a scenario that pins
-/// the same key in a durable receipt store.
+/// the same key in a durable receipt store. Every episode issues `scope()`
+/// from the local Capability slot, so that scope is the slot's trust root.
 fn kernel_config_with_receipt(receipt: Keypair) -> Result<KernelConfig, String> {
+    let authorities =
+        crate::role_authorities::role_authorities(receipt).map_err(|error| error.to_string())?;
+    let issuer = authorities
+        .key_id(AuthorityRole::Capability)
+        .ok_or("missing Capability slot")?;
+    let root = scope_hash(&scope()).map_err(|error| error.to_string())?;
     Ok(KernelConfig {
-        authorities: crate::role_authorities::role_authorities(receipt)
-            .map_err(|error| error.to_string())?,
+        authorities,
         verify_only_keys: Default::default(),
         capability_issuers: Default::default(),
-        capability_trust_roots: Default::default(),
+        capability_trust_roots: [(issuer, root)].into(),
         max_delegation_depth: 5,
         policy_hash: "dst-policy".to_string(),
         allow_sampling: false,
@@ -1649,7 +1657,7 @@ fn kernel_config_with_receipt(receipt: Keypair) -> Result<KernelConfig, String> 
 fn receipt_trust(
     key: chio_core::crypto::PublicKey,
 ) -> Result<chio_kernel::receipt_store::ReceiptTrustSource, String> {
-    use chio_core::crypto::{AuthorityRole, DisjointRoleKeys};
+    use chio_core::crypto::DisjointRoleKeys;
     use chio_kernel::receipt_store::{ReceiptTrustSource, TrustedKernelKeys};
 
     let pins = DisjointRoleKeys::from_pins([(AuthorityRole::Receipt, key.clone())])

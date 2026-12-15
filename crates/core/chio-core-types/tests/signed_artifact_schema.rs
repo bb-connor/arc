@@ -14,10 +14,6 @@ use chio_core_types::{
     sha256_hex, Keypair, OperationKind, RequestId, SessionAuthContext, SessionId, Signature,
 };
 
-#[path = "support/pending_body_freeze.rs"]
-#[allow(dead_code)]
-mod pending_body_freeze;
-
 const UNSUPPORTED_SCHEMA: &str = "chio.unsupported_future_schema.v999";
 const BBS_PROJECTION_MANIFEST_V1_SCHEMA: &str = "chio.bbs-projection.manifest.v1";
 const PROOF_ROOM_FIXTURE_CATALOG_SCHEMA: &str = "chio.proof-room.fixture-catalog.v1";
@@ -279,12 +275,12 @@ fn fiscal_signed_artifact_schemas_are_registered() {
 
 #[test]
 fn root_authority_signed_artifact_schemas_are_registered() {
-    let schema = "chio.root-policy.v1";
+    let (schema, artifact_kind) = ("chio.root-policy.v1", "root_policy");
     assert!(chio_core_types::is_supported_signed_artifact_schema(schema));
     assert!(chio_core_types::built_in_signed_artifact_registry()
         .iter()
         .any(|entry| entry.schema == schema
-            && entry.artifact_kind == "root_policy"
+            && entry.artifact_kind == artifact_kind
             && entry.introduced_by == "root-authority-v1"));
     assert!(!chio_core_types::is_supported_signed_artifact_schema(
         "chio.root-policy.v2"
@@ -706,16 +702,11 @@ fn known_signed_artifact_schemas_match_public_registry_or_internal_exemption() {
     ]
     .into_iter()
     .collect();
-    // Ids registered before their body is frozen have no registry.json row
-    // yet; the body freeze adds it and deletes the list.
-    let pending = pending_body_freeze::pending_body_freeze_ids();
     let missing_schemas: Vec<&str> = chio_core_types::KNOWN_SIGNED_ARTIFACT_SCHEMAS
         .iter()
         .copied()
         .filter(|schema| {
-            !registered_schemas.contains(schema)
-                && !internal_only_schemas.contains(schema)
-                && !pending.contains(schema)
+            !registered_schemas.contains(schema) && !internal_only_schemas.contains(schema)
         })
         .collect();
 

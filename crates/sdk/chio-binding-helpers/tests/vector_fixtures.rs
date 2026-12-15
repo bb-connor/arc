@@ -61,9 +61,6 @@ const PROTOCOL_PRIMITIVES_CORPUS: &str = "tests/bindings/fixtures/protocol-primi
 /// listed file is regenerated, so the entry leaves this list with the
 /// regeneration.
 const WAVE8_PENDING: &[(&str, &str)] = &[
-    (RECEIPT_CORPUS, "kernel_key"),
-    (SIGNING_CORPUS, "public_key_hex"),
-    (CAPABILITY_CORPUS, "signature_valid"),
     (MANIFEST_CORPUS, "signer_key"),
     (PROTOCOL_PRIMITIVES_CORPUS, "kernel_key"),
 ];
@@ -404,7 +401,12 @@ fn sample_scope() -> ChioScope {
         grants: vec![ToolGrant {
             server_id: "srv-files".to_string(),
             tool_name: "file_read".to_string(),
-            operations: vec![Operation::Invoke, Operation::ReadResult],
+            // Delegate: the delegated cases attenuate this scope.
+            operations: vec![
+                Operation::Invoke,
+                Operation::ReadResult,
+                Operation::Delegate,
+            ],
             constraints: vec![Constraint::PathPrefix("/workspace/".to_string())],
             max_invocations: Some(3),
             max_cost_per_invocation: None,
@@ -512,6 +514,13 @@ fn capability_cases() -> Vec<Value> {
     let subject_id = public(&subject).id();
 
     let valid_capability = delegated("cap-bindings-valid", 1710000250);
+    let direct_capability = sign(base_capability_body(
+        "cap-bindings-direct",
+        &issuer,
+        subject_id,
+        1710000200,
+        1710000800,
+    ));
     let expired_capability = sign(base_capability_body(
         "cap-bindings-expired",
         &issuer,
@@ -540,6 +549,13 @@ fn capability_cases() -> Vec<Value> {
     let verify_at = 1710000400;
 
     vec![
+        capability_case_value(
+            "valid_direct_capability",
+            "Capability is directly issued by the pinned issuer, inside its validity window and correctly signed.",
+            &direct_capability,
+            verify_at,
+            &trust,
+        ),
         capability_case_value(
             "valid_delegated_capability",
             "Capability is signed correctly and carries a valid delegation link. The binding helper verifies direct issuance only, so it refuses the chain.",
@@ -784,36 +800,6 @@ fn indented_pretty_json(value: &Value, indent: &str) -> String {
         .replace('\n', &format!("\n{indent}"))
 }
 
-fn null_observation_outcome_case(signer: &RoleSigner, trust: &Trust) -> Value {
-    let action = ToolCallAction::from_parameters(json!({
-        "path": "/workspace/docs/roadmap.md",
-        "mode": "read"
-    }))
-    .test_unwrap("null observation action");
-    let receipt = ChioReceipt::sign(
-        base_receipt_body(
-            "rcpt-bindings-null-observation",
-            action,
-            Decision::Allow,
-            public(signer).id(),
-        ),
-        signer,
-    )
-    .test_unwrap("sign null observation receipt");
-    let mut receipt_json =
-        serde_json::to_value(&receipt).test_unwrap("serialize null observation receipt");
-    receipt_json["observation_outcome"] = Value::Null;
-    let decoded: ChioReceipt =
-        serde_json::from_value(receipt_json.clone()).test_unwrap("decode null observation receipt");
-    json!({
-        "id": "mediated_decision_with_null_observation_outcome",
-        "description": "An explicit null observation outcome is absent, so a signed mediated allow keeps its authorization label.",
-        "receipt": receipt_json,
-        "receipt_body_canonical_json": receipt_body_canonical_json(&decoded).test_unwrap("canonical null observation body"),
-        "expected": receipt_expectation(&decoded, trust),
-    })
-}
-
 fn mediated_allow_with_trust_level_case(
     signer: &RoleSigner,
     trust: &Trust,
@@ -926,7 +912,6 @@ fn refresh_receipt_vector_fixture() {
     }
 
     let appended = [
-        null_observation_outcome_case(&signer, &trust),
         mediated_allow_with_trust_level_case(&signer, &trust, TrustLevel::Verified),
         mediated_allow_with_trust_level_case(&signer, &trust, TrustLevel::Advisory),
     ];
@@ -948,6 +933,98 @@ fn refresh_receipt_vector_fixture() {
         "in-place rewrite must equal the refreshed corpus"
     );
     fs::write(&path, raw).test_unwrap("write receipt fixture");
+}
+
+/// One receipt case of the pre-PQ corpus moved to the PQ wire form: the
+/// carried `kernel_key` becomes the corpus signer's key id, the body gets the
+/// signing nonce and its content-addressed id, and the case is signed with
+/// the deterministic corpus signer. Each case keeps the one defect it names:
+/// the parameter-hash case keeps its wrong hash and the tampered case gets a
+/// flipped signature bit.
+fn migrate_receipt_case(case: &Value, signer: &RoleSigner, trust: &Trust) -> Value {
+    let id = case["id"].as_str().test_unwrap("receipt case id");
+    let placeholder = KatSigner::from_seed(&seed(RECEIPT_SEED))
+        .sign_message(&[0u8; chio_core::crypto::SIGNING_WRAPPER_LEN])
+        .test_unwrap("placeholder signature");
+    let mut receipt_json = case["receipt"].clone();
+    let object = receipt_json
+        .as_object_mut()
+        .test_unwrap("receipt case object");
+    object.remove("kernel_key");
+    object.insert("signer".into(), json!(public(signer).id().to_hex()));
+    object.insert("signature".into(), json!(placeholder.to_text()));
+    let decoded: ChioReceipt =
+        serde_json::from_value(receipt_json.clone()).test_unwrap("decode migrated receipt");
+    let mut body = decoded.body();
+    let has_nonce = body
+        .metadata
+        .as_ref()
+        .is_some_and(|metadata| metadata.get("chio_receipt_signing_nonce").is_some());
+    if !has_nonce {
+        body.id = format!("rcpt-bindings-{id}");
+        bind_receipt_signing_nonce(&mut body);
+    }
+    body.id = chio_receipt_id(&body).test_unwrap("migrated receipt id");
+    let (outcome, _) = sign_wrapped(
+        signer,
+        CHIO_RECEIPT_SCHEMA,
+        &ChioReceiptSigningBody::from(&body),
+    )
+    .test_unwrap("sign migrated receipt");
+    let mut signature = outcome.signature;
+    if id == "tampered_receipt_signature" {
+        let mut bytes = signature.as_bytes().to_vec();
+        let middle = bytes.len() / 2;
+        bytes[middle] ^= 0x01;
+        signature =
+            chio_core::crypto::Signature::from_bytes(&bytes).test_unwrap("tampered signature");
+    }
+    let mut migrated = serde_json::to_value(&body).test_unwrap("serialize migrated body");
+    migrated["signature"] = json!(signature.to_text());
+    let receipt: ChioReceipt =
+        serde_json::from_value(migrated.clone()).test_unwrap("decode signed migrated receipt");
+    let mut out = case.clone();
+    out["receipt"] = migrated;
+    out["receipt_body_canonical_json"] =
+        json!(receipt_body_canonical_json(&receipt).test_unwrap("canonical migrated body"));
+    out["expected"] = receipt_expectation(&receipt, trust);
+    out
+}
+
+#[test]
+#[ignore = "one-shot migrator: rewrite the pre-PQ receipt corpus in the PQ wire form; run with --ignored"]
+fn migrate_receipt_vector_fixture_to_pq() {
+    let path = repo_root().join(RECEIPT_CORPUS);
+    let fixture = read_json_fixture(&path);
+    let signer = receipt_signer();
+    let trust = receipt_trust();
+    let cases: Vec<Value> = fixture["cases"]
+        .as_array()
+        .test_unwrap("receipt cases array")
+        .iter()
+        // The signed-wire decoder refuses an explicit null observation
+        // outcome, so the case that treated null as absent no longer applies.
+        .filter(|case| case["id"] != "mediated_decision_with_null_observation_outcome")
+        .map(|case| migrate_receipt_case(case, &signer, &trust))
+        .collect();
+    let migrated = json!({
+        "version": fixture["version"],
+        "generated_by": "chio-binding-helpers",
+        "signing_key_seed_hex": seed_hex(RECEIPT_SEED),
+        "trust": trust_value(&[(AuthorityRole::Receipt, &public(&signer))]),
+        "cases": cases,
+    });
+    fs::write(&path, pretty_json(&migrated)).test_unwrap("write receipt fixture");
+}
+
+#[test]
+#[ignore = "regenerator: rewrite the capability vector fixture from capability_vector_fixture(); run with --ignored"]
+fn regenerate_capability_vector_fixture() {
+    fs::write(
+        repo_root().join(CAPABILITY_CORPUS),
+        pretty_json(&capability_vector_fixture()),
+    )
+    .test_unwrap("write capability vector fixture");
 }
 
 #[test]
@@ -1462,7 +1539,7 @@ fn old_manifest_shape_under_the_current_id_is_refused_structurally() {
                 "tools": [old_tool],
                 "signer": signer,
             })),
-            "unknown field `has_side_effects`, expected one of `name`, `description`, `input_schema`, `output_schema`, `pricing`, `annotations`, `latency_hint`, `flow` at line 1 column 246",
+            "unknown field `has_side_effects`, expected one of `name`, `description`, `input_schema`, `output_schema`, `pricing`, `annotations`, `latency_hint`, `flow`",
         ),
         (
             signed(json!({
@@ -1474,7 +1551,7 @@ fn old_manifest_shape_under_the_current_id_is_refused_structurally() {
                 "required_permissions": {"network_hosts": ["api.example.com"]},
                 "signer": signer,
             })),
-            "unknown field `network_hosts`, expected one of `read_paths`, `write_paths`, `network_destinations`, `environment_variables`, `native_syscall_profile` at line 1 column 96",
+            "unknown field `network_hosts`, expected one of `read_paths`, `write_paths`, `network_destinations`, `environment_variables`, `native_syscall_profile`",
         ),
     ];
     for (input, expected) in cases {
@@ -1488,7 +1565,17 @@ fn old_manifest_shape_under_the_current_id_is_refused_structurally() {
         let chio_binding_helpers::Error::Json(detail) = error else {
             panic!("old-shape manifest refused outside the decoder");
         };
-        assert_eq!(detail.to_string(), expected);
+        // A shape refusal names the field. Its position depends on the
+        // rendered manifest, so the location comes from the error itself.
+        assert_eq!(detail.classify(), serde_json::error::Category::Data);
+        assert_eq!(
+            detail.to_string(),
+            format!(
+                "{expected} at line {} column {}",
+                detail.line(),
+                detail.column()
+            )
+        );
     }
 }
 

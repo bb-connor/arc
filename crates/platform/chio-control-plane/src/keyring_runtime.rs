@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, Keypair, SigningBackend};
+use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, Keypair, RoleSigner, Signer};
 use chio_security_types::clock::{Clock, SystemClock};
 use chio_security_types::ports::{Digest32, RecordId};
 use chio_security_types::{
@@ -36,19 +36,19 @@ pub struct KeyringRuntimeComposition {
     rotation_runtime: Arc<chio_keyring::WitnessedRotationRuntime>,
     migration_binding: KeyLogMigrationBinding,
     migration_pins: MigrationSignerPins,
-    authority_backend: Arc<MigrationGuardedSigningBackend>,
-    operator_backend: Arc<dyn SigningBackend>,
+    authority_backend: Arc<MigrationGuardedSigner>,
+    operator_backend: Arc<dyn Signer>,
     receipt_store: Arc<Mutex<Option<AttachedReceiptStore>>>,
     authority_rotation_lock: Arc<Mutex<()>>,
 }
 
 #[derive(Clone)]
-struct MigrationGuardedSigningBackend {
-    inner: Arc<dyn SigningBackend>,
+struct MigrationGuardedSigner {
+    inner: Arc<dyn Signer>,
     migration_binding: KeyLogMigrationBinding,
 }
 
-impl MigrationGuardedSigningBackend {
+impl MigrationGuardedSigner {
     fn revalidate(&self) -> chio_core::error::Result<()> {
         self.migration_binding.revalidate().map_err(|error| {
             chio_core::error::Error::InvalidSignature(format!(
@@ -58,38 +58,17 @@ impl MigrationGuardedSigningBackend {
     }
 }
 
-impl SigningBackend for MigrationGuardedSigningBackend {
+impl Signer for MigrationGuardedSigner {
     fn public_key(&self) -> chio_core::error::Result<chio_core::PublicKey> {
         self.inner.public_key()
     }
 
-    fn sign_bytes(
-        &self,
-        message: chio_core::crypto::SigningMessage<'_>,
-    ) -> chio_core::error::Result<chio_core::Signature> {
-        self.revalidate()?;
-        let signature = self.inner.sign_bytes(message)?;
-        self.revalidate()?;
-        Ok(signature)
-    }
-
-    fn sign_bytes_with_identity(
+    fn sign(
         &self,
         message: chio_core::crypto::SigningMessage<'_>,
     ) -> chio_core::error::Result<chio_core::crypto::SigningOutcome> {
         self.revalidate()?;
-        let outcome = self.inner.sign_bytes_with_identity(message)?;
-        self.revalidate()?;
-        Ok(outcome)
-    }
-
-    fn sign_bytes_for_identity(
-        &self,
-        expected_key: &chio_core::PublicKey,
-        message: chio_core::crypto::SigningMessage<'_>,
-    ) -> chio_core::error::Result<chio_core::crypto::SigningOutcome> {
-        self.revalidate()?;
-        let outcome = self.inner.sign_bytes_for_identity(expected_key, message)?;
+        let outcome = self.inner.sign(message)?;
         self.revalidate()?;
         Ok(outcome)
     }
@@ -366,9 +345,8 @@ impl KeyringRuntimeComposition {
         self.migration_pins
             .require_distinct(&new_keypair.public_key())?;
         self.require_key_log_verification()?;
-        let new_inner: Arc<dyn SigningBackend> =
-            Arc::new(chio_core::crypto::Ed25519Backend::new(new_keypair.clone()));
-        let new_backend = MigrationGuardedSigningBackend {
+        let new_inner: Arc<dyn Signer> = Arc::new(new_keypair.clone());
+        let new_backend = MigrationGuardedSigner {
             inner: new_inner,
             migration_binding: self.migration_binding.clone(),
         };
@@ -382,7 +360,7 @@ impl KeyringRuntimeComposition {
         let mut pending = if state.pending_event_id().is_some() {
             self.require_key_log_verification()?;
             self.rotation_runtime
-                .resume_pending_rotation(Box::new(new_backend.clone()))
+                .resume_pending_rotation(Arc::new(new_backend.clone()))
                 .map_err(|error| CliError::cli_other_error(error.to_string()))?
         } else {
             let previous = self
@@ -418,13 +396,11 @@ impl KeyringRuntimeComposition {
                 .map_err(|error| CliError::cli_other_error(error.to_string()))?,
                 previous_event_hash: Some(
                     previous
-                        .envelope_hash()
+                        .event_hash()
                         .map_err(|error| CliError::cli_other_error(error.to_string()))?,
                 ),
                 authority_id: policy.authority_id().clone(),
-                key_id: chio_keyring::derive_key_id(new_public_key.algorithm(), &new_public_key)
-                    .map_err(|error| CliError::cli_other_error(error.to_string()))?,
-                algorithm: new_public_key.algorithm(),
+                key_id: new_public_key.id(),
                 public_key: new_public_key,
                 operation: chio_keyring::KeyLogOperation::Rotate {
                     previous_key_id: state
@@ -457,7 +433,7 @@ impl KeyringRuntimeComposition {
             };
             self.require_key_log_verification()?;
             self.rotation_runtime
-                .begin_rotation(&event, Box::new(new_backend))
+                .begin_rotation(&event, Arc::new(new_backend))
                 .map_err(|error| CliError::cli_other_error(error.to_string()))?
         };
         self.require_key_log_verification()?;
@@ -488,11 +464,7 @@ impl KeyringRuntimeComposition {
         let active_record = state
             .active_signing_key()
             .map_err(|error| CliError::cli_other_error(error.to_string()))?;
-        let active_key_id = chio_keyring::derive_key_id(
-            active_keypair.public_key().algorithm(),
-            &active_keypair.public_key(),
-        )
-        .map_err(|error| CliError::cli_other_error(error.to_string()))?;
+        let active_key_id = active_keypair.public_key().id();
         let pending_path = keyring_pending_authority_seed_path(active_seed_path);
         let pending = load_optional_authority_seed_handoff(&pending_path)?;
         if let Some((_, keypair, _)) = &pending {
@@ -585,11 +557,7 @@ impl KeyringRuntimeComposition {
             }
         };
         let outcome = self.rotate_or_resume_authority(&next_keypair)?;
-        let next_key_id = chio_keyring::derive_key_id(
-            next_keypair.public_key().algorithm(),
-            &next_keypair.public_key(),
-        )
-        .map_err(|error| CliError::cli_other_error(error.to_string()))?;
+        let next_key_id = next_keypair.public_key().id();
         self.require_key_log_verification()?;
         if outcome.signing_epoch != target_epoch
             || self
@@ -624,7 +592,7 @@ impl KeyringRuntimeComposition {
 }
 
 struct ControlPlaneKeyEnterpriseReceiptSink {
-    operator_backend: Arc<dyn SigningBackend>,
+    operator_backend: Arc<dyn Signer>,
     configuration_binding: chio_core::Hash,
     receipt_store: Arc<Mutex<Option<AttachedReceiptStore>>>,
     migration_binding: KeyLogMigrationBinding,
@@ -667,19 +635,23 @@ impl chio_keyring::KeyEnterpriseReceiptSink for ControlPlaneKeyEnterpriseReceipt
 
 #[derive(Clone, Debug, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-struct KeyringRuntimeConfig {
+pub(crate) struct KeyringRuntimeConfig {
     schema: String,
-    database_path: PathBuf,
+    pub(crate) database_path: PathBuf,
     enterprise_migration: KeyLogVerificationMigrationConfig,
+    /// The one authority role this log's keys sign for.
+    role: AuthorityRole,
+    /// The pinned `rpk1.` cold root that delegates seal keys.
+    cold_root_public_key: String,
     log_id: String,
     authority_id: String,
     bootstrap_public_key: String,
     operator_public_key: String,
-    operator_seed_file_path: PathBuf,
+    pub(crate) operator_seed_file_path: PathBuf,
     witness_roster_id: String,
     witness_public_keys: BTreeMap<String, String>,
-    witness_service_endpoints: BTreeMap<String, PathBuf>,
-    audit_service_endpoints: BTreeMap<String, PathBuf>,
+    pub(crate) witness_service_endpoints: BTreeMap<String, PathBuf>,
+    pub(crate) audit_service_endpoints: BTreeMap<String, PathBuf>,
     audit_public_keys: BTreeMap<String, String>,
     recovery_policy_id: String,
     #[serde(default)]
@@ -899,12 +871,12 @@ pub fn load_keyring_runtime_composition_with_clock(
 }
 
 #[derive(Clone)]
-struct KeyringStartup {
-    config: KeyringRuntimeConfig,
+pub(crate) struct KeyringStartup {
+    pub(crate) config: KeyringRuntimeConfig,
     ledger: KeyLogMigrationLedger,
 }
 
-fn read_keyring_startup(config_path: &Path) -> Result<KeyringStartup, CliError> {
+pub(crate) fn read_keyring_startup(config_path: &Path) -> Result<KeyringStartup, CliError> {
     let config_bytes = fs::read(config_path)?;
     let config: KeyringRuntimeConfig = yaml_serde::from_slice(&config_bytes)?;
     if config.schema != "chio.keyring.runtime-config.v1" {
@@ -935,6 +907,55 @@ fn read_keyring_startup(config_path: &Path) -> Result<KeyringStartup, CliError> 
     Ok(KeyringStartup { config, ledger })
 }
 
+/// The key-log policy a keyring runtime configuration pins. Shared by the
+/// runtime and the `chio key` admin commands.
+pub(crate) fn key_log_policy_from_config(
+    config: &KeyringRuntimeConfig,
+) -> Result<chio_keyring::KeyLogPolicy, CliError> {
+    let witnesses = parse_keyring_public_keys(config.witness_public_keys.clone(), |value| {
+        chio_keyring::WitnessId::new(value)
+    })?;
+    let recovery = parse_keyring_public_keys(config.recovery_public_keys.clone(), |value| {
+        chio_keyring::RecoveryAuthorizerId::new(value)
+    })?;
+    let artifact_time =
+        parse_keyring_public_keys(config.artifact_time_public_keys.clone(), |value| {
+            chio_keyring::AnchorId::new(value)
+        })?;
+    let audit_public_keys = config
+        .audit_public_keys
+        .clone()
+        .into_iter()
+        .map(|(identifier, key)| Ok((identifier, parse_keyring_public_key(&key)?)))
+        .collect::<Result<BTreeMap<_, _>, CliError>>()?;
+    chio_keyring::KeyLogPolicy::new(chio_keyring::KeyLogPolicyConfig {
+        role: config.role,
+        cold_root: chio_core::crypto::SealPublicKey::from_text(&config.cold_root_public_key)
+            .map_err(|error| {
+                CliError::cli_other_error(format!("key-log cold root is not valid: {error}"))
+            })?,
+        log_id: chio_keyring::LogId::new(config.log_id.clone())
+            .map_err(|error| CliError::cli_other_error(error.to_string()))?,
+        authority_id: chio_keyring::AuthorityId::new(config.authority_id.clone())
+            .map_err(|error| CliError::cli_other_error(error.to_string()))?,
+        bootstrap_key: parse_keyring_public_key(&config.bootstrap_public_key)?,
+        operator_key: parse_keyring_public_key(&config.operator_public_key)?,
+        witness_roster_id: chio_keyring::WitnessRosterId::new(config.witness_roster_id.clone())
+            .map_err(|error| CliError::cli_other_error(error.to_string()))?,
+        witness_keys: witnesses,
+        recovery_policy_id: chio_keyring::RecoveryPolicyId::new(config.recovery_policy_id.clone())
+            .map_err(|error| CliError::cli_other_error(error.to_string()))?,
+        recovery_keys: recovery,
+        recovery_threshold: config.recovery_threshold,
+        max_checkpoint_future_skew: checkpoint_future_skew_millis(
+            config.max_checkpoint_future_skew_seconds,
+        )?,
+    })
+    .and_then(|policy| policy.with_artifact_time_roots(artifact_time))
+    .and_then(|policy| policy.with_auditor_roots(audit_public_keys))
+    .map_err(|error| CliError::cli_other_error(error.to_string()))
+}
+
 fn compose_keyring_runtime(
     kernel_kp: &Keypair,
     startup: KeyringStartup,
@@ -943,18 +964,17 @@ fn compose_keyring_runtime(
     let KeyringStartup { config, ledger } = startup;
     let migration_pins = ledger.pins.clone();
     migration_pins.require_distinct(&kernel_kp.public_key())?;
-    let witnesses = parse_keyring_public_keys(config.witness_public_keys, |value| {
-        chio_keyring::WitnessId::new(value)
-    })?;
-    let recovery = parse_keyring_public_keys(config.recovery_public_keys, |value| {
-        chio_keyring::RecoveryAuthorizerId::new(value)
-    })?;
-    let artifact_time = parse_keyring_public_keys(config.artifact_time_public_keys, |value| {
-        chio_keyring::AnchorId::new(value)
-    })?;
-    let artifact_time_inner: Arc<dyn SigningBackend> = Arc::new(load_private_seed_backend(
-        &config.artifact_time_seed_file_path,
-    )?);
+    let artifact_time =
+        parse_keyring_public_keys(config.artifact_time_public_keys.clone(), |value| {
+            chio_keyring::AnchorId::new(value)
+        })?;
+    let artifact_time_inner: Arc<dyn Signer> = Arc::new(
+        chio_keyring::load_role_seed_signer(
+            &config.artifact_time_seed_file_path,
+            AuthorityRole::KeyLogTimeAnchor,
+        )
+        .map_err(|error| CliError::cli_other_error(error.to_string()))?,
+    );
     let artifact_time_key = artifact_time_inner
         .public_key()
         .map_err(|error| CliError::cli_other_error(error.to_string()))?;
@@ -969,41 +989,19 @@ fn compose_keyring_runtime(
                 "artifact-time signing seed does not match a configured trust root".to_string(),
             )
         })?;
-    let audit_public_keys = config
-        .audit_public_keys
-        .into_iter()
-        .map(|(identifier, key)| Ok((identifier, parse_keyring_public_key(&key)?)))
-        .collect::<Result<BTreeMap<_, _>, CliError>>()?;
-    let key_log_policy = chio_keyring::KeyLogPolicy::new(chio_keyring::KeyLogPolicyConfig {
-        log_id: chio_keyring::LogId::new(config.log_id)
-            .map_err(|error| CliError::cli_other_error(error.to_string()))?,
-        authority_id: chio_keyring::AuthorityId::new(config.authority_id)
-            .map_err(|error| CliError::cli_other_error(error.to_string()))?,
-        bootstrap_key: parse_keyring_public_key(&config.bootstrap_public_key)?,
-        operator_key: parse_keyring_public_key(&config.operator_public_key)?,
-        witness_roster_id: chio_keyring::WitnessRosterId::new(config.witness_roster_id)
-            .map_err(|error| CliError::cli_other_error(error.to_string()))?,
-        witness_keys: witnesses,
-        recovery_policy_id: chio_keyring::RecoveryPolicyId::new(config.recovery_policy_id)
-            .map_err(|error| CliError::cli_other_error(error.to_string()))?,
-        recovery_keys: recovery,
-        recovery_threshold: config.recovery_threshold,
-        max_checkpoint_future_skew: checkpoint_future_skew_millis(
-            config.max_checkpoint_future_skew_seconds,
-        )?,
-    })
-    .and_then(|policy| policy.with_artifact_time_roots(artifact_time))
-    .and_then(|policy| policy.with_auditor_roots(audit_public_keys))
-    .map_err(|error| CliError::cli_other_error(error.to_string()))?;
+    let key_log_policy = key_log_policy_from_config(&config)?;
     let migration_binding = load_key_log_verification_migration_binding(
         ledger,
         &key_log_policy,
         &config.database_path,
     )?;
-    let artifact_time_backend: Arc<dyn SigningBackend> = Arc::new(MigrationGuardedSigningBackend {
-        inner: artifact_time_inner,
-        migration_binding: migration_binding.clone(),
-    });
+    let artifact_time_backend = Arc::new(RoleSigner::new(
+        AuthorityRole::KeyLogTimeAnchor,
+        Arc::new(MigrationGuardedSigner {
+            inner: artifact_time_inner,
+            migration_binding: migration_binding.clone(),
+        }),
+    ));
     let witness_service_endpoints = config
         .witness_service_endpoints
         .into_iter()
@@ -1069,20 +1067,27 @@ fn compose_keyring_runtime(
             "operator, witnesses, and auditors must use independently durable storage".to_string(),
         ));
     }
-    let operator_inner: Arc<dyn SigningBackend> =
-        Arc::new(load_private_seed_backend(&config.operator_seed_file_path)?);
+    let operator_inner: Arc<dyn Signer> = Arc::new(
+        chio_keyring::load_role_seed_signer(
+            &config.operator_seed_file_path,
+            AuthorityRole::KeyLogOperator,
+        )
+        .map_err(|error| CliError::cli_other_error(error.to_string()))?,
+    );
     migration_pins.require_distinct(
         &operator_inner
             .public_key()
             .map_err(|error| CliError::cli_other_error(error.to_string()))?,
     )?;
-    let operator_backend: Arc<dyn SigningBackend> = Arc::new(MigrationGuardedSigningBackend {
-        inner: operator_inner,
-        migration_binding: migration_binding.clone(),
-    });
-    let active_inner: Arc<dyn SigningBackend> =
-        Arc::new(chio_core::crypto::Ed25519Backend::new(kernel_kp.clone()));
-    let active_backend: Box<dyn SigningBackend> = Box::new(MigrationGuardedSigningBackend {
+    let operator_backend = Arc::new(RoleSigner::new(
+        AuthorityRole::KeyLogOperator,
+        Arc::new(MigrationGuardedSigner {
+            inner: operator_inner,
+            migration_binding: migration_binding.clone(),
+        }),
+    ));
+    let active_inner: Arc<dyn Signer> = Arc::new(kernel_kp.clone());
+    let active_backend: Arc<dyn Signer> = Arc::new(MigrationGuardedSigner {
         inner: active_inner,
         migration_binding: migration_binding.clone(),
     });
@@ -1097,21 +1102,21 @@ fn compose_keyring_runtime(
     );
     let independent_services = Arc::new(independent_services);
     let keyring_authority_backend = Arc::new(
-        chio_keyring::KeyringAuthoritySigningBackend::new_enterprise(
+        chio_keyring::KeyringAuthoritySigner::new_enterprise(
             Arc::clone(&router),
             Arc::clone(&independent_services),
         )
         .map_err(|error| CliError::cli_other_error(error.to_string()))?,
     );
-    let guarded_inner: Arc<dyn SigningBackend> = keyring_authority_backend;
-    let authority_backend = Arc::new(MigrationGuardedSigningBackend {
+    let guarded_inner: Arc<dyn Signer> = keyring_authority_backend;
+    let authority_backend = Arc::new(MigrationGuardedSigner {
         inner: guarded_inner,
         migration_binding: migration_binding.clone(),
     });
     let receipt_store = Arc::new(Mutex::new(None));
     let receipt_sink: Arc<dyn chio_keyring::KeyEnterpriseReceiptSink> =
         Arc::new(ControlPlaneKeyEnterpriseReceiptSink {
-            operator_backend: Arc::clone(&operator_backend),
+            operator_backend: Arc::<RoleSigner>::clone(&operator_backend),
             configuration_binding: key_log_policy
                 .configuration_binding()
                 .map_err(|error| CliError::cli_other_error(error.to_string()))?,
@@ -1179,7 +1184,7 @@ where
 
 fn key_enterprise_receipt_to_chio_receipt(
     enterprise_receipt: &chio_keyring::SignedKeyEnterpriseReceipt,
-    operator_backend: &dyn SigningBackend,
+    operator_backend: &dyn Signer,
     configuration_binding: chio_core::Hash,
 ) -> Result<chio_core::receipt::body::ChioReceipt, CliError> {
     use chio_core::receipt::body::{ChioReceipt, ChioReceiptBody};
@@ -1229,16 +1234,16 @@ fn key_enterprise_receipt_to_chio_receipt(
         })),
         trust_level: TrustLevel::Verified,
         tenant_id: None,
-        kernel_key: operator_key,
-        bbs_projection_version: None,
+        signer: operator_key.id(),
+        subject: None,
     };
-    ChioReceipt::sign_with_backend(body, operator_backend)
+    ChioReceipt::sign(body, operator_backend)
         .map_err(|error| CliError::cli_other_error(error.to_string()))
 }
 
 fn persist_key_enterprise_receipt(
     enterprise_receipt: &chio_keyring::SignedKeyEnterpriseReceipt,
-    operator_backend: &dyn SigningBackend,
+    operator_backend: &dyn Signer,
     configuration_binding: chio_core::Hash,
     receipt_store: &dyn chio_kernel::ReceiptStore,
     migration_binding: &KeyLogMigrationBinding,
@@ -1476,8 +1481,7 @@ impl AuthoritySeedHandoff {
             ));
         }
         let public_key = keypair.public_key();
-        let key_id = chio_keyring::derive_key_id(public_key.algorithm(), &public_key)
-            .map_err(|error| CliError::cli_other_error(error.to_string()))?;
+        let key_id = public_key.id();
         Ok(Self {
             schema: AUTHORITY_SEED_HANDOFF_SCHEMA.to_string(),
             key_id: key_id.to_string(),
@@ -1492,8 +1496,7 @@ impl AuthoritySeedHandoff {
             CliError::cli_other_error("authority signing epoch overflow".to_string())
         })?;
         let public_key = keypair.public_key();
-        let key_id = chio_keyring::derive_key_id(public_key.algorithm(), &public_key)
-            .map_err(|error| CliError::cli_other_error(error.to_string()))?;
+        let key_id = public_key.id();
         if self.schema != AUTHORITY_SEED_HANDOFF_SCHEMA
             || self.target_epoch != expected_target
             || self.key_id != key_id.to_string()
@@ -1602,9 +1605,7 @@ fn cleanup_completed_authority_seed_handoff(
         return Ok(());
     }
     let active_public_key = active_keypair.public_key();
-    let active_key_id =
-        chio_keyring::derive_key_id(active_public_key.algorithm(), &active_public_key)
-            .map_err(|error| CliError::cli_other_error(error.to_string()))?;
+    let active_key_id = active_public_key.id();
     match classify_quiescent_authority_seed_handoff(
         &handoff,
         state.signing_epoch(),
@@ -1709,19 +1710,6 @@ fn read_private_file(
         ));
     }
     Ok((bytes, expected_identity))
-}
-
-fn load_private_seed_backend(path: &Path) -> Result<chio_core::crypto::Ed25519Backend, CliError> {
-    let (bytes, _) = read_private_file(path, 32)?;
-    if bytes.len() != 32 {
-        return Err(CliError::cli_other_error(
-            "signing seed must contain exactly 32 bytes".to_string(),
-        ));
-    }
-    let mut seed = Zeroizing::new([0_u8; 32]);
-    seed.copy_from_slice(&bytes);
-    let keypair = Keypair::from_seed(&seed);
-    Ok(chio_core::crypto::Ed25519Backend::new(keypair))
 }
 
 fn private_file_identity(path: &Path) -> Result<PrivateFileIdentity, std::io::Error> {
@@ -1865,20 +1853,20 @@ pub(crate) mod tests {
     use chio_test_support::prelude::*;
 
     /// A rotating backend whose current selector cannot be read.
-    pub(crate) struct UnreadableSelectorBackend(pub(crate) chio_core::crypto::Ed25519Backend);
+    pub(crate) struct UnreadableSelectorBackend(pub(crate) chio_core::crypto::Keypair);
 
-    impl SigningBackend for UnreadableSelectorBackend {
+    impl Signer for UnreadableSelectorBackend {
         fn public_key(&self) -> chio_core::error::Result<chio_core::PublicKey> {
             Err(chio_core::Error::InvalidPublicKey(
                 "selector unavailable".to_string(),
             ))
         }
 
-        fn sign_bytes(
+        fn sign(
             &self,
             message: chio_core::crypto::SigningMessage<'_>,
-        ) -> chio_core::error::Result<chio_core::Signature> {
-            self.0.sign_bytes(message)
+        ) -> chio_core::error::Result<chio_core::crypto::SigningOutcome> {
+            Signer::sign(&self.0, message)
         }
     }
 
@@ -1933,10 +1921,8 @@ pub(crate) mod tests {
             .test_unwrap();
         let store: Arc<dyn EnterpriseMigrationStateStore> = Arc::new(store);
         let binding = EnterpriseMigrationRuntimeBinding::load(&store, &key, digest).test_unwrap();
-        let guarded = MigrationGuardedSigningBackend {
-            inner: Arc::new(UnreadableSelectorBackend(
-                chio_core::crypto::Ed25519Backend::new(Keypair::from_seed(&[0x42; 32])),
-            )),
+        let guarded = MigrationGuardedSigner {
+            inner: Arc::new(UnreadableSelectorBackend(Keypair::from_seed(&[0x42; 32]))),
             migration_binding: KeyLogMigrationBinding(binding),
         };
         assert!(matches!(
@@ -1972,6 +1958,11 @@ pub(crate) mod tests {
                     "transition_digest": vec![1_u8; 32]
                 }]
             },
+            "role": "capability",
+            "cold_root_public_key": chio_keyring::test_support::test_cold_root()
+                .test_unwrap()
+                .public_key()
+                .to_text(),
             "log_id": "production.authority.log",
             "authority_id": "production.authority",
             "bootstrap_public_key": bootstrap.to_text(),
@@ -2064,7 +2055,10 @@ pub(crate) mod tests {
         let distinct = parse_keyring_public_key(&startup.config.bootstrap_public_key).test_unwrap();
         for pins in [&startup.ledger.pins, &recovered.ledger.pins] {
             pins.require_distinct(&distinct).test_unwrap();
-            assert!(pins.require_distinct(pin).is_err());
+            assert!(matches!(
+                pins.require_distinct(pin),
+                Err(error) if error.to_string().contains("migration signers must be distinct from all key-log keys")
+            ));
         }
     }
 
@@ -2074,7 +2068,14 @@ pub(crate) mod tests {
         let mut config: KeyringRuntimeConfig = serde_json::from_value(value).test_unwrap();
         config.migration_ledger().test_unwrap();
         config.operator_public_key.push('=');
-        assert!(config.migration_ledger().is_err());
+        let parser = chio_core::PublicKey::from_text(&config.operator_public_key)
+            .err()
+            .test_unwrap()
+            .to_string();
+        assert!(matches!(
+            config.migration_ledger(),
+            Err(error) if error.to_string().contains(&parser)
+        ));
     }
 
     #[test]

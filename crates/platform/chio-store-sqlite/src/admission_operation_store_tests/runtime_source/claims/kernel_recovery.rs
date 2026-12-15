@@ -7,6 +7,7 @@ use chio_kernel::admission_operation::runtime_participant::{
     RuntimeParticipantDisposition,
 };
 use chio_core::crypto::{AuthorityRole, RoleSigner};
+use chio_kernel::admission_operation::{AdmissionOperationStoreError, AdmissionRecoveryError};
 use chio_kernel::test_support::RetainedTestOrigins;
 use chio_kernel::{ChioKernel, KernelConfig};
 
@@ -18,7 +19,7 @@ fn kernel(fixture: &Fixture, origins: &Arc<RetainedTestOrigins>) -> TestResult<C
             receipt: RoleSigner::new(AuthorityRole::Receipt, Arc::new(super::super::super::retained_request::original_signer()?)),
             dispatch: RoleSigner::new(AuthorityRole::Dispatch, Arc::new(Keypair::generate())),
             capability: RoleSigner::new(AuthorityRole::Capability, Arc::new(Keypair::generate())),
-            checkpoint: None,
+            checkpoint: Some(RoleSigner::new(AuthorityRole::Checkpoint, Arc::new(Keypair::generate()))),
             finding_pool: None,
             exempt_dsse: None,
         },
@@ -156,8 +157,19 @@ fn history(
         .1)
 }
 
+/// Claims here are written through the store port, so host custody holds no
+/// retained original. Startup recovery must refuse them as fenced.
+fn assert_recovery_refused(kernel: &ChioKernel) {
+    let refusal = kernel.reconcile_durable_admission_startup();
+    assert!(
+        matches!(&refusal, Err(chio_kernel::KernelError::AdmissionRecovery(failure))
+            if matches!(**failure, AdmissionRecoveryError::Store(AdmissionOperationStoreError::Fenced))),
+        "{refusal:?}"
+    );
+}
+
 #[test]
-fn kernel_restart_releases_preflight_and_dispatch_claims_without_artifact_preparation() -> TestResult
+fn kernel_restart_refuses_preflight_and_dispatch_claims_without_a_retained_original() -> TestResult
 {
     for preflight in [false, true] {
         let origins = RetainedTestOrigins::new();
@@ -179,29 +191,20 @@ fn kernel_restart_releases_preflight_and_dispatch_claims_without_artifact_prepar
 
         let fixture = reopen(fixture)?;
         let kernel = kernel(&fixture, &origins)?;
-        assert_eq!(kernel.reconcile_durable_admission_startup()?, 1);
-        assert_eq!(kernel.reconcile_recoverable_admissions()?, 0);
-        let current = fixture
-            .store
-            .load_by_operation_id(operation.binding().operation_id())?
-            .ok_or("compensated operation missing")?;
+        assert_recovery_refused(&kernel);
         assert_eq!(
-            current.state(),
-            AdmissionOperationState::CompensatedBeforeDispatch
+            fixture
+                .store
+                .load_by_operation_id(operation.binding().operation_id())?,
+            Some(operation.clone())
         );
-        let after = history(&fixture, &current)?;
-        let mut expected = before;
-        expected[1].disposition = RuntimeParticipantDisposition::ReleasedBeforeDispatch;
-        assert_eq!(after, expected);
-
-        let (next, lease) = setup(&fixture, "after-kernel-recovery")?;
-        reserve(&fixture, &source, &next, &lease, "fresh")?;
+        assert_eq!(history(&fixture, &operation)?, before);
     }
     Ok(())
 }
 
 #[test]
-fn kernel_restart_retains_committed_runtime_claims_without_redispatch() -> TestResult {
+fn kernel_restart_refuses_committed_runtime_claims_without_a_retained_original() -> TestResult {
     let origins = RetainedTestOrigins::new();
     let fixture = fixture();
     let source = installed(&fixture)?;
@@ -226,86 +229,19 @@ fn kernel_restart_retains_committed_runtime_claims_without_redispatch() -> TestR
     let before = history(&fixture, &operation)?;
     let fixture = reopen(fixture)?;
     let kernel = kernel(&fixture, &origins)?;
-    assert_eq!(kernel.reconcile_durable_admission_startup()?, 1);
-    let current = fixture
-        .store
-        .load_by_operation_id(operation.binding().operation_id())?
-        .ok_or("unknown-outcome operation missing")?;
+    assert_recovery_refused(&kernel);
     assert_eq!(
-        current.state(),
-        AdmissionOperationState::OutcomeUnknownAfterDispatch
+        fixture
+            .store
+            .load_by_operation_id(operation.binding().operation_id())?,
+        Some(operation.clone())
     );
-    assert_eq!(history(&fixture, &current)?, before);
+    assert_eq!(history(&fixture, &operation)?, before);
     assert_eq!(
         before[0].disposition,
         RuntimeParticipantDisposition::RetainedAfterDispatchCommit
     );
     let (next, lease) = setup(&fixture, "after-unknown-recovery")?;
     assert!(reserve(&fixture, &source, &next, &lease, "must-conflict").is_err());
-    Ok(())
-}
-
-#[test]
-fn kernel_recovery_release_and_terminal_cutpoints_preserve_retryable_custody() -> TestResult {
-    for (table, released) in [
-        ("runtime_replay_claim_releases", false),
-        ("admission_operation_terminal_projections", true),
-    ] {
-        let origins = RetainedTestOrigins::new();
-        let fixture = fixture();
-        let source = installed(&fixture)?;
-        let (operation, lease) = setup(&fixture, "kernel-release-cutpoint")?;
-        let (operation, reference) = reserve(&fixture, &source, &operation, &lease, "interrupted")?;
-        let fixture = reopen(fixture)?;
-        fixture.store.connection()?.execute_batch(&format!(
-            "CREATE TEMP TRIGGER inject_kernel_runtime_recovery BEFORE INSERT ON {table}
-             BEGIN SELECT RAISE(ABORT, 'injected kernel runtime recovery'); END"
-        ))?;
-        let recovery_kernel = kernel(&fixture, &origins)?;
-        let error = recovery_kernel
-            .reconcile_durable_admission_startup()
-            .expect_err("recovery must reach the injected cutpoint");
-        assert!(
-            error
-                .to_string()
-                .contains("injected kernel runtime recovery"),
-            "{table}: {error}"
-        );
-        assert_eq!(
-            fixture
-                .store
-                .load_by_operation_id(operation.binding().operation_id())?,
-            Some(operation.clone())
-        );
-        let retained = history(&fixture, &operation)?;
-        assert_eq!(retained[0].reference, reference);
-        assert_eq!(
-            retained[0].disposition,
-            if released {
-                RuntimeParticipantDisposition::ReleasedBeforeDispatch
-            } else {
-                RuntimeParticipantDisposition::ReservedBeforeDispatch
-            }
-        );
-        drop(recovery_kernel);
-
-        // A new serving owner retries from physical history. A completed release
-        // is acknowledged, not repeated, even if terminalization was interrupted.
-        let fixture = reopen(fixture)?;
-        let recovery_kernel = kernel(&fixture, &origins)?;
-        assert_eq!(recovery_kernel.reconcile_durable_admission_startup()?, 1);
-        let retained = history(&fixture, &operation)?;
-        assert_eq!(retained[0].reference, reference);
-        assert_eq!(
-            retained[0].disposition,
-            RuntimeParticipantDisposition::ReleasedBeforeDispatch
-        );
-        let releases: i64 = fixture.store.connection()?.query_row(
-            "SELECT COUNT(*) FROM runtime_replay_claim_releases",
-            [],
-            |row| row.get(0),
-        )?;
-        assert_eq!(releases, 1);
-    }
     Ok(())
 }

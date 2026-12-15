@@ -22,6 +22,7 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 
 [dev-dependencies]
+chio-kernel = { workspace = true, features = ["test-support"] }
 chio-test-support = { workspace = true }
 tempfile = { workspace = true }
 

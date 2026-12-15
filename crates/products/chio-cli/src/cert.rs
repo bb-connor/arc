@@ -14,6 +14,11 @@ use chio_acp_proxy::{generate_compliance_certificate, ComplianceConfig};
 mod session_receipts;
 use session_receipts::{certificate_entries, load_session_receipts, snapshot_reference};
 mod profile;
+mod trust;
+pub(crate) use trust::{
+    parse_trusted_pk1, CertificateReceiptKeys, CertificateSessionKeys, CertificateTrust,
+    CheckpointKeys,
+};
 
 #[cfg(test)]
 #[path = "cert/session_receipts_tests.rs"]
@@ -21,31 +26,13 @@ mod session_receipts_tests;
 
 /// `chio cert generate` -- walk the receipt store for a session and produce
 /// a signed compliance certificate.
-pub fn cmd_cert_generate(
-    session_id: &str,
-    receipt_db: &Path,
-    budget_limit: u64,
-    output: Option<&Path>,
-    authority_seed_file: Option<&Path>,
-    json_output: bool,
-) -> Result<(), CliError> {
-    cmd_cert_generate_with_profile(CertificateGenerateOptions {
-        session_id,
-        receipt_db,
-        budget_limit,
-        output,
-        authority_seed_file,
-        json_output,
-        profile_path: None,
-    })
-}
-
 pub(crate) struct CertificateGenerateOptions<'a> {
     pub session_id: &'a str,
     pub receipt_db: &'a Path,
     pub budget_limit: u64,
     pub output: Option<&'a Path>,
-    pub authority_seed_file: Option<&'a Path>,
+    pub kernel_roles: &'a crate::KernelRoleSeedFiles,
+    pub session_keys: &'a CertificateSessionKeys,
     pub json_output: bool,
     pub profile_path: Option<&'a Path>,
 }
@@ -58,22 +45,24 @@ pub(crate) fn cmd_cert_generate_with_profile(
         receipt_db,
         budget_limit,
         output,
-        authority_seed_file,
+        kernel_roles,
+        session_keys,
         json_output,
         profile_path,
     } = options;
-    let default_seed_path = std::path::PathBuf::from(".chio-authority-seed");
-    let keypair =
-        crate::load_existing_authority_keypair(authority_seed_file.unwrap_or(&default_seed_path))?;
+    // The kernel that signed the session's receipts signs the certificate
+    // with the same Receipt role file.
+    let (signer, signer_key) = kernel_roles.receipt_signer("cert generate")?;
+    let trust = CertificateTrust::new(&[signer_key], session_keys)?;
     let config = profile::load_profile(
         profile_path,
-        &keypair.public_key(),
+        &trust,
         (budget_limit != 0).then_some(budget_limit),
     )?;
     let snapshot = load_session_receipts(
         receipt_db,
         session_id,
-        &keypair.public_key(),
+        &trust,
         config.expected_tenant_id.as_deref(),
     )?;
     let entries = certificate_entries(&snapshot);
@@ -81,7 +70,7 @@ pub(crate) fn cmd_cert_generate_with_profile(
         session_id,
         &entries,
         &config,
-        &keypair,
+        &signer,
         &chio_acp_proxy::AcpClock::default(),
         snapshot_reference(&snapshot),
     )
@@ -116,28 +105,11 @@ fn certificate_generation_error(error: chio_acp_proxy::ComplianceCertificateErro
 }
 
 /// `chio cert verify` -- verify a compliance certificate.
-pub fn cmd_cert_verify(
-    certificate_path: &Path,
-    full: bool,
-    receipt_db: Option<&Path>,
-    trusted_kernel_pubkey: &Path,
-    json_output: bool,
-) -> Result<(), CliError> {
-    cmd_cert_verify_with_profile(CertificateVerifyOptions {
-        certificate_path,
-        full,
-        receipt_db,
-        trusted_kernel_pubkey,
-        json_output,
-        profile_path: None,
-    })
-}
-
 pub(crate) struct CertificateVerifyOptions<'a> {
     pub certificate_path: &'a Path,
     pub full: bool,
     pub receipt_db: Option<&'a Path>,
-    pub trusted_kernel_pubkey: &'a Path,
+    pub trust: &'a CertificateTrust,
     pub json_output: bool,
     pub profile_path: Option<&'a Path>,
 }
@@ -149,21 +121,13 @@ pub(crate) fn cmd_cert_verify_with_profile(
         certificate_path,
         full,
         receipt_db,
-        trusted_kernel_pubkey,
+        trust,
         json_output,
         profile_path,
     } = options;
     let cert: ComplianceCertificate =
         crate::input::text(&crate::input::read_text(certificate_path)?)?;
-    let trusted_kernel_key =
-        crate::load_trusted_kernel_pubkey(trusted_kernel_pubkey).map_err(|source| {
-            CliError::with_public_source(
-                &chio_errors::_generated::error_codes::ATTEST_RECEIPT_VERIFICATION_FAILED,
-                "trusted certificate kernel key could not be loaded",
-                source,
-            )
-        })?;
-    let config = profile::load_profile(profile_path, &trusted_kernel_key, None)?;
+    let config = profile::load_profile(profile_path, trust, None)?;
     let snapshot = if full {
         let path = receipt_db.ok_or_else(|| {
             CliError::cli_other_error("full-bundle verification requires --receipt-db")
@@ -171,7 +135,7 @@ pub(crate) fn cmd_cert_verify_with_profile(
         Some(load_session_receipts(
             path,
             &cert.body.session_id,
-            &trusted_kernel_key,
+            trust,
             config.expected_tenant_id.as_deref(),
         )?)
     } else {
@@ -279,8 +243,7 @@ pub fn cmd_cert_inspect(certificate_path: &Path, json_output: bool) -> Result<()
                 println!("  - {a}");
             }
         }
-        println!("Signer key:     {}", cert.signer_key.to_hex());
-        println!("Kernel key:     {}", cert.body.kernel_key.to_hex());
+        println!("Signer:         {}", cert.signer.to_hex());
     }
 
     Ok(())

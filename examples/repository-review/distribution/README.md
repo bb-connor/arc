@@ -40,7 +40,7 @@ The supplied receipt verifier can check the exported original receipts:
 
 ```bash
 bin/chio receipt verify --input /tmp/my-chio-review/run/receipts.ndjson \
-  --trusted-kernel-pubkey /tmp/my-chio-review/run/kernel.pub
+  --trusted-receipt-key /tmp/my-chio-review/run/kernel.pub
 bin/chio process status --state /tmp/my-chio-review/run/host
 ```
 

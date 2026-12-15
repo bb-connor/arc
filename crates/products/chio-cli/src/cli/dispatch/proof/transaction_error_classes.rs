@@ -214,150 +214,6 @@ fn every_transaction_passport_variant_has_its_exit_class() {
     assert_classes(samples, expected_passport, map_proof_error);
 }
 
-fn expected_commerce(error: &chio_commerce_order::CommerceOrderError) -> i32 {
-    use chio_commerce_order::CommerceOrderError as E;
-    match error {
-        E::Input(_)
-        | E::EvidenceLimit
-        | E::UnsupportedSchema { .. }
-        | E::InvalidArtifact { .. } => SCHEMA,
-        E::DigestMismatch { .. }
-        | E::ReplayDigestMismatch(_)
-        | E::ReplaySignatureInvalid(_)
-        | E::PaymentDigestMismatch(_)
-        | E::PaymentSignatureInvalid(_)
-        | E::MandateDigestMismatch(_)
-        | E::ProviderTrustSignatureInvalid(_)
-        | E::SettlementDigestMismatch(_)
-        | E::SettlementSignatureInvalid(_) => INTEGRITY,
-        E::ReplayFailed(_)
-        | E::PaymentFailed(_)
-        | E::MandateFailed(_)
-        | E::ProviderTrustFailed(_)
-        | E::SettlementFailed(_)
-        | E::CoverageFailed(_) => REQUIRED,
-        E::Escrow(escrow) => expected_commerce_escrow(escrow),
-    }
-}
-
-fn expected_commerce_escrow(error: &chio_commerce_order::CommerceEscrowError) -> i32 {
-    use chio_commerce_order::CommerceEscrowError as E;
-    match error {
-        E::LedgerSchemaUnsupported(_)
-        | E::ReservationSchemaUnsupported(_)
-        | E::AcceptanceSchemaUnsupported(_)
-        | E::Canonicalization(_) => SCHEMA,
-        E::AcceptanceDigestMismatch
-        | E::OfferSignatureInvalid
-        | E::AcceptanceSignatureInvalid
-        | E::ReservationSignatureInvalid
-        | E::SettlementSignatureInvalid
-        | E::ExecutionSignatureInvalid => INTEGRITY,
-        E::AcceptStateNotAllowed(_)
-        | E::OfferOutsideValidityWindow
-        | E::OfferSelfIssued
-        | E::OfferIssuerNotMerchant
-        | E::AcceptorNotSubject
-        | E::AcceptanceUnbound(_)
-        | E::OfferLiabilityInvalid(_)
-        | E::LiabilityCurrencyMismatch
-        | E::LiabilityQuoteMismatch
-        | E::NoTrustedReservationAuthority
-        | E::ReservationSignerUntrusted
-        | E::ReservationIdEmpty
-        | E::ReservationUnbound(_)
-        | E::ReservationCurrencyMismatch
-        | E::ReservationUnderCollateralized
-        | E::DispatchFieldEmpty(_)
-        | E::DispatchStatusNotDispatched(_)
-        | E::DispatchIssuedAtInvalid
-        | E::SettlementSigningFailed(_)
-        | E::LedgerZeroAmount
-        | E::LedgerCustodyAccount(_)
-        | E::LedgerAccountsNotDistinct
-        | E::LedgerLegsNotCanonical
-        | E::LedgerNotLocked
-        | E::LedgerOrderBinding(_)
-        | E::LedgerMissing
-        | E::LedgerUnpinned
-        | E::LedgerPinnedBeforeAccept(_)
-        | E::LedgerStatusMismatch { .. }
-        | E::AcceptedContextUnbound
-        | E::NoTrustedSettlementAuthority
-        | E::SettlementSignerUntrusted
-        | E::SettlementPacketUnbound(_)
-        | E::ReleaseContextMismatch(_)
-        | E::ReleaseStateNotAllowed(_)
-        | E::NoTrustedExecutionAuthority
-        | E::ExecutionSignerUntrusted
-        | E::ExecutionInvalid(_)
-        | E::ExecutionActionNotRelease
-        | E::ExecutionNotMatched
-        | E::ExecutionUnbound(_)
-        | E::ExecutionAfterRelease(_) => REQUIRED,
-    }
-}
-
-#[test]
-fn every_commerce_variant_has_its_exit_class() {
-    use chio_commerce_order::CommerceOrderError as E;
-    let decode = json_error();
-    let samples = vec![
-        E::Input(chio_core::canonical::UntrustedJsonError::Decode(decode).into()),
-        E::EvidenceLimit,
-        E::UnsupportedSchema {
-            field: "field",
-            schema: text(),
-        },
-        E::InvalidArtifact {
-            field: "field",
-            message: text(),
-        },
-        E::DigestMismatch {
-            field: text(),
-            expected: text(),
-            actual: text(),
-        },
-        E::ReplayFailed(text()),
-        E::ReplayDigestMismatch(text()),
-        E::ReplaySignatureInvalid(text()),
-        E::PaymentFailed(text()),
-        E::PaymentDigestMismatch(text()),
-        E::PaymentSignatureInvalid(text()),
-        E::MandateFailed(text()),
-        E::MandateDigestMismatch(text()),
-        E::ProviderTrustFailed(text()),
-        E::ProviderTrustSignatureInvalid(text()),
-        E::SettlementFailed(text()),
-        E::SettlementDigestMismatch(text()),
-        E::SettlementSignatureInvalid(text()),
-        E::CoverageFailed(text()),
-        E::Escrow(chio_commerce_order::CommerceEscrowError::LedgerSchemaUnsupported(text())),
-        E::Escrow(chio_commerce_order::CommerceEscrowError::Canonicalization(
-            text(),
-        )),
-        E::Escrow(chio_commerce_order::CommerceEscrowError::AcceptanceSchemaUnsupported(text())),
-        E::Escrow(chio_commerce_order::CommerceEscrowError::AcceptanceSignatureInvalid),
-        E::Escrow(chio_commerce_order::CommerceEscrowError::OfferIssuerNotMerchant),
-        E::Escrow(chio_commerce_order::CommerceEscrowError::AcceptanceUnbound(
-            "buyer_subject",
-        )),
-        E::Escrow(chio_commerce_order::CommerceEscrowError::AcceptanceDigestMismatch),
-        E::Escrow(chio_commerce_order::CommerceEscrowError::SettlementSignatureInvalid),
-        E::Escrow(chio_commerce_order::CommerceEscrowError::LedgerMissing),
-        E::Escrow(chio_commerce_order::CommerceEscrowError::LedgerUnpinned),
-        E::Escrow(chio_commerce_order::CommerceEscrowError::LedgerCustodyAccount(text())),
-        E::Escrow(chio_commerce_order::CommerceEscrowError::LedgerOrderBinding("order_id")),
-        E::Escrow(
-            chio_commerce_order::CommerceEscrowError::LedgerStatusMismatch {
-                state: text(),
-                required: chio_commerce_order::CommerceEscrowStatus::Locked,
-            },
-        ),
-    ];
-    assert_classes(samples, expected_commerce, map_commerce_proof_error);
-}
-
 fn expected_web3(error: &chio_web3::error::Web3ContractError) -> i32 {
     use chio_web3::error::Web3ContractError as E;
     match error {
@@ -367,7 +223,11 @@ fn expected_web3(error: &chio_web3::error::Web3ContractError) -> i32 {
         | E::ProofDigestMismatch(_)
         | E::SettlementDigestMismatch(_)
         | E::ProofSignatureInvalid(_)
-        | E::SettlementSignatureInvalid(_) => INTEGRITY,
+        | E::SettlementSignatureInvalid(_)
+        | E::UnresolvedSigner { .. }
+        | E::SignerKeyMismatch
+        | E::RoleRefused { .. } => INTEGRITY,
+        E::EmptyTrustSet(_) => UNSUPPORTED,
         E::InvalidBinding(_)
         | E::InvalidProof(_)
         | E::InvalidSettlement(_)
@@ -392,6 +252,14 @@ fn every_public_settlement_variant_has_its_exit_class() {
         E::ProofSignatureInvalid(text()),
         E::SettlementSignatureInvalid(text()),
         E::InvalidQualificationCase(text()),
+        E::EmptyTrustSet("trust set"),
+        E::UnresolvedSigner {
+            role: chio_core_types::crypto::AuthorityRole::Checkpoint,
+        },
+        E::SignerKeyMismatch,
+        E::RoleRefused {
+            role: chio_core_types::crypto::AuthorityRole::Checkpoint,
+        },
     ];
     assert_classes(samples, expected_web3, map_public_settlement_proof_error);
 }
@@ -424,9 +292,8 @@ fn expected_lineage(error: &chio_selective_disclosure::DisclosureLineageError) -
     use chio_selective_disclosure::DisclosureLineageError as E;
     match error {
         E::InvalidArtifact(_) => REQUIRED,
-        E::DigestMismatch(_) | E::SignatureInvalid(_) => INTEGRITY,
+        E::DigestMismatch(_) => INTEGRITY,
         E::UnsupportedSchema(_) => SCHEMA,
-        E::Unsupported(_) => UNSUPPORTED,
     }
 }
 
@@ -436,102 +303,13 @@ fn every_disclosure_lineage_variant_has_its_exit_class() {
     let samples = vec![
         E::InvalidArtifact(text()),
         E::DigestMismatch(text()),
-        E::SignatureInvalid(text()),
         E::UnsupportedSchema(text()),
-        E::Unsupported(text()),
     ];
     assert_classes(
         samples,
         expected_lineage,
         map_disclosure_lineage_proof_error,
     );
-}
-
-fn expected_selective_disclosure(
-    error: &chio_selective_disclosure::SelectiveDisclosureError,
-) -> i32 {
-    use chio_selective_disclosure::SelectiveDisclosureError as E;
-    match error {
-        E::SignatureVerificationFailed
-        | E::ReceiptSignatureInvalid
-        | E::ContentHashMismatch(_)
-        | E::TransparencyInclusionHashMismatch(_) => INTEGRITY,
-        E::CanonicalJson(_)
-        | E::MalformedHexField { .. }
-        | E::DisclosureDuplicateIndex(_)
-        | E::DisclosureIndexOutOfRange(_)
-        | E::SchemaMismatch(_)
-        | E::Hex(_) => SCHEMA,
-        E::ProjectionVersionMismatch(_) => UNSUPPORTED,
-        E::SignedProjectionMismatch
-        | E::ProofVerificationFailed
-        | E::ReceiptBbsSignatureMissing
-        | E::ReceiptBbsBindingInvalid(_)
-        | E::ProjectionManifestInvalid(_)
-        | E::TransparencyInclusionInvalid(_)
-        | E::UnknownIssuer(_)
-        | E::IssuerKeyMismatch
-        | E::KeySeedTooShort
-        | E::Crypto(_) => REQUIRED,
-    }
-}
-
-#[test]
-fn every_selective_disclosure_variant_has_its_exit_class() {
-    use chio_selective_disclosure::SelectiveDisclosureError as E;
-    let samples = vec![
-        E::CanonicalJson(text()),
-        E::MalformedHexField {
-            field: text(),
-            reason: text(),
-        },
-        E::DisclosureDuplicateIndex(1),
-        E::DisclosureIndexOutOfRange(1),
-        E::SchemaMismatch(text()),
-        E::ProjectionVersionMismatch(text()),
-        E::SignedProjectionMismatch,
-        E::SignatureVerificationFailed,
-        E::ProofVerificationFailed,
-        E::ReceiptSignatureInvalid,
-        E::ReceiptBbsSignatureMissing,
-        E::ReceiptBbsBindingInvalid(text()),
-        E::ProjectionManifestInvalid(text()),
-        E::TransparencyInclusionInvalid(text()),
-        E::TransparencyInclusionHashMismatch(text()),
-        E::ContentHashMismatch(text()),
-        E::UnknownIssuer(text()),
-        E::IssuerKeyMismatch,
-        E::KeySeedTooShort,
-        E::Hex(text()),
-        E::Crypto(text()),
-    ];
-    assert_classes(samples, expected_selective_disclosure, |error| {
-        let message = format!("proof verify: {error}");
-        map_selective_disclosure_proof_error(&error, message)
-    });
-}
-
-fn expected_crypto_context(error: &chio_selective_disclosure::DisclosureCryptoContextError) -> i32 {
-    use chio_selective_disclosure::DisclosureCryptoContextError as E;
-    match error {
-        E::SelectiveDisclosure(inner) => expected_selective_disclosure(inner),
-        E::InvalidContext(_) => REQUIRED,
-    }
-}
-
-#[test]
-fn every_crypto_context_variant_has_its_exit_class() {
-    use chio_selective_disclosure::DisclosureCryptoContextError as E;
-    use chio_selective_disclosure::SelectiveDisclosureError as Inner;
-    let samples = vec![
-        E::SelectiveDisclosure(Inner::SignatureVerificationFailed),
-        E::SelectiveDisclosure(Inner::ProofVerificationFailed),
-        E::InvalidContext(text()),
-    ];
-    assert_classes(samples, expected_crypto_context, |error| {
-        let message = format!("proof verify: {error}");
-        map_crypto_context_proof_error(&error, message)
-    });
 }
 
 fn expected_runtime(error: &chio_runtime_core::ChioRuntimeError) -> i32 {

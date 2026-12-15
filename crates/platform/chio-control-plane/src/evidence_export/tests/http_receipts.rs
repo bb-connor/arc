@@ -1,12 +1,16 @@
 use super::*;
+use chio_core::crypto::AuthorityRole;
 
 use chio_core::receipt::kinds::{
     BoundaryClass, ReceiptKind, RedactionMode, ToolOrigin, TrustLevel,
 };
 use chio_http_core::{HttpMethod, HttpReceipt, HttpReceiptBody, Verdict};
 
+/// The package key's Receipt-role signer, which signs HTTP and Chio receipts.
+const PACKAGE_SEED: u8 = 72;
+const FOREIGN_SEED: u8 = 73;
+
 fn http_receipt(verdict: Verdict) -> HttpReceipt {
-    let keypair = package_keypair();
     HttpReceipt::sign(
         HttpReceiptBody {
             id: String::new(),
@@ -30,15 +34,17 @@ fn http_receipt(verdict: Verdict) -> HttpReceipt {
             trust_level: TrustLevel::Mediated,
             capability_id: None,
             metadata: Some(chio_http_core::http_status_metadata_decision()),
-            kernel_key: keypair.public_key(),
+            kernel_key: crate::test_keys::public_key(PACKAGE_SEED),
         },
-        &keypair,
+        &crate::test_keys::role_signer(PACKAGE_SEED, AuthorityRole::Receipt),
     )
     .test_unwrap()
 }
 
 fn http_package(receipt: ChioReceipt) -> tempfile::TempDir {
-    assert!(receipt.verify_signature(&receipt.kernel_key).test_unwrap());
+    assert!(receipt
+        .verify_signature(&package_keypair().public_key())
+        .test_unwrap());
     assert!(receipt.action.verify_hash().test_unwrap());
     let directory = chio_test_support::private_tempdir().test_unwrap();
     let mut bundle = sample_bundle();
@@ -59,7 +65,10 @@ fn http_package(receipt: ChioReceipt) -> tempfile::TempDir {
         None,
         None,
         None,
-        &package_keypair(),
+        &export_selection(
+            crate::test_keys::shared_role_signer(PACKAGE_SEED, AuthorityRole::Receipt),
+            &[crate::test_keys::public_key(PACKAGE_SEED)],
+        ),
         PACKAGE_EXPORTED_AT,
     )
     .test_unwrap();
@@ -86,7 +95,10 @@ fn package_accepts_authenticated_http_allow_and_deny() {
     ] {
         let http = http_receipt(verdict);
         let projected = http
-            .to_chio_receipt_with_keypair(&package_keypair())
+            .to_chio_receipt(&crate::test_keys::role_signer(
+                PACKAGE_SEED,
+                AuthorityRole::Receipt,
+            ))
             .test_unwrap();
         let directory = http_package(projected.clone());
         let verified =
@@ -103,10 +115,19 @@ fn package_accepts_authenticated_http_allow_and_deny() {
 fn package_rejects_tampered_embedded_http_receipt() {
     let mut http = http_receipt(Verdict::Allow);
     let projected = http
-        .to_chio_receipt_with_keypair(&package_keypair())
+        .to_chio_receipt(&crate::test_keys::role_signer(
+            PACKAGE_SEED,
+            AuthorityRole::Receipt,
+        ))
         .test_unwrap();
     http.response_status = 503;
-    assert!(!http.verify_integrity_embedded_key().test_unwrap());
+    assert!(matches!(
+        chio_http_core::verify_http_receipt(
+            &http,
+            &crate::test_keys::pins(&[(AuthorityRole::Receipt, PACKAGE_SEED)]),
+        ),
+        Err(chio_http_core::ReceiptVerifyError::SignatureInvalid)
+    ));
     let receipt = resign_embedded_http(projected.body(), http);
     let expected = format!(
         "HTTP receipt projection verification failed: {}",
@@ -137,11 +158,20 @@ fn resign_embedded_http(mut body: ChioReceiptBody, http: HttpReceipt) -> ChioRec
 fn package_rejects_forged_embedded_http_signature_with_valid_id() {
     let mut http = http_receipt(Verdict::Allow);
     let projected = http
-        .to_chio_receipt_with_keypair(&package_keypair())
+        .to_chio_receipt(&crate::test_keys::role_signer(
+            PACKAGE_SEED,
+            AuthorityRole::Receipt,
+        ))
         .test_unwrap();
     http.signature = http_receipt(Verdict::deny("outside capability scope", "scope")).signature;
     assert!(http.receipt_id_valid().test_unwrap());
-    assert!(!http.verify_integrity_embedded_key().test_unwrap());
+    assert!(matches!(
+        chio_http_core::verify_http_receipt(
+            &http,
+            &crate::test_keys::pins(&[(AuthorityRole::Receipt, PACKAGE_SEED)]),
+        ),
+        Err(chio_http_core::ReceiptVerifyError::SignatureInvalid)
+    ));
     let receipt = resign_embedded_http(projected.body(), http);
     let expected = format!(
         "HTTP receipt projection verification failed: {}",
@@ -153,7 +183,10 @@ fn package_rejects_forged_embedded_http_signature_with_valid_id() {
 #[test]
 fn package_rejects_http_receipt_without_embedded_evidence() {
     let mut body = http_receipt(Verdict::Allow)
-        .to_chio_receipt_with_keypair(&package_keypair())
+        .to_chio_receipt(&crate::test_keys::role_signer(
+            PACKAGE_SEED,
+            AuthorityRole::Receipt,
+        ))
         .test_unwrap()
         .body();
     body.metadata
@@ -170,7 +203,10 @@ fn package_rejects_http_receipt_without_embedded_evidence() {
 #[test]
 fn package_rejects_null_embedded_http_evidence() {
     let mut body = http_receipt(Verdict::Allow)
-        .to_chio_receipt_with_keypair(&package_keypair())
+        .to_chio_receipt(&crate::test_keys::role_signer(
+            PACKAGE_SEED,
+            AuthorityRole::Receipt,
+        ))
         .test_unwrap()
         .body();
     body.metadata.as_mut().test_unwrap()["chio_http_receipt_v1"] = serde_json::Value::Null;
@@ -186,7 +222,10 @@ fn package_rejects_null_embedded_http_evidence() {
 fn package_rejects_http_projection_under_another_server() {
     let http = http_receipt(Verdict::Allow);
     let mut body = http
-        .to_chio_receipt_with_keypair(&package_keypair())
+        .to_chio_receipt(&crate::test_keys::role_signer(
+            PACKAGE_SEED,
+            AuthorityRole::Receipt,
+        ))
         .test_unwrap()
         .body();
     body.id = http.id;
@@ -203,7 +242,10 @@ fn package_rejects_http_projection_under_another_server() {
 fn package_rejects_unknown_embedded_http_fields() {
     let http = http_receipt(Verdict::Allow);
     let mut body = http
-        .to_chio_receipt_with_keypair(&package_keypair())
+        .to_chio_receipt(&crate::test_keys::role_signer(
+            PACKAGE_SEED,
+            AuthorityRole::Receipt,
+        ))
         .test_unwrap()
         .body();
     body.id = http.id;
@@ -229,9 +271,16 @@ fn package_preserves_signed_http_metadata() {
     ] {
         let mut body = http_receipt(Verdict::Allow).body();
         body.metadata = Some(metadata.clone());
-        let http = HttpReceipt::sign(body, &package_keypair()).test_unwrap();
+        let http = HttpReceipt::sign(
+            body,
+            &crate::test_keys::role_signer(PACKAGE_SEED, AuthorityRole::Receipt),
+        )
+        .test_unwrap();
         let projected = http
-            .to_chio_receipt_with_keypair(&package_keypair())
+            .to_chio_receipt(&crate::test_keys::role_signer(
+                PACKAGE_SEED,
+                AuthorityRole::Receipt,
+            ))
             .test_unwrap();
         let directory = http_package(projected);
         let verified =
@@ -249,19 +298,23 @@ fn package_preserves_signed_http_metadata() {
 
 #[test]
 fn package_rejects_distinct_trusted_http_and_outer_signers() {
-    let foreign = Keypair::from_seed(&[73; 32]);
+    let foreign = crate::test_keys::role_signer(FOREIGN_SEED, AuthorityRole::Receipt);
     let mut body = http_receipt(Verdict::Allow).body();
-    body.kernel_key = foreign.public_key();
+    body.kernel_key = crate::test_keys::public_key(FOREIGN_SEED);
     let http = HttpReceipt::sign(body, &foreign).test_unwrap();
-    assert!(http.verify_integrity_embedded_key().test_unwrap());
-    let mut body = http
-        .to_chio_receipt_with_keypair(&foreign)
-        .test_unwrap()
-        .body();
+    assert!(chio_http_core::verify_http_receipt(
+        &http,
+        &crate::test_keys::pins(&[(AuthorityRole::Receipt, FOREIGN_SEED)]),
+    )
+    .is_ok());
+    let mut body = http.to_chio_receipt(&foreign).test_unwrap().body();
     body.id = http.id;
-    body.kernel_key = package_keypair().public_key();
+    body.signer = package_keypair().public_key().id();
     let receipt = ChioReceipt::sign(body, &package_keypair()).test_unwrap();
-    let policy = kernel_trust(vec![package_keypair().public_key(), foreign.public_key()]);
+    let policy = kernel_trust(vec![
+        package_keypair().public_key(),
+        crate::test_keys::public_key(FOREIGN_SEED),
+    ]);
     let expected = format!(
         "HTTP receipt projection verification failed: {}",
         receipt.id
@@ -273,7 +326,10 @@ fn package_rejects_distinct_trusted_http_and_outer_signers() {
 fn package_rejects_outer_allow_for_http_deny() {
     let http = http_receipt(Verdict::deny("outside capability scope", "scope"));
     let mut body = http
-        .to_chio_receipt_with_keypair(&package_keypair())
+        .to_chio_receipt(&crate::test_keys::role_signer(
+            PACKAGE_SEED,
+            AuthorityRole::Receipt,
+        ))
         .test_unwrap()
         .body();
     body.id = http.id;
@@ -297,9 +353,16 @@ fn package_preserves_non_authorizing_http_observation() {
     body.observation_outcome = Some(chio_core::receipt::kinds::ObservationOutcome::Observed);
     body.trust_level = TrustLevel::Advisory;
     body.tool_origin = ToolOrigin::HostExecutedUnmediated;
-    let http = HttpReceipt::sign(body, &package_keypair()).test_unwrap();
+    let http = HttpReceipt::sign(
+        body,
+        &crate::test_keys::role_signer(PACKAGE_SEED, AuthorityRole::Receipt),
+    )
+    .test_unwrap();
     let projected = http
-        .to_chio_receipt_with_keypair(&package_keypair())
+        .to_chio_receipt(&crate::test_keys::role_signer(
+            PACKAGE_SEED,
+            AuthorityRole::Receipt,
+        ))
         .test_unwrap();
     let directory = http_package(projected);
     let verified = load_verified_evidence_package(directory.path(), &package_trust()).test_unwrap();

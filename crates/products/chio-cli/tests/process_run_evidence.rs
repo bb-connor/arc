@@ -71,7 +71,7 @@ fn completed_run_binds_actual_worker_results_and_rejects_semantic_substitutions(
             "verify-run",
             "--artifact",
             path.to_str().ok_or("artifact path")?,
-            "--trusted-kernel-pubkey",
+            "--trusted-receipt-key",
             key.to_str().ok_or("key path")?,
             "--runtime-id",
             runtime,

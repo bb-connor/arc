@@ -71,9 +71,8 @@ fn detector_event(
     );
     let canonical_body =
         canonical_json_bytes(&body).unwrap_or_else(|error| panic!("canonical body: {error}"));
-    let signed =
-        SignedSecurityEvent::sign_with_backend(body.clone(), &Ed25519Backend::new(signer.clone()))
-            .unwrap_or_else(|error| panic!("sign event: {error}"));
+    let signed = SignedSecurityEvent::sign(body.clone(), &signer.clone())
+        .unwrap_or_else(|error| panic!("sign event: {error}"));
     let source_evidence = canonical_json_bytes(&signed)
         .unwrap_or_else(|error| panic!("canonical signed event: {error}"));
     UnverifiedSecurityEvent {
@@ -115,7 +114,7 @@ fn projected_receipt_event(
         "projection_version": SECURITY_EVENT_RECEIPT_PROJECTION_VERSION,
     }))
     .unwrap_or_else(|error| panic!("receipt action: {error}"));
-    let receipt = ChioReceipt::sign_with_backend(
+    let receipt = ChioReceipt::sign(
         ChioReceiptBody {
             id: String::new(),
             timestamp: body.ingest_time_unix_ms / 1_000,
@@ -136,10 +135,10 @@ fn projected_receipt_event(
             metadata: Some(json!({"security_event_projection": projection})),
             trust_level: TrustLevel::Verified,
             tenant_id: Some(body.tenant_id.as_str().to_string()),
-            kernel_key: signer.public_key(),
-            bbs_projection_version: None,
+            signer: signer.public_key().id(),
+            subject: None,
         },
-        &Ed25519Backend::new(signer.clone()),
+        &signer.clone(),
     )
     .unwrap_or_else(|error| panic!("receipt sign: {error}"));
     let source_evidence =
@@ -324,9 +323,9 @@ fn receipt_backed_event_cannot_select_a_policy_pinned_to_an_internal_detector() 
     let receipt: ChioReceipt = serde_json::from_slice(off_policy.source_evidence.as_bytes())
         .unwrap_or_else(|error| panic!("decode off-policy receipt: {error}"));
     assert!(receipt
-        .verify_integrity_embedded_key()
+        .verify_signature(&receipt_key.public_key())
         .unwrap_or_else(|error| panic!("off-policy receipt signature: {error}")));
-    assert_eq!(receipt.kernel_key, receipt_key.public_key());
+    assert_eq!(receipt.signer, receipt_key.public_key().id());
     let body: SecurityEventBody = serde_json::from_slice(off_policy.canonical_body.as_bytes())
         .unwrap_or_else(|error| panic!("decode off-policy body: {error}"));
     assert_eq!(body.trust_class, ProducerTrustClass::VerifiedReceipt);
@@ -545,7 +544,7 @@ fn receipt_producer_policy_pin_must_be_correlated_at_construction() {
         let (_directory, store, _connection) = open_policy_store("receipt-policy-coverage.sqlite");
         let attestor = Arc::new(crate::security::AttestedCorrelationWriter::new(
             Arc::new(ReadyReceiptSink),
-            Arc::new(TestFindingAuthority::new(&[])),
+            Arc::new(FixtureFindingAuthority::new(&[])),
             BTreeMap::new(),
         ));
         let planner = Arc::new(recovery_planner(

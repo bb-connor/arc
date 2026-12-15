@@ -5,7 +5,7 @@ use std::{fs, os::unix::fs::PermissionsExt};
 use chio_core_types::capability::governance::{
     GovernedApprovalDecision, GovernedApprovalToken, GovernedApprovalTokenBody,
 };
-use chio_core_types::{Ed25519Backend, Keypair, PublicKey};
+use chio_core_types::{Keypair, PublicKey};
 use chio_secret_broker::budget::ExecutionQuota;
 use chio_secret_broker::daemon::daemon_admin_intent_digest;
 use chio_secret_broker::protocol::{
@@ -153,8 +153,8 @@ fn approval(
     GovernedApprovalToken::sign(
         GovernedApprovalTokenBody {
             id: id.to_string(),
-            approver: signer.public_key(),
-            subject: subject.clone(),
+            approver: signer.public_key().id(),
+            subject: subject.id(),
             governed_intent_hash: intent_digest.to_string(),
             threshold_proposal_hash: Some("7a".repeat(32)),
             request_id: request_id.to_string(),
@@ -162,7 +162,10 @@ fn approval(
             expires_at: 110,
             decision: GovernedApprovalDecision::Approved,
         },
-        signer,
+        &chio_core_types::RoleSigner::new(
+            chio_core_types::AuthorityRole::Subject,
+            Arc::new(signer.clone()),
+        ),
     )
     .test_expect("signed approval")
 }
@@ -323,7 +326,7 @@ fn governed_admin_operation_recovers_after_expiry_and_persists_signed_completion
             completed_at_unix_seconds: 1_000,
             outcome: AdminMutationOutcome::Applied,
         },
-        &Ed25519Backend::new(receipt_signer.clone()),
+        &receipt_signer.clone(),
     )
     .test_expect("signed receipt");
     let completed = reopened
@@ -407,12 +410,12 @@ fn governed_admin_journal_rejects_self_signed_completion_substitution() {
             completed_at_unix_seconds: 100,
             outcome: AdminMutationOutcome::Applied,
         },
-        &Ed25519Backend::new(trusted_receipt_signer.clone()),
+        &trusted_receipt_signer.clone(),
     )
     .test_expect("trusted receipt");
     let untrusted_completion = sign_admin_mutation_receipt(
         trusted_receipt.body.clone(),
-        &Ed25519Backend::new(attacker_receipt_signer.clone()),
+        &attacker_receipt_signer.clone(),
     )
     .test_expect("untrusted completion receipt");
     denied(
@@ -424,11 +427,9 @@ fn governed_admin_journal_rejects_self_signed_completion_substitution() {
         .test_expect("complete operation");
     drop(authorizer);
 
-    let attacker_receipt = sign_admin_mutation_receipt(
-        trusted_receipt.body.clone(),
-        &Ed25519Backend::new(attacker_receipt_signer),
-    )
-    .test_expect("attacker self-signed receipt");
+    let attacker_receipt =
+        sign_admin_mutation_receipt(trusted_receipt.body.clone(), &attacker_receipt_signer)
+            .test_expect("attacker self-signed receipt");
     let attacker_canonical =
         chio_core_types::canonical_json_bytes(&attacker_receipt).test_expect("attacker canonical");
     let attacker_digest =
@@ -543,14 +544,12 @@ fn governed_admin_control_replays_the_exact_signed_response_after_restart() {
             completed_at_unix_seconds: 100,
             outcome: AdminMutationOutcome::Applied,
         },
-        &Ed25519Backend::new(receipt_signer),
+        &receipt_signer,
     )
     .test_expect("signed control receipt");
-    let untrusted_completion = sign_admin_control_receipt(
-        receipt.body.clone(),
-        &Ed25519Backend::new(Keypair::from_seed(&[91; 32])),
-    )
-    .test_expect("untrusted control receipt");
+    let untrusted_completion =
+        sign_admin_control_receipt(receipt.body.clone(), &Keypair::from_seed(&[91; 32]))
+            .test_expect("untrusted control receipt");
     denied(
         authorizer.complete_control_operation(&operation, &untrusted_completion, &response),
         "admin control receipt signer is not trusted",
@@ -583,7 +582,7 @@ fn governed_admin_control_replays_the_exact_signed_response_after_restart() {
 
 fn signed_receipt(signer: &Keypair) -> chio_secret_broker::receipt::SignedBrokerReceipt {
     let credential = credential();
-    let signer_backend = Ed25519Backend::new(signer.clone());
+    let signer_backend = signer.clone();
     sign_execution_receipt(
         BrokerReceiptBody {
             schema: BROKER_RECEIPT_SCHEMA.to_string(),
@@ -654,8 +653,8 @@ fn completed_response(signer: &Keypair) -> BrokerExecuteResponse {
     let mut receipt_body = signed_receipt(signer).body;
     receipt_body.evidence.response_body_sha256 = hex::encode(sha2::Sha256::digest(&body));
     receipt_body.response_body_bytes = u64::try_from(body.len()).test_expect("response length");
-    let receipt = sign_execution_receipt(receipt_body, &Ed25519Backend::new(signer.clone()))
-        .test_expect("completed receipt");
+    let receipt =
+        sign_execution_receipt(receipt_body, &signer.clone()).test_expect("completed receipt");
     BrokerExecuteResponse {
         status: receipt.body.evidence.upstream_status,
         headers: Vec::new(),
@@ -690,7 +689,7 @@ fn signed_failure_for_attempt(
             broker_capability_id: Some("broker-capability-production-1".to_string()),
             dispatch_knowledge: BrokerDispatchKnowledge::Committed,
         },
-        &Ed25519Backend::new(signer.clone()),
+        &signer.clone(),
     )
     .test_expect("signed failure")
 }
@@ -767,9 +766,8 @@ fn durable_receipt_sink_is_append_only_idempotent_and_restart_safe() {
 
     let mut conflicting_body = receipt.body.clone();
     conflicting_body.evidence.upstream_status = 201;
-    let conflicting =
-        sign_execution_receipt(conflicting_body, &Ed25519Backend::new(signer.clone()))
-            .test_expect("conflicting signed receipt");
+    let conflicting = sign_execution_receipt(conflicting_body, &signer.clone())
+        .test_expect("conflicting signed receipt");
     conflict(
         reopened.persist(&conflicting),
         "broker receipt ID was reused with different canonical content",
@@ -875,8 +873,7 @@ fn durable_failure_receipt_binds_truthful_dispatch_state_and_survives_restart() 
         broker_capability_id: Some("broker-capability-production-1".to_string()),
         dispatch_knowledge: BrokerDispatchKnowledge::Unknown,
     };
-    let receipt = sign_failure_receipt(body, &Ed25519Backend::new(signer.clone()))
-        .test_expect("signed failure receipt");
+    let receipt = sign_failure_receipt(body, &signer.clone()).test_expect("signed failure receipt");
     verify_failure_receipt(&receipt, &signer.public_key()).test_expect("verified failure receipt");
 
     let mut mutations: Vec<(_, &str)> = Vec::new();
@@ -951,8 +948,7 @@ const HARDLINKED_DATABASE: &str = "broker database must have trusted ownership, 
 const DATABASE_IDENTITY_CHANGED: &str = "broker database descriptor identity changed";
 const APPROVAL_CONSUMED: &str = "governed admin approval was already consumed";
 const UNTRUSTED_COMPLETION_SIGNER: &str = "admin mutation receipt signer is not trusted";
-const FAILURE_RECEIPT_TRUST: &str =
-    "broker failure receipt schema, signer, or algorithm is invalid";
+const FAILURE_RECEIPT_TRUST: &str = "broker failure receipt schema or signer is invalid";
 const FAILURE_RECEIPT_SIGNATURE: &str = "broker failure receipt signature is invalid";
 const FAILURE_RECEIPT_STATE: &str = "broker failure receipt body is invalid: broker request is invalid: broker failure receipt stage, outcome, or dispatch state is inconsistent";
 

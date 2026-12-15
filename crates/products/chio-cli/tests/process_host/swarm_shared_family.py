@@ -133,7 +133,7 @@ capabilities:
                    "--request", write(folder / "request.json", request),
                    "--context", write(folder / "context.json", context),
                    "--response", write(folder / "response.json", response),
-                   "--trusted-kernel-pubkey", state / "authority.db.kernel.pub")
+                   "--trusted-receipt-key", state / "authority.db.kernel.pub")
 
     credentials()
     host = start()

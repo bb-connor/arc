@@ -99,11 +99,7 @@ fn dry_run_committed_admission_cannot_resume_live_execution() {
 #[test]
 fn dry_run_committed_dispatch_cannot_recover_live_execution() {
     let fixture = real_adapter_fixture();
-    fixture
-        .runtime
-        .executor
-        .fail_before_effect_once
-        .store(false, Ordering::Release);
+    fixture.runtime.executor.set_fail_before_effect_once(false);
     let prepared = fixture
         .runtime
         .coordinator
@@ -179,7 +175,6 @@ fn planning_outbox_rejects_execution_mode_changes_before_artifact_binding() {
             std::slice::from_ref(&fixture.finding),
             Arc::new(super::response_dry_run::DryRunFixturePolicy {
                 artifacts: fixture.artifacts.clone(),
-                authority: fixture.submission_authority.public_key(),
             }),
             coordinator,
             fixture.clock.clone(),

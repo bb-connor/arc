@@ -208,7 +208,7 @@ mod tests {
     #[test]
     fn retained_crash_outcomes_bind_actual_launches_without_inventing_exits(
     ) -> Result<(), Box<dyn std::error::Error>> {
-        let key = PublicKey::from_hex(
+        let key = PublicKey::from_text(
             include_str!("../../../../tests/fixtures/process-worker-outcomes/current-native-budget-kernel.pub")
                 .trim(),
         )?;
@@ -228,7 +228,7 @@ mod tests {
             .map(|(server, value)| {
                 Ok((
                     server.clone(),
-                    PublicKey::from_hex(value.as_str().ok_or("key")?)?,
+                    PublicKey::from_text(value.as_str().ok_or("key")?)?,
                 ))
             })
             .collect::<Result<_, Box<dyn std::error::Error>>>()?;
@@ -315,7 +315,7 @@ mod tests {
     #[test]
     fn clean_exit_outcome_verifies_its_actual_launch_exit() -> Result<(), Box<dyn std::error::Error>>
     {
-        let key = PublicKey::from_hex(
+        let key = PublicKey::from_text(
             include_str!("../../../../tests/fixtures/process-worker-outcomes/current-native-clean-kernel.pub")
                 .trim(),
         )?;
@@ -335,7 +335,7 @@ mod tests {
             .map(|(server, value)| {
                 Ok((
                     server.clone(),
-                    PublicKey::from_hex(value.as_str().ok_or("key")?)?,
+                    PublicKey::from_text(value.as_str().ok_or("key")?)?,
                 ))
             })
             .collect::<Result<_, Box<dyn std::error::Error>>>()?;

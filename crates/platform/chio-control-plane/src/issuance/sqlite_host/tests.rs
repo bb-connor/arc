@@ -1,77 +1,17 @@
 use super::*;
+use crate::issuance::test_authority_head::{single_key_enrollment, TestAuthorityHead};
 use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, Keypair, RoleSigner};
-use chio_kernel::authority::{
-    lifecycle::AuthorityKeyLifecycle, replication::AuthorityReplicationAnchor,
-};
-use chio_kernel::{AuthoritySnapshot, AuthorityTrustedKeySnapshot};
+use chio_kernel::AuthoritySnapshot;
 use chio_security_types::clock::FixedClock;
-use chio_store_sqlite::authority::{
-    AuthorityHeadSource, AuthorityPublication, AuthorityRotationGuard,
-};
-use std::num::NonZeroU64;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
 const PATH: &str = "operator/./authority.sqlite3";
 
-#[derive(Default)]
-struct Counts {
-    observations: AtomicUsize,
-    released: AtomicUsize,
-    signer_requests: AtomicUsize,
-    retired: AtomicBool,
-}
-
-struct Installation {
-    publication: Arc<AuthorityPublication>,
-    counts: Arc<Counts>,
-}
-
-struct Guard {
-    publication: Arc<AuthorityPublication>,
-    counts: Arc<Counts>,
-}
-
-impl Drop for Guard {
-    fn drop(&mut self) {
-        self.counts.released.fetch_add(1, SeqCst);
-    }
-}
-
-impl AuthorityRotationGuard for Guard {
-    fn require_current(
-        &self,
-        publication: &AuthorityPublication,
-    ) -> Result<(), AuthorityStoreError> {
-        if self.counts.retired.load(SeqCst) || !std::ptr::eq(publication, self.publication.as_ref())
-        {
-            return Err(AuthorityStoreError::Fence("stale test publication".into()));
-        }
-        Ok(())
-    }
-}
-
-impl AuthorityHeadSource for Installation {
-    fn observe_head(&self) -> Result<AuthorityHeadLease, AuthorityStoreError> {
-        self.counts.observations.fetch_add(1, SeqCst);
-        self.publication.acquire(Box::new(Guard {
-            publication: Arc::clone(&self.publication),
-            counts: Arc::clone(&self.counts),
-        }))
-    }
-}
-
-impl AuthoritySignerSource for Installation {
-    fn acquire(&self, _: &AuthorityHeadLease) -> Result<RoleSigner, AuthorityStoreError> {
-        self.counts.signer_requests.fetch_add(1, SeqCst);
-        Err(AuthorityStoreError::Fence("signing is unavailable".into()))
-    }
-}
-
 struct Inputs {
     local: Arc<AuthorityEnrollment>,
-    backend: Arc<Installation>,
+    backend: Arc<TestAuthorityHead>,
     clock: Arc<dyn Clock>,
     policy: AuthorityEnvelopeClockPolicy,
 }
@@ -79,28 +19,9 @@ struct Inputs {
 impl Inputs {
     fn new() -> TestResult<Self> {
         let issuer = Keypair::from_seed(&[38; 32]).public_key();
-        let key_id = issuer.id();
-        let keys = DisjointRoleKeys::from_pins([(AuthorityRole::Capability, issuer)])?;
-        let anchor = AuthorityReplicationAnchor::new(
-            "host-test".into(),
-            AuthoritySnapshot {
-                key_id,
-                generation: 1,
-                rotated_at: 10,
-                trusted_keys: vec![AuthorityTrustedKeySnapshot {
-                    key_id,
-                    generation: 1,
-                    activated_at: 10,
-                    lifecycle: AuthorityKeyLifecycle::Active,
-                }],
-            },
-        )?;
-        let enrollment = AuthorityEnrollment::new(anchor, keys)?;
-        let publication = AuthorityPublication::new(&enrollment, key_id, NonZeroU64::MIN)?;
-        let backend = Arc::new(Installation {
-            publication: Arc::new(publication),
-            counts: Arc::new(Counts::default()),
-        });
+        let (enrollment, publication) = single_key_enrollment("host-test", &issuer, 10)?;
+        // Refuses signing; concurrent guards on one publication are allowed.
+        let backend = TestAuthorityHead::new(publication, None, false);
         Ok(Self {
             local: Arc::new(enrollment.with_local_head(backend.clone())),
             backend,
@@ -168,13 +89,23 @@ fn blank_paths_and_crossed_modes_are_refused_before_callbacks() -> TestResult {
     let input = Inputs::new()?;
     let remote = Arc::new(input.local.observer());
     for path in ["", " \t\n"] {
-        assert!(input.issuer(path, Arc::clone(&input.local)).is_err());
-        assert!(input.observer(path, Arc::clone(&remote)).is_err());
+        assert!(
+            matches!(input.issuer(path, Arc::clone(&input.local)), Err(AuthorityStoreError::Fence(message)) if message == "authority path is blank")
+        );
+        assert!(
+            matches!(input.observer(path, Arc::clone(&remote)), Err(AuthorityStoreError::Fence(message)) if message == "authority path is blank")
+        );
     }
-    assert!(input.issuer(PATH, Arc::clone(&remote)).is_err());
-    assert!(input.observer(PATH, Arc::clone(&input.local)).is_err());
+    assert!(
+        matches!(input.issuer(PATH, Arc::clone(&remote)), Err(AuthorityStoreError::Fence(message)) if message == "authority host mode differs from its enrollment")
+    );
+    assert!(
+        matches!(input.observer(PATH, Arc::clone(&input.local)), Err(AuthorityStoreError::Fence(message)) if message == "authority host mode differs from its enrollment")
+    );
     let observer = input.observer(PATH, remote)?;
-    assert!(observer.bind_for_operation().is_err());
+    assert!(
+        matches!(observer.bind_for_operation(), Err(AuthorityStoreError::Fence(message)) if message == "operation requires an unbound authority issuer")
+    );
     assert_eq!(input.backend.counts.observations.load(SeqCst), 0);
     assert_eq!(input.backend.counts.signer_requests.load(SeqCst), 0);
     Ok(())
@@ -200,9 +131,15 @@ fn operation_retains_one_guard_and_cannot_supply_another_operation() -> TestResu
         head.publication_id(),
         input.backend.publication.publication_id()
     );
-    assert!(operation.bind_for_operation().is_err());
-    assert!(input.issuer(PATH, operation.enrollment()).is_err());
-    assert!(input.observer(PATH, operation.enrollment()).is_err());
+    assert!(
+        matches!(operation.bind_for_operation(), Err(AuthorityStoreError::Fence(message)) if message == "operation requires an unbound authority issuer")
+    );
+    assert!(
+        matches!(input.issuer(PATH, operation.enrollment()), Err(AuthorityStoreError::Fence(message)) if message == "authority host mode differs from its enrollment")
+    );
+    assert!(
+        matches!(input.observer(PATH, operation.enrollment()), Err(AuthorityStoreError::Fence(message)) if message == "authority host mode differs from its enrollment")
+    );
     assert_eq!(counts.observations.load(SeqCst), 1);
     assert_eq!(counts.signer_requests.load(SeqCst), 0);
     drop(operation);
@@ -220,10 +157,16 @@ fn retired_heads_never_fall_back_to_an_observer_or_a_fresh_selection() -> TestRe
     let owner = input.issuer(PATH, Arc::clone(&input.local))?;
     let (operation, head) = owner.bind_for_operation()?;
     counts.retired.store(true, SeqCst);
-    assert!(operation.enrollment().require_held_head(&head).is_err());
-    assert!(operation.enrollment().observe_head().is_err());
+    assert!(
+        matches!(operation.enrollment().require_held_head(&head), Err(AuthorityStoreError::Fence(message)) if message == "local authority installation is stale")
+    );
+    assert!(
+        matches!(operation.enrollment().observe_head(), Err(AuthorityStoreError::Fence(message)) if message == "local authority installation is stale")
+    );
     assert_eq!(counts.observations.load(SeqCst), 1);
-    assert!(owner.bind_for_operation().is_err());
+    assert!(
+        matches!(owner.bind_for_operation(), Err(AuthorityStoreError::Fence(message)) if message == "local authority head is unavailable")
+    );
     assert_eq!(counts.observations.load(SeqCst), 2);
     assert_eq!(counts.signer_requests.load(SeqCst), 0);
     Ok(())
@@ -239,8 +182,12 @@ fn two_operations_on_the_same_publication_require_their_own_guards() -> TestResu
     assert_eq!(first_head.publication_id(), second_head.publication_id());
     first.enrollment().require_held_head(&first_head)?;
     second.enrollment().require_held_head(&second_head)?;
-    assert!(first.enrollment().require_held_head(&second_head).is_err());
-    assert!(second.enrollment().require_held_head(&first_head).is_err());
+    assert!(
+        matches!(first.enrollment().require_held_head(&second_head), Err(AuthorityStoreError::Fence(message)) if message == "authority lease differs from the held acquisition")
+    );
+    assert!(
+        matches!(second.enrollment().require_held_head(&first_head), Err(AuthorityStoreError::Fence(message)) if message == "authority lease differs from the held acquisition")
+    );
     assert_eq!(input.backend.counts.observations.load(SeqCst), 2);
     assert_eq!(input.backend.counts.signer_requests.load(SeqCst), 0);
     Ok(())
@@ -336,16 +283,24 @@ mod budget_tests {
         let input = Inputs::new()?;
         let host = input.issuer(PATH, input.local.clone())?;
         let probe = Arc::new(Probe::default());
-        assert!(host.select_budget_anchor().is_err());
-        assert!(host.clone().with_budget_anchors(probe.clone()).is_err());
+        assert!(
+            matches!(host.select_budget_anchor(), Err(AuthorityStoreError::Fence(message)) if message == "budget anchor source is not configured")
+        );
+        assert!(
+            matches!(host.clone().with_budget_anchors(probe.clone()), Err(AuthorityStoreError::Fence(message)) if message == "budget anchors require an exclusive host")
+        );
         let weak = Arc::downgrade(&host);
-        assert!(host.with_budget_anchors(probe.clone()).is_err());
+        assert!(
+            matches!(host.with_budget_anchors(probe.clone()), Err(AuthorityStoreError::Fence(message)) if message == "budget anchors require an exclusive host")
+        );
         assert!(weak.upgrade().is_none());
 
         let installed = input
             .issuer(PATH, input.local.clone())?
             .with_budget_anchors(probe.clone())?;
-        assert!(installed.with_budget_anchors(probe.clone()).is_err());
+        assert!(
+            matches!(installed.with_budget_anchors(probe.clone()), Err(AuthorityStoreError::Fence(message)) if message == "budget anchor source is already installed")
+        );
         assert_eq!(probe.selections.load(SeqCst), 0);
         assert_eq!(input.backend.counts.observations.load(SeqCst), 0);
         assert_eq!(input.backend.counts.signer_requests.load(SeqCst), 0);
@@ -359,9 +314,13 @@ mod budget_tests {
         let (bound, _head) = host.bind_for_operation()?;
         let probe = Arc::new(Probe::default());
         // Each outer Arc is unique. The first call still shares the origin.
-        assert!(host.with_budget_anchors(probe.clone()).is_err());
+        assert!(
+            matches!(host.with_budget_anchors(probe.clone()), Err(AuthorityStoreError::Fence(message)) if message == "budget anchors require an exclusive host")
+        );
         // The original host has now dropped, leaving only the bound operation.
-        assert!(bound.with_budget_anchors(probe.clone()).is_err());
+        assert!(
+            matches!(bound.with_budget_anchors(probe.clone()), Err(AuthorityStoreError::Fence(message)) if message == "cannot install budget anchors on a bound host")
+        );
         assert_eq!(probe.selections.load(SeqCst), 0);
         Ok(())
     }
@@ -381,7 +340,9 @@ mod budget_tests {
             assert_eq!(probe.checks.load(SeqCst), 1);
 
             probe.retired.store(true, SeqCst);
-            assert!(selected.authorization().require_current().is_err());
+            assert!(
+                matches!(selected.authorization().require_current(), Err(BudgetStoreError::Invariant(message)) if message == "private lease detail")
+            );
             assert!(matches!(host.select_budget_anchor(),
                 Err(AuthorityStoreError::Fence(message)) if message == "budget anchor authorization is stale"
             ));
@@ -407,14 +368,18 @@ mod budget_tests {
         let observer = input
             .observer(PATH, Arc::new(input.local.observer()))?
             .with_budget_anchors(capability.clone())?;
-        assert!(observer.select_budget_anchor().is_err());
+        assert!(
+            matches!(observer.select_budget_anchor(), Err(AuthorityStoreError::Fence(message)) if message == "budget signing requires a Capability signer on an issuing host")
+        );
         let wrong = input
             .issuer(PATH, input.local.clone())?
             .with_budget_anchors(Arc::new(Probe {
                 role: Some(AuthorityRole::Receipt),
                 ..Default::default()
             }))?;
-        assert!(wrong.select_budget_anchor().is_err());
+        assert!(
+            matches!(wrong.select_budget_anchor(), Err(AuthorityStoreError::Fence(message)) if message == "budget signing requires a Capability signer on an issuing host")
+        );
 
         let issuer = input
             .issuer(PATH, input.local.clone())?

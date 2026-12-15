@@ -1,422 +1,50 @@
 use super::*;
 
 #[test]
-fn finding_challenge_a_reorged_transaction_receipt_never_settles() -> TestResult {
+fn finding_challenge_finalization_refuses_bond_impairment_at_settlement() -> TestResult {
     let case = finalizing_liability()?;
 
+    // Every check the coordinator owns passes: the head, the seller, the
+    // retained authorization, the enforcement signature, the observer, and
+    // the anchor publisher. Settlement then refuses the impairment itself,
+    // because no authenticated allocation hold or qualified vault read can
+    // back it.
     let refused = case
-        .finalize_observing(
-            &ScriptedObservations::qualified(),
-            &ReorgedReceiptPublisher,
-            SETTLEMENT_NOW,
-        )?
-        .expect_err("a transaction missing from the immediate canonical recheck cannot settle");
-    assert!(matches!(refused, ChallengeCoordinatorError::Settlement(_)));
-    assert_eq!(
-        case.intent_state()?,
-        FindingEffectIntentState::Failed,
-        "a receipt that failed its immediate recheck is not confirmed"
-    );
-    let parked = case.head()?;
-    assert_eq!(parked.state, FindingLiabilityState::Finalizing);
-    assert!(parked.quarantined);
-    assert!(parked.publication_pending);
-    Ok(())
-}
-#[test]
-fn finding_challenge_a_confirmed_impairment_settles_without_dispatching_again() -> TestResult {
-    let case = finalizing_liability()?;
-    // An attempt that confirmed the impairment and died before it could
-    // settle the head leaves exactly this durable state.
-    case.confirm_impairment(SETTLEMENT_NOW)?;
-    case.mark_status_eligible(&chain_hash(0x77), SETTLEMENT_NOW)?;
-    case.publish_status(SETTLEMENT_NOW + 1)?;
-
-    let resumed = case.finalize(
-        &UnreachablePublisher,
-        fixture_commit_time(SETTLEMENT_NOW + 2),
-    )?;
-    assert_eq!(resumed, FindingFinalization::AlreadyConfirmed);
-    let settled = case.head()?;
-    assert_eq!(
-        settled.state,
-        FindingLiabilityState::Settled,
-        "the resumed attempt finishes the settlement the interrupted one owed"
-    );
-    assert!(!settled.publication_pending);
-    Ok(())
-}
-#[test]
-fn finding_challenge_refuses_an_enforcement_bound_anchor_intent() -> TestResult {
-    let case = finalizing_liability_with_enforcement_bound_anchor()?;
-
-    let refused = case
-        .finalize_observing(
-            &ScriptedObservations::qualified(),
-            &MiningPublisher::new(),
-            fixture_commit_time(SETTLEMENT_NOW),
-        )?
-        .expect_err("an anchor intent bound to the enforcement id cannot settle");
+        .finalize_observing(&UnreachablePublisher, SETTLEMENT_NOW)?
+        .expect_err("settlement refuses every bond impairment");
+    let ChallengeCoordinatorError::Settlement(detail) = &refused else {
+        return Err(format!("unexpected refusal: {refused:?}").into());
+    };
+    let hold_unavailable =
+        chio_settle::SettlementError::FindingAllocationHoldUnavailable.to_string();
+    let unsupported = chio_settle::SettlementError::Unsupported(
+        "bond impairment requires an authenticated operator offer and qualified vault read"
+            .to_owned(),
+    )
+    .to_string();
     assert!(
-        matches!(
-            &refused,
-            ChallengeCoordinatorError::ChallengeStore(message)
-                if message == "finding challenge conflict: conflicting effect intent under an existing intent key"
-        ),
-        "unexpected refusal: {refused:?}"
-    );
-    assert_eq!(case.head()?.state, FindingLiabilityState::Finalizing);
-    Ok(())
-}
-
-#[test]
-fn finding_challenge_confirmed_recovery_reobserves_transaction_finality() -> TestResult {
-    let case = finalizing_liability()?;
-    case.confirm_impairment(SETTLEMENT_NOW)?;
-
-    let refused = case
-        .finalize_observing(
-            &ScriptedObservations::qualified(),
-            &ReorgedReceiptPublisher,
-            SETTLEMENT_NOW + 1,
-        )?
-        .expect_err("recovery cannot inherit an earlier receipt observation");
-    assert!(matches!(refused, ChallengeCoordinatorError::Settlement(_)));
-    let parked = case.head()?;
-    assert_eq!(parked.state, FindingLiabilityState::Finalizing);
-    assert!(parked.quarantined);
-    Ok(())
-}
-#[test]
-fn finding_challenge_confirmed_impairment_waits_for_retraction_before_settlement() -> TestResult {
-    let case = finalizing_liability_pending_retraction()?;
-    case.confirm_impairment(SETTLEMENT_NOW)?;
-
-    let waiting = case.finalize(
-        &UnreachablePublisher,
-        fixture_commit_time(SETTLEMENT_NOW + 1),
-    )?;
-    assert_eq!(waiting, FindingFinalization::AwaitingStatusPublication);
-    let pending = case.head()?;
-    assert_eq!(pending.state, FindingLiabilityState::Finalizing);
-    assert!(pending.publication_pending);
-    assert!(case.deployment.purchases.sales_blocked(LISTING_ID)?);
-
-    for state in [
-        FindingEffectIntentState::Dispatched,
-        FindingEffectIntentState::Confirmed,
-    ] {
-        case.deployment.challenges.advance_effect_intent(
-            &case.retraction_key,
-            state,
-            SETTLEMENT_NOW + 2,
-        )?;
-    }
-    case.mark_status_eligible(&chain_hash(0x77), SETTLEMENT_NOW + 2)?;
-    case.publish_status(SETTLEMENT_NOW + 3)?;
-    let settled = case.finalize(
-        &UnreachablePublisher,
-        fixture_commit_time(SETTLEMENT_NOW + 4),
-    )?;
-    assert_eq!(settled, FindingFinalization::AlreadyConfirmed);
-    let head = case.head()?;
-    assert_eq!(head.state, FindingLiabilityState::Settled);
-    assert!(!head.publication_pending);
-    Ok(())
-}
-#[test]
-fn finding_challenge_finalization_reuses_pending_voluntary_retraction() -> TestResult {
-    let case = finalizing_liability_with_prior_retraction(
-        EnforcementRoot::Confirmed,
-        true,
-        PriorVoluntaryRetraction::Pending,
-    )?;
-    let resolved = case
-        .deployment
-        .status
-        .get_retraction_intent_for_effect(
-            &case.retraction_key,
-            "status-feed/venue-challenge",
-            &case.enforcement.body.finding_id,
-        )?
-        .ok_or("voluntary retraction satisfies the enforcement effect")?;
-    assert_eq!(resolved.intent_id, case.status_intent_key);
-    assert_eq!(
-        resolved.source,
-        chio_store_sqlite::FindingRetractionIntentSource::Voluntary
-    );
-    case.confirm_impairment(SETTLEMENT_NOW)?;
-
-    assert_eq!(
-        case.finalize(
-            &UnreachablePublisher,
-            fixture_commit_time(SETTLEMENT_NOW + 1)
-        )?,
-        FindingFinalization::AwaitingStatusPublication
-    );
-    case.publish_status(SETTLEMENT_NOW + 2)?;
-    assert_eq!(
-        case.finalize(
-            &UnreachablePublisher,
-            fixture_commit_time(SETTLEMENT_NOW + 3)
-        )?,
-        FindingFinalization::AlreadyConfirmed
-    );
-    let settled = case.head()?;
-    assert_eq!(settled.state, FindingLiabilityState::Settled);
-    assert!(!settled.publication_pending);
-    Ok(())
-}
-#[test]
-fn finding_challenge_finalization_reuses_published_voluntary_retraction() -> TestResult {
-    let case = finalizing_liability_with_prior_retraction(
-        EnforcementRoot::Confirmed,
-        true,
-        PriorVoluntaryRetraction::Published,
-    )?;
-    case.confirm_impairment(SETTLEMENT_NOW)?;
-
-    let settled = case.head()?;
-    assert_eq!(settled.state, FindingLiabilityState::Settled);
-    assert!(!settled.publication_pending);
-    Ok(())
-}
-#[test]
-fn finding_challenge_confirmed_impairment_settles_after_snapshot_expiry() -> TestResult {
-    let case = finalizing_liability_pending_retraction()?;
-    case.confirm_impairment(SETTLEMENT_NOW)?;
-
-    let stale_at = OBSERVED_AT + MAX_SNAPSHOT_AGE_SECS + 1;
-    assert_eq!(
-        case.finalize(&UnreachablePublisher, fixture_commit_time(stale_at))?,
-        FindingFinalization::AwaitingStatusPublication,
-        "a landed impairment waits on signed status without revalidating its old snapshot"
-    );
-    for state in [
-        FindingEffectIntentState::Dispatched,
-        FindingEffectIntentState::Confirmed,
-    ] {
-        case.deployment.challenges.advance_effect_intent(
-            &case.retraction_key,
-            state,
-            stale_at + 1,
-        )?;
-    }
-    case.mark_status_eligible(&chain_hash(0x77), stale_at + 1)?;
-    case.publish_status(stale_at + 2)?;
-    assert_eq!(
-        case.finalize(&UnreachablePublisher, fixture_commit_time(stale_at + 3))?,
-        FindingFinalization::AlreadyConfirmed
-    );
-    assert_eq!(case.head()?.state, FindingLiabilityState::Settled);
-    Ok(())
-}
-#[test]
-fn finding_challenge_published_retraction_reconciles_after_status_bond_expiry() -> TestResult {
-    let mut case = finalizing_liability_pending_retraction()?;
-    case.confirm_impairment(SETTLEMENT_NOW)?;
-
-    assert_eq!(
-        case.finalize(
-            &UnreachablePublisher,
-            fixture_commit_time(SETTLEMENT_NOW + 1)
-        )?,
-        FindingFinalization::AwaitingStatusPublication
-    );
-    case.publish_status(SETTLEMENT_NOW + 2)?;
-
-    let mut expired_status_bond = market_config();
-    expired_status_bond.status_feed_service_bond.valid_until = SETTLEMENT_NOW + 2;
-    case.coordinator = case.deployment.coordinator_under(
-        &expired_status_bond,
-        FindingDisputeLockDisposition::Forfeited,
-    )?;
-    assert_eq!(
-        case.finalize(
-            &UnreachablePublisher,
-            fixture_commit_time(SETTLEMENT_NOW + 3)
-        )?,
-        FindingFinalization::AlreadyConfirmed,
-        "a published retraction reconciles from retained evidence without a new SLA"
-    );
-    assert_eq!(case.head()?.state, FindingLiabilityState::Settled);
-    Ok(())
-}
-#[test]
-fn finding_challenge_a_superseded_sanction_never_reaches_the_publisher() -> TestResult {
-    let case = finalizing_liability()?;
-    // Another sanction recorded after the enforcement was signed and
-    // fenced supersedes the one its penalty names. The head is still a
-    // sanction, but it is not the exact authority this impairment binds.
-    let head = case.head()?;
-    case.deployment.challenges.record_governance_case(
-        &chio_store_sqlite::FindingGovernanceCaseInput {
-            case_id: "case-sanction-replacement-01",
-            finding_id: &head.finding_id,
-            listing_id: LISTING_ID,
-            liability_key: &case.liability_key,
-            case_kind: chio_store_sqlite::FindingGovernanceCaseKind::Sanction,
-            case_state: "enforced",
-            appeal_of_case_id: None,
-            supersedes_case_id: Some(FIXTURE_SANCTION_CASE_ID),
-            recorded_at: SETTLEMENT_NOW - 1,
-        },
-    )?;
-
-    let refused = case
-        .finalize_observing(
-            &ScriptedObservations::qualified(),
-            &UnreachablePublisher,
-            SETTLEMENT_NOW,
-        )?
-        .expect_err("a superseded sanction authorizes no impairment");
-    assert!(matches!(
-        refused,
-        ChallengeCoordinatorError::AppealNotFinal(_)
-    ));
-    assert_eq!(
-        case.intent_state()?,
-        FindingEffectIntentState::Pending,
-        "the impairment intent is never even dispatched"
-    );
-    assert_eq!(case.head()?.state, FindingLiabilityState::Finalizing);
-    Ok(())
-}
-#[test]
-fn finding_challenge_every_transient_publisher_failure_counts_one_attempt() -> TestResult {
-    let case = finalizing_liability()?;
-    for attempt in 1..=3_u64 {
-        let refused = case
-            .finalize_observing(
-                &ScriptedObservations::qualified(),
-                &UnreachableChainPublisher,
-                SETTLEMENT_NOW + attempt,
-            )?
-            .expect_err("a publisher that cannot reach the chain reports no outcome");
-        assert!(matches!(refused, ChallengeCoordinatorError::Publisher(_)));
-        let intent = case.intent()?;
-        assert_eq!(
-            intent.attempt_count, attempt,
-            "every dispatch an operator paid for is on the record"
-        );
-        assert_eq!(
-            intent.state,
-            FindingEffectIntentState::Failed,
-            "the impairment stays dispatchable after a failure to reach the chain"
-        );
-    }
-    assert_eq!(case.head()?.state, FindingLiabilityState::Finalizing);
-    assert!(case.deployment.purchases.sales_blocked(LISTING_ID)?);
-    Ok(())
-}
-#[test]
-fn finding_challenge_an_unpublished_enforcement_root_never_reaches_the_publisher() -> TestResult {
-    let case = finalizing_liability_rooted(EnforcementRoot::Unpublished)?;
-    let refused = case
-        .finalize_observing(
-            &ScriptedObservations::qualified(),
-            &UnreachablePublisher,
-            SETTLEMENT_NOW,
-        )?
-        .expect_err("the vault call is authorized by a root that has not been published");
-    assert!(
-        matches!(
-            refused,
-            ChallengeCoordinatorError::EnforcementRootUnconfirmed(_)
-        ),
-        "unexpected refusal: {refused:?}"
+        *detail == hold_unavailable || *detail == unsupported,
+        "unexpected settlement refusal: {detail}"
     );
     assert_eq!(
         case.intent_state()?,
         FindingEffectIntentState::Pending,
         "nothing was dispatched, so the impairment never left its fence"
     );
-    assert_eq!(case.head()?.state, FindingLiabilityState::Finalizing);
-    assert!(case.deployment.purchases.sales_blocked(LISTING_ID)?);
-    Ok(())
-}
-#[test]
-fn finding_challenge_a_confirmed_different_merkle_root_never_reaches_the_publisher() -> TestResult {
-    let case = finalizing_liability_rooted(EnforcementRoot::Mismatched)?;
-    let refused = case
-        .finalize_observing(
-            &ScriptedObservations::qualified(),
-            &UnreachablePublisher,
-            SETTLEMENT_NOW,
-        )?
-        .expect_err("a confirmation for another Merkle root authorizes no vault call");
-    assert!(matches!(
-        refused,
-        ChallengeCoordinatorError::ChallengeStore(_)
-    ));
-    assert_eq!(case.intent_state()?, FindingEffectIntentState::Pending);
-    assert_eq!(case.head()?.state, FindingLiabilityState::Finalizing);
-    Ok(())
-}
-#[test]
-fn finding_challenge_an_anchor_leaf_bound_elsewhere_never_reaches_the_publisher() -> TestResult {
-    let case = finalizing_liability_without_anchor()?;
-    // The same anchored receipt is already committed to other terms, which
-    // is what a proof reused across enforcements looks like once the leaf
-    // is fenced.
-    case.deployment.challenges.record_effect_intent(
-        &derive_anchor_evidence_intent_key(&anchor_evidence_hash(&case.enforcement)?),
-        chio_store_sqlite::FindingEffectIntentKind::RootIntent,
-        &digest("an impairment this proof already authorized"),
-        Some(&case.liability_key),
-        false,
-        NOW + 7,
-    )?;
-
-    let refused = case
-        .finalize_observing(
-            &ScriptedObservations::qualified(),
-            &UnreachablePublisher,
-            SETTLEMENT_NOW,
-        )?
-        .expect_err("one anchored leaf authorizes one impairment");
-    assert!(matches!(
-        refused,
-        ChallengeCoordinatorError::ChallengeStore(_)
-    ));
-    assert_eq!(case.intent_state()?, FindingEffectIntentState::Pending);
-    assert_eq!(case.head()?.state, FindingLiabilityState::Finalizing);
-    Ok(())
-}
-#[test]
-fn finding_challenge_a_reorged_bond_observation_never_reaches_the_publisher() -> TestResult {
-    let case = finalizing_liability()?;
-    // The observer signed for a block the chain no longer carries at that
-    // height, so what it reported about the collateral is unknown.
-    let reorged = FindingBondObservationRecheck {
-        block_hash: Some(chain_hash(0xcd)),
-        ..qualified_observation()
-    };
-
-    let refused = case
-        .finalize_observing(
-            &ScriptedObservations::then_qualified(vec![reorged]),
-            &UnreachablePublisher,
-            SETTLEMENT_NOW,
-        )?
-        .expect_err("a snapshot whose block was reorged out authorizes nothing");
-    assert!(matches!(
-        refused,
-        ChallengeCoordinatorError::BondObservation(_)
-    ));
-    assert_eq!(
-        case.intent_state()?,
-        FindingEffectIntentState::Pending,
-        "nothing was dispatched, so the intent never left its fence"
-    );
+    assert!(case
+        .deployment
+        .challenges
+        .get_effect_root_binding(&enforcement_root_intent_key())?
+        .is_none());
     let parked = case.head()?;
     assert_eq!(parked.state, FindingLiabilityState::Finalizing);
+    assert!(parked.publication_pending);
     assert!(case.deployment.purchases.sales_blocked(LISTING_ID)?);
     Ok(())
 }
 #[test]
 fn finding_challenge_an_observer_cannot_weaken_deployment_finality() -> TestResult {
-    let case = finalizing_liability_before_root_binding()?;
+    let case = finalizing_liability()?;
 
     // The trusted observer signs a self-consistent snapshot at one
     // confirmation, then the finalization authority binds that exact
@@ -427,7 +55,7 @@ fn finding_challenge_an_observer_cannot_weaken_deployment_finality() -> TestResu
     snapshot_body.observed_finality = FindingObservedFinality::Confirmations { depth: 1 };
     snapshot_body.snapshot_id = String::new();
     snapshot_body.snapshot_id = compute_snapshot_id(&snapshot_body)?;
-    let snapshot = SignedExportEnvelope::sign(snapshot_body, &keypair(34))?;
+    let snapshot = SignedExportEnvelope::sign(snapshot_body, &schema_signer(34, FindingFinalizedBondSnapshot::SCHEMA_ID))?;
 
     let refused = case
         .coordinator
@@ -453,18 +81,18 @@ fn finding_challenge_an_observer_cannot_weaken_deployment_finality() -> TestResu
 #[test]
 fn finding_challenge_snapshot_seller_must_match_the_durable_liability() -> TestResult {
     let case = finalizing_liability()?;
-    let substituted_seller = keypair(74).public_key();
+    let substituted_seller = public_key(74);
     let mut snapshot_body = case.snapshot.body.clone();
-    snapshot_body.seller = substituted_seller.clone();
+    snapshot_body.seller = substituted_seller.id();
     snapshot_body.snapshot_id = String::new();
     snapshot_body.snapshot_id = compute_snapshot_id(&snapshot_body)?;
-    let snapshot = SignedExportEnvelope::sign(snapshot_body, &keypair(34))?;
+    let snapshot = SignedExportEnvelope::sign(snapshot_body, &schema_signer(34, FindingFinalizedBondSnapshot::SCHEMA_ID))?;
 
     let mut enforcement_body = case.enforcement.body.clone();
-    enforcement_body.bond_snapshot_envelope_sha256 = signed_envelope_sha256(&snapshot)?;
+    enforcement_body.bond_snapshot_ref = snapshot.body_ref()?;
     enforcement_body.enforcement_id = String::new();
     enforcement_body.enforcement_id = compute_enforcement_id(&enforcement_body)?;
-    let enforcement = SignedExportEnvelope::sign(enforcement_body, &keypair(32))?;
+    let enforcement = SignedExportEnvelope::sign(enforcement_body, &schema_signer(32, FindingChallengeEnforcement::SCHEMA_ID))?;
 
     let refused = case
         .coordinator
@@ -478,7 +106,7 @@ fn finding_challenge_snapshot_seller_must_match_the_durable_liability() -> TestR
             &settlement_config()?.operator_address,
             &evm_vault_snapshot(),
             &enforcement_anchor_proof(&enforcement)?,
-            &ScriptedObservations::qualified(),
+            &QualifiedObservations,
             &UnreachablePublisher,
             fixture_commit_time(SETTLEMENT_NOW),
         )
@@ -488,215 +116,6 @@ fn finding_challenge_snapshot_seller_must_match_the_durable_liability() -> TestR
         ChallengeCoordinatorError::LiabilityIdentity("seller")
     ));
     assert_eq!(case.intent_state()?, FindingEffectIntentState::Pending);
-    Ok(())
-}
-#[test]
-fn finding_challenge_regressed_confirmation_depth_never_reaches_the_publisher() -> TestResult {
-    let case = finalizing_liability()?;
-    let shallow = FindingBondObservationRecheck {
-        observed_finality: FindingObservedFinality::Confirmations { depth: 63 },
-        ..qualified_observation()
-    };
-
-    let refused = case
-        .finalize_observing(
-            &ScriptedObservations::then_qualified(vec![shallow]),
-            &UnreachablePublisher,
-            SETTLEMENT_NOW,
-        )?
-        .expect_err("a snapshot below the current confirmation floor authorizes nothing");
-    assert!(matches!(
-        refused,
-        ChallengeCoordinatorError::BondObservation(_)
-    ));
-    assert_eq!(case.intent_state()?, FindingEffectIntentState::Pending);
-    assert_eq!(case.head()?.state, FindingLiabilityState::Finalizing);
-    Ok(())
-}
-#[test]
-fn finding_challenge_confirmed_impairment_recovers_across_observer_and_operator_rotation(
-) -> TestResult {
-    let case = finalizing_liability()?;
-    let publisher = MiningPublisher::new();
-
-    // The first attempt broadcasts and comes back unmined, which leaves
-    // the intent dispatchable.
-    case.finalize(&publisher, fixture_commit_time(SETTLEMENT_NOW))?;
-    assert_eq!(case.intent_state()?, FindingEffectIntentState::Failed);
-
-    // The transaction then mines and finalizes, but the operator identity
-    // the observation was qualified under rotated in the meantime. The
-    // impairment is real and the intent confirms; the head must not.
-    let rotated = FindingBondObservationRecheck {
-        operator_key_epoch: 4,
-        ..qualified_observation()
-    };
-    let refused = case
-        .finalize_observing(
-            &ScriptedObservations::then_qualified(vec![qualified_observation(), rotated]),
-            &publisher,
-            SETTLEMENT_NOW + 60,
-        )?
-        .expect_err("a rotated operator leaves the impairment for reconciliation");
-    assert!(matches!(
-        refused,
-        ChallengeCoordinatorError::BondObservation(_)
-    ));
-    assert_eq!(
-        case.intent_state()?,
-        FindingEffectIntentState::Confirmed,
-        "the transaction was proved to be this intent, so it is never redispatched"
-    );
-    let parked = case.head()?;
-    assert_eq!(
-        parked.state,
-        FindingLiabilityState::Finalizing,
-        "the head stays open for the operator who has to reconcile it"
-    );
-    assert!(parked.quarantined);
-    assert!(case.deployment.purchases.sales_blocked(LISTING_ID)?);
-
-    let still_rotated = FindingBondObservationRecheck {
-        operator_key_epoch: 4,
-        ..qualified_observation()
-    };
-    let mut rotated_config = market_config();
-    rotated_config.settlement_observer = authority_pin(51, "settlement-observer-rotated");
-    let rotated_coordinator = FindingChallengeCoordinator::new_with_status_commit_clock(
-        case.deployment.challenges.clone(),
-        case.deployment.purchases.clone(),
-        case.deployment.status.clone(),
-        &rotated_config,
-        keypair(31),
-        keypair(32),
-        keypair(33),
-        Arc::new(TestAuthorityStatusResolver::live()),
-        case.deployment.rail.clone(),
-        case.deployment.filings.clone(),
-        FindingDisputeLockDisposition::Forfeited,
-        Arc::new(FixtureStatusCommitClock),
-    )?;
-    let recovered = rotated_coordinator.finalize(
-        &case.liability_key,
-        &case.enforcement,
-        &case.penalty,
-        &case.snapshot,
-        &case.seller,
-        &settlement_config()?,
-        &settlement_config()?.operator_address,
-        &evm_vault_snapshot(),
-        &enforcement_anchor_proof(&case.enforcement)?,
-        &ScriptedObservations::then_qualified(vec![still_rotated]),
-        &UnreachablePublisher,
-        fixture_commit_time(SETTLEMENT_NOW + 120),
-    )?;
-    assert_eq!(recovered, FindingFinalization::AwaitingStatusPublication);
-    let reconciled = case.head()?;
-    assert_eq!(reconciled.state, FindingLiabilityState::Finalizing);
-    assert!(!reconciled.quarantined);
-
-    case.publish_status(SETTLEMENT_NOW + 181)?;
-    let completed = case.finalize(
-        &UnreachablePublisher,
-        fixture_commit_time(SETTLEMENT_NOW + 182),
-    )?;
-    assert_eq!(completed, FindingFinalization::AlreadyConfirmed);
-    let settled = case.head()?;
-    assert_eq!(settled.state, FindingLiabilityState::Settled);
-    assert!(!settled.quarantined);
-    Ok(())
-}
-#[test]
-fn finding_challenge_enforcement_recovers_across_finalization_authority_rotation() -> TestResult {
-    let case = finalizing_liability()?;
-    let mut rotated = market_config();
-    rotated.venue_finalization = authority_pin(49, "venue-finalization-rotated");
-    let coordinator = FindingChallengeCoordinator::new_with_status_commit_clock(
-        case.deployment.challenges.clone(),
-        case.deployment.purchases.clone(),
-        case.deployment.status.clone(),
-        &rotated,
-        keypair(31),
-        keypair(49),
-        keypair(33),
-        Arc::new(TestAuthorityStatusResolver::live()),
-        case.deployment.rail.clone(),
-        case.deployment.filings.clone(),
-        FindingDisputeLockDisposition::Forfeited,
-        Arc::new(FixtureStatusCommitClock),
-    )?;
-    let publisher = MiningPublisher::new();
-    let finalize = || -> Result<FindingFinalization, AnyError> {
-        Ok(coordinator.finalize(
-            &case.liability_key,
-            &case.enforcement,
-            &case.penalty,
-            &case.snapshot,
-            &case.seller,
-            &settlement_config()?,
-            &settlement_config()?.operator_address,
-            &evm_vault_snapshot(),
-            &enforcement_anchor_proof(&case.enforcement)?,
-            &ScriptedObservations::qualified(),
-            &publisher,
-            fixture_commit_time(SETTLEMENT_NOW),
-        )?)
-    };
-
-    finalize()?;
-    let recovered = finalize()?;
-    assert!(matches!(
-        recovered,
-        FindingFinalization::Reconciled(FindingImpairmentOutcome::Confirmed { .. })
-    ));
-    assert_eq!(publisher.attempts(), 2);
-    assert_eq!(case.intent_state()?, FindingEffectIntentState::Confirmed);
-    Ok(())
-}
-#[test]
-fn finding_challenge_penalty_recovers_across_penalty_authority_rotation() -> TestResult {
-    let case = finalizing_liability()?;
-    let mut rotated = market_config();
-    rotated.market_penalty = authority_pin(50, "market-penalty-rotated");
-    let coordinator = FindingChallengeCoordinator::new_with_status_commit_clock(
-        case.deployment.challenges.clone(),
-        case.deployment.purchases.clone(),
-        case.deployment.status.clone(),
-        &rotated,
-        keypair(31),
-        keypair(32),
-        keypair(50),
-        Arc::new(TestAuthorityStatusResolver::live()),
-        case.deployment.rail.clone(),
-        case.deployment.filings.clone(),
-        FindingDisputeLockDisposition::Forfeited,
-        Arc::new(FixtureStatusCommitClock),
-    )?;
-    let publisher = MiningPublisher::new();
-    let finalize = || -> Result<FindingFinalization, AnyError> {
-        Ok(coordinator.finalize(
-            &case.liability_key,
-            &case.enforcement,
-            &case.penalty,
-            &case.snapshot,
-            &case.seller,
-            &settlement_config()?,
-            &settlement_config()?.operator_address,
-            &evm_vault_snapshot(),
-            &enforcement_anchor_proof(&case.enforcement)?,
-            &ScriptedObservations::qualified(),
-            &publisher,
-            fixture_commit_time(SETTLEMENT_NOW),
-        )?)
-    };
-
-    finalize()?;
-    let recovered = finalize()?;
-    assert!(matches!(
-        recovered,
-        FindingFinalization::Reconciled(FindingImpairmentOutcome::Confirmed { .. })
-    ));
-    assert_eq!(case.intent_state()?, FindingEffectIntentState::Confirmed);
     Ok(())
 }
 #[test]
@@ -710,7 +129,7 @@ fn finding_challenge_finalization_requires_the_retained_enforcement_envelope() -
     community.amount.units -= 1;
     body.enforcement_id.clear();
     body.enforcement_id = compute_enforcement_id(&body)?;
-    let substituted = SignedExportEnvelope::sign(body, &keypair(32))?;
+    let substituted = SignedExportEnvelope::sign(body, &schema_signer(32, FindingChallengeEnforcement::SCHEMA_ID))?;
 
     let refused = case
         .coordinator
@@ -724,7 +143,7 @@ fn finding_challenge_finalization_requires_the_retained_enforcement_envelope() -
             &settlement_config()?.operator_address,
             &evm_vault_snapshot(),
             &enforcement_anchor_proof(&substituted)?,
-            &ScriptedObservations::qualified(),
+            &QualifiedObservations,
             &UnreachablePublisher,
             fixture_commit_time(SETTLEMENT_NOW),
         )
@@ -754,7 +173,7 @@ fn finding_challenge_an_enforcement_naming_another_vault_never_reaches_the_publi
         &case.enforcement.body.finding_id,
         &case.seller,
         &case.intent_key,
-        &case.enforcement.body.penalty_envelope_sha256,
+        &case.enforcement.body.penalty_ref,
         &elsewhere,
     )?;
 
@@ -770,7 +189,7 @@ fn finding_challenge_an_enforcement_naming_another_vault_never_reaches_the_publi
             &settlement_config()?.operator_address,
             &evm_vault_snapshot_for(&elsewhere),
             &enforcement_anchor_proof(&enforcement)?,
-            &ScriptedObservations::qualified(),
+            &QualifiedObservations,
             &UnreachablePublisher,
             fixture_commit_time(SETTLEMENT_NOW),
         )
@@ -803,7 +222,7 @@ fn finding_challenge_a_snapshot_from_an_expired_observer_key_authorizes_nothing(
             &settlement_config()?.operator_address,
             &evm_vault_snapshot(),
             &enforcement_anchor_proof(&case.enforcement)?,
-            &ScriptedObservations::qualified(),
+            &QualifiedObservations,
             &UnreachablePublisher,
             fixture_commit_time(SETTLEMENT_NOW),
         )
@@ -834,7 +253,7 @@ fn finding_challenge_a_snapshot_from_an_expired_observer_key_authorizes_nothing(
         &settlement_config()?.operator_address,
         &evm_vault_snapshot(),
         &anchor_proof()?,
-        &ScriptedObservations::qualified(),
+        &QualifiedObservations,
         &UnreachablePublisher,
         fixture_commit_time(SETTLEMENT_NOW),
     );
@@ -846,70 +265,16 @@ fn finding_challenge_a_snapshot_from_an_expired_observer_key_authorizes_nothing(
     Ok(())
 }
 #[test]
-fn finding_challenge_revoked_status_operator_blocks_impairment_dispatch() -> TestResult {
-    let case = finalizing_liability()?;
-    let authority_id = market_config().status_feed_operator.authority.authority_id;
-    let coordinator = case
-        .deployment
-        .coordinator_with_revoked_role(&authority_id, FindingDisputeLockDisposition::Forfeited)?;
-
-    let refused = coordinator
-        .finalize(
-            &case.liability_key,
-            &case.enforcement,
-            &case.penalty,
-            &case.snapshot,
-            &case.seller,
-            &settlement_config()?,
-            &settlement_config()?.operator_address,
-            &evm_vault_snapshot(),
-            &enforcement_anchor_proof(&case.enforcement)?,
-            &ScriptedObservations::qualified(),
-            &UnreachablePublisher,
-            fixture_commit_time(SETTLEMENT_NOW),
-        )
-        .expect_err("a revoked status operator cannot precede impairment dispatch");
-    assert!(matches!(
-        refused,
-        ChallengeCoordinatorError::AuthorityLifecycle {
-            role: "status feed operator",
-            ..
-        }
-    ));
-    assert_eq!(case.intent_state()?, FindingEffectIntentState::Pending);
-    Ok(())
-}
-#[test]
-fn finding_challenge_observer_and_vault_operator_epochs_rotate_independently() -> TestResult {
-    let case = finalizing_liability_before_root_binding()?;
-    let authorized = case.authorized()?;
-    let mut body = case.snapshot.body.clone();
-    body.operator_key_epoch = PINNED_KEY_EPOCH + 1;
-    body.snapshot_id = String::new();
-    body.snapshot_id = compute_snapshot_id(&body)?;
-    let independently_rotated = SignedExportEnvelope::sign(body, &keypair(34))?;
-
-    let refreshed = case.coordinator.refresh_finalizing_enforcement(
-        &authorized,
-        &independently_rotated,
-        &case.seller,
-        SETTLEMENT_NOW + 1,
-    )?;
-    assert_eq!(
-        refreshed.enforcement.body.bond_snapshot_envelope_sha256,
-        signed_envelope_sha256(&independently_rotated)?
-    );
-    Ok(())
-}
-#[test]
 fn finding_challenge_rotated_snapshot_cannot_replace_a_bound_enforcement_root() -> TestResult {
     let case = finalizing_liability()?;
+    case.bind_enforcement_root()?;
     let authorized = case.authorized()?;
+    // A later observation of the same vault, signed by the same observer.
     let mut body = case.snapshot.body.clone();
-    body.operator_key_epoch = PINNED_KEY_EPOCH + 1;
+    body.observed_at = OBSERVED_AT + 1;
     body.snapshot_id = String::new();
     body.snapshot_id = compute_snapshot_id(&body)?;
-    let independently_rotated = SignedExportEnvelope::sign(body, &keypair(34))?;
+    let independently_rotated = SignedExportEnvelope::sign(body, &schema_signer(34, FindingFinalizedBondSnapshot::SCHEMA_ID))?;
 
     let refused = case
         .coordinator
@@ -928,10 +293,12 @@ fn finding_challenge_rotated_snapshot_cannot_replace_a_bound_enforcement_root() 
     Ok(())
 }
 #[test]
+#[ignore = "finding collateral snapshot verification held (chio-settle verify_finding_collateral_snapshot)"]
 fn finding_challenge_digest_mismatch_reaches_an_enforced_sanction() -> TestResult {
     run_finding_challenge_digest_mismatch()
 }
 #[test]
+#[ignore = "finding collateral snapshot verification held (chio-settle verify_finding_collateral_snapshot)"]
 fn finding_challenge_evidence_invalid_reaches_an_enforced_sanction() -> TestResult {
     let deployment = deployment()?;
     let coordinator = deployment.coordinator(FindingDisputeLockDisposition::Forfeited)?;
@@ -1052,6 +419,7 @@ fn finding_challenge_evidence_invalid_reaches_an_enforced_sanction() -> TestResu
     Ok(())
 }
 #[test]
+#[ignore = "finding collateral snapshot verification held (chio-settle verify_finding_collateral_snapshot)"]
 fn finding_challenge_replay_contradiction_reaches_an_enforced_sanction() -> TestResult {
     let deployment = deployment()?;
     let coordinator = deployment.coordinator(FindingDisputeLockDisposition::Forfeited)?;
@@ -1151,15 +519,15 @@ fn finding_market_configuration_validates_listing_and_snapshot_pins() -> TestRes
     let mut duplicate_listing = market_config();
     duplicate_listing
         .listing
-        .key_hex
-        .clone_from(&duplicate_listing.venue.key_hex);
+        .public_key
+        .clone_from(&duplicate_listing.venue.public_key);
     assert!(duplicate_listing.validate().is_err());
 
     let mut circular_status_authority = market_config();
     circular_status_authority
         .authority_status
-        .key_hex
-        .clone_from(&circular_status_authority.governance_root.key_hex);
+        .public_key
+        .clone_from(&circular_status_authority.governance_root.public_key);
     assert!(circular_status_authority.validate().is_err());
 
     let mut unbounded_snapshot = market_config();

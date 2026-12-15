@@ -1,6 +1,8 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use chio_core::crypto::DisjointRoleKeys;
+
 use crate::passport_verifier::RegistryUpdateError;
 use crate::CliError;
 
@@ -25,7 +27,7 @@ use super::verify::{
 
 #[cfg(test)]
 #[path = "registry/fixtures.rs"]
-mod test_fixtures;
+pub(crate) mod test_fixtures;
 
 #[cfg(test)]
 #[path = "registry/revocation_capacity.rs"]
@@ -39,6 +41,14 @@ mod older_registry_files;
 #[path = "registry/registry_writer_lock.rs"]
 mod registry_writer_lock;
 
+#[cfg(test)]
+#[path = "registry/artifact_identity.rs"]
+mod artifact_identity;
+
+#[cfg(test)]
+#[path = "registry/certifier_pins.rs"]
+mod certifier_pins;
+
 impl Default for CertificationRegistry {
     fn default() -> Self {
         Self {
@@ -49,6 +59,11 @@ impl Default for CertificationRegistry {
 }
 
 impl CertificationRegistry {
+    /// Load the local registry file. Entries enter the registry only through
+    /// publish or network consume, and both verify the check's signature
+    /// against the certifier pins. Load re-checks each entry's body and its
+    /// artifact id and field bindings, but not its signature: write access to
+    /// the local registry file is already an operator compromise.
     pub(crate) fn load(path: &Path) -> Result<Self, CliError> {
         match crate::signed_input::read_bounded(path) {
             Ok(bytes) => {
@@ -103,9 +118,10 @@ impl CertificationRegistry {
     pub(crate) fn publish(
         &mut self,
         artifact: SignedCertificationCheck,
+        pins: &DisjointRoleKeys,
     ) -> Result<CertificationRegistryEntry, CliError> {
         let clock_now = unix_now()?;
-        verify_signed_certification_check(&artifact)?;
+        verify_signed_certification_check(&artifact, pins)?;
         self.version = CERTIFICATION_REGISTRY_VERSION.to_string();
         let artifact_id = certification_artifact_id(&artifact)?;
         if let Some(existing) = self.artifacts.get(&artifact_id) {
@@ -124,7 +140,6 @@ impl CertificationRegistry {
         }
 
         let entry = CertificationRegistryEntry {
-            artifact_sha256: artifact_id.clone(),
             artifact_id: artifact_id.clone(),
             tool_server_id: artifact.body.target.tool_server_id.clone(),
             tool_server_name: artifact.body.target.tool_server_name.clone(),

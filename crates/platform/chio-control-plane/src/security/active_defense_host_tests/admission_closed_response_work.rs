@@ -30,10 +30,6 @@ impl AttestedFindingResponsePolicyPlanner for ExecutingResponsePolicy {
         Ok(())
     }
 
-    fn trusted_artifact_authority(&self) -> PortResult<chio_core::PublicKey> {
-        Ok(Keypair::from_seed(&[95_u8; 32]).public_key())
-    }
-
     fn select_response_policy(
         &self,
         finding: &AuthoritativeCorrelatedFindingEvidence,
@@ -134,14 +130,6 @@ impl AttestedFindingResponseCoordinator for ExecutingResponseCoordinator {
         Ok(AttestedFindingDispatchCommittedResume::NotDispatchCommitted)
     }
 
-    fn reconstruct_pre_dispatch(
-        &self,
-        _: &ReservedAttestedFindingResponsePlan,
-        _: AttestedFindingAdmissionArtifacts,
-        _: &PreparedActiveResponseDispatchBinding,
-    ) -> PortResult<AttestedFindingPreDispatchReconstruction> {
-        Err(PortError::integrity_failure())
-    }
 
     fn terminate_never_committed(
         &self,
@@ -201,6 +189,14 @@ impl AttestedFindingResponseCoordinator for ExecutingResponseCoordinator {
             &binding,
         )
         .map_err(|_| PortError::integrity_failure())?;
+        let claimed = match claimed {
+            chio_security_types::ports::AutomaticResponsePreparationClaimOutcome::Created(
+                claimed,
+            )
+            | chio_security_types::ports::AutomaticResponsePreparationClaimOutcome::Existing(
+                claimed,
+            ) => *claimed,
+        };
         if claimed != binding {
             return Err(PortError::integrity_failure());
         }
@@ -336,11 +332,8 @@ fn signed_host_event(
     .unwrap_or_else(|error| panic!("event body: {error}"));
     let canonical_body =
         canonical_json_bytes(&body).unwrap_or_else(|error| panic!("canonical body: {error}"));
-    let signed = SignedSecurityEvent::sign_with_backend(
-        body.clone(),
-        &Ed25519Backend::new(Keypair::from_seed(&[91_u8; 32])),
-    )
-    .unwrap_or_else(|error| panic!("sign event: {error}"));
+    let signed = SignedSecurityEvent::sign(body.clone(), &Keypair::from_seed(&[91_u8; 32]))
+        .unwrap_or_else(|error| panic!("sign event: {error}"));
     let source_evidence = canonical_json_bytes(&signed)
         .unwrap_or_else(|error| panic!("canonical signed event: {error}"));
     UnverifiedSecurityEvent {

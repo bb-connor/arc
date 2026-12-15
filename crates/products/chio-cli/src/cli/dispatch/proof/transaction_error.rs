@@ -1,4 +1,10 @@
 use super::*;
+use chio_errors::ErrorCodeSpec;
+use chio_errors::_generated::error_codes::{
+    TRANSACTION_AGENT_WEB_CLAIMS_REMOVED, TRANSACTION_COMMERCE_ORDER_CLAIMS_REMOVED,
+    TRANSACTION_ENTERPRISE_EXPORT_CLAIMS_REMOVED, TRANSACTION_RISK_CLAIMS_REMOVED,
+    TRANSACTION_RUNTIME_SECURITY_CLAIMS_REMOVED, TRANSACTION_TRUST_MARKET_CLAIMS_REMOVED,
+};
 use chio_errors::_generated::error_codes::{
     TRANSACTION_ARTIFACT_HASH_MISMATCH, TRANSACTION_ARTIFACT_SCHEMA_INVALID,
     TRANSACTION_AUTHORIZATION_NOT_BOUND, TRANSACTION_BUYER_REVIEW_REJECTED,
@@ -11,7 +17,6 @@ use chio_errors::_generated::error_codes::{
     TRANSACTION_TRANSPARENCY_PREVIEW_NOT_ALLOWED, TRANSACTION_VERIFIER_CONTEXT_INVALID,
     TRANSACTION_VERIFIER_FEATURE_UNSUPPORTED,
 };
-use chio_errors::ErrorCodeSpec;
 
 const PROOF_VERIFY_EXIT_GENERIC: i32 = 1;
 const PROOF_VERIFY_EXIT_REQUIRED_CLAIM_FAILED: i32 = 10;
@@ -101,6 +106,30 @@ const PROOF_VERIFY_EXIT_BY_CODE: &[(&ErrorCodeSpec, i32)] = &[
     ),
     (
         &TRANSACTION_VERIFIER_CONTEXT_INVALID,
+        PROOF_VERIFY_EXIT_UNSUPPORTED_FEATURE,
+    ),
+    (
+        &TRANSACTION_RUNTIME_SECURITY_CLAIMS_REMOVED,
+        PROOF_VERIFY_EXIT_UNSUPPORTED_FEATURE,
+    ),
+    (
+        &TRANSACTION_TRUST_MARKET_CLAIMS_REMOVED,
+        PROOF_VERIFY_EXIT_UNSUPPORTED_FEATURE,
+    ),
+    (
+        &TRANSACTION_COMMERCE_ORDER_CLAIMS_REMOVED,
+        PROOF_VERIFY_EXIT_UNSUPPORTED_FEATURE,
+    ),
+    (
+        &TRANSACTION_ENTERPRISE_EXPORT_CLAIMS_REMOVED,
+        PROOF_VERIFY_EXIT_UNSUPPORTED_FEATURE,
+    ),
+    (
+        &TRANSACTION_AGENT_WEB_CLAIMS_REMOVED,
+        PROOF_VERIFY_EXIT_UNSUPPORTED_FEATURE,
+    ),
+    (
+        &TRANSACTION_RISK_CLAIMS_REMOVED,
         PROOF_VERIFY_EXIT_UNSUPPORTED_FEATURE,
     ),
 ];
@@ -205,100 +234,6 @@ pub(super) fn map_proof_error(
     CliError::registry_error(spec, format!("proof verify: {error}"))
 }
 
-pub(super) fn map_commerce_proof_error(error: chio_commerce_order::CommerceOrderError) -> CliError {
-    use chio_commerce_order::CommerceOrderError as Error;
-
-    let spec: &'static ErrorCodeSpec = match &error {
-        Error::Input(_) | Error::EvidenceLimit | Error::UnsupportedSchema { .. } => {
-            &TRANSACTION_ARTIFACT_SCHEMA_INVALID
-        }
-        Error::InvalidArtifact { .. } => &TRANSACTION_ARTIFACT_SCHEMA_INVALID,
-        Error::DigestMismatch { .. }
-        | Error::ReplayDigestMismatch(_)
-        | Error::PaymentDigestMismatch(_)
-        | Error::MandateDigestMismatch(_)
-        | Error::SettlementDigestMismatch(_) => &TRANSACTION_ARTIFACT_HASH_MISMATCH,
-        Error::ReplaySignatureInvalid(_)
-        | Error::PaymentSignatureInvalid(_)
-        | Error::ProviderTrustSignatureInvalid(_)
-        | Error::SettlementSignatureInvalid(_) => &TRANSACTION_SIGNATURE_INVALID,
-        Error::ReplayFailed(message) | Error::SettlementFailed(message)
-            if is_settlement_unverified_error(message) =>
-        {
-            &TRANSACTION_SETTLEMENT_UNVERIFIED
-        }
-        Error::ReplayFailed(_)
-        | Error::PaymentFailed(_)
-        | Error::MandateFailed(_)
-        | Error::ProviderTrustFailed(_)
-        | Error::SettlementFailed(_)
-        | Error::CoverageFailed(_) => &TRANSACTION_CLAIM_REJECTED,
-        Error::Escrow(escrow) => commerce_escrow_error_spec(escrow),
-    };
-    CliError::registry_error(spec, format!("proof verify: {error}"))
-}
-
-fn commerce_escrow_error_spec(
-    error: &chio_commerce_order::CommerceEscrowError,
-) -> &'static ErrorCodeSpec {
-    use chio_commerce_order::CommerceEscrowError as Error;
-
-    match error {
-        Error::LedgerSchemaUnsupported(_)
-        | Error::ReservationSchemaUnsupported(_)
-        | Error::AcceptanceSchemaUnsupported(_)
-        | Error::Canonicalization(_) => &TRANSACTION_ARTIFACT_SCHEMA_INVALID,
-        Error::AcceptanceDigestMismatch => &TRANSACTION_ARTIFACT_HASH_MISMATCH,
-        Error::OfferSignatureInvalid
-        | Error::AcceptanceSignatureInvalid
-        | Error::ReservationSignatureInvalid
-        | Error::SettlementSignatureInvalid
-        | Error::ExecutionSignatureInvalid => &TRANSACTION_SIGNATURE_INVALID,
-        Error::AcceptStateNotAllowed(_)
-        | Error::OfferOutsideValidityWindow
-        | Error::OfferSelfIssued
-        | Error::OfferIssuerNotMerchant
-        | Error::AcceptorNotSubject
-        | Error::AcceptanceUnbound(_)
-        | Error::OfferLiabilityInvalid(_)
-        | Error::LiabilityCurrencyMismatch
-        | Error::LiabilityQuoteMismatch
-        | Error::NoTrustedReservationAuthority
-        | Error::ReservationSignerUntrusted
-        | Error::ReservationIdEmpty
-        | Error::ReservationUnbound(_)
-        | Error::ReservationCurrencyMismatch
-        | Error::ReservationUnderCollateralized
-        | Error::DispatchFieldEmpty(_)
-        | Error::DispatchStatusNotDispatched(_)
-        | Error::DispatchIssuedAtInvalid
-        | Error::SettlementSigningFailed(_)
-        | Error::LedgerZeroAmount
-        | Error::LedgerCustodyAccount(_)
-        | Error::LedgerAccountsNotDistinct
-        | Error::LedgerLegsNotCanonical
-        | Error::LedgerNotLocked
-        | Error::LedgerOrderBinding(_)
-        | Error::LedgerMissing
-        | Error::LedgerUnpinned
-        | Error::LedgerPinnedBeforeAccept(_)
-        | Error::LedgerStatusMismatch { .. }
-        | Error::AcceptedContextUnbound
-        | Error::NoTrustedSettlementAuthority
-        | Error::SettlementSignerUntrusted
-        | Error::SettlementPacketUnbound(_)
-        | Error::ReleaseContextMismatch(_)
-        | Error::ReleaseStateNotAllowed(_)
-        | Error::NoTrustedExecutionAuthority
-        | Error::ExecutionSignerUntrusted
-        | Error::ExecutionInvalid(_)
-        | Error::ExecutionActionNotRelease
-        | Error::ExecutionNotMatched
-        | Error::ExecutionUnbound(_)
-        | Error::ExecutionAfterRelease(_) => &TRANSACTION_CLAIM_REJECTED,
-    }
-}
-
 pub(super) fn map_public_settlement_proof_error(
     error: chio_web3::error::Web3ContractError,
 ) -> CliError {
@@ -309,6 +244,10 @@ pub(super) fn map_public_settlement_proof_error(
             &TRANSACTION_ARTIFACT_SCHEMA_INVALID
         }
         Error::UnknownReference(_) => &TRANSACTION_GRAPH_NOT_CLOSED,
+        Error::EmptyTrustSet(_) => &TRANSACTION_VERIFIER_CONTEXT_INVALID,
+        Error::UnresolvedSigner { .. } | Error::SignerKeyMismatch | Error::RoleRefused { .. } => {
+            &TRANSACTION_SIGNATURE_INVALID
+        }
         Error::InvalidProof(message) if is_public_settlement_identity_not_bound_error(message) => {
             &TRANSACTION_IDENTITY_NOT_BOUND
         }
@@ -358,67 +297,9 @@ pub(super) fn map_disclosure_lineage_proof_error(
     let spec: &'static ErrorCodeSpec = match &error {
         Error::InvalidArtifact(_) => &TRANSACTION_CLAIM_REJECTED,
         Error::DigestMismatch(_) => &TRANSACTION_ARTIFACT_HASH_MISMATCH,
-        Error::SignatureInvalid(_) => &TRANSACTION_SIGNATURE_INVALID,
         Error::UnsupportedSchema(_) => &TRANSACTION_ARTIFACT_SCHEMA_INVALID,
-        Error::Unsupported(_) => &TRANSACTION_VERIFIER_FEATURE_UNSUPPORTED,
     };
     CliError::registry_error(spec, format!("proof verify: {error}"))
-}
-
-/// A selective disclosure rejection keeps the caller's message; its code
-/// comes from the variant alone.
-pub(super) fn map_selective_disclosure_proof_error(
-    error: &chio_selective_disclosure::SelectiveDisclosureError,
-    message: String,
-) -> CliError {
-    CliError::registry_error(selective_disclosure_spec(error), message)
-}
-
-/// A crypto context rejection keeps the caller's message; its code comes
-/// from the variant alone.
-pub(super) fn map_crypto_context_proof_error(
-    error: &chio_selective_disclosure::DisclosureCryptoContextError,
-    message: String,
-) -> CliError {
-    use chio_selective_disclosure::DisclosureCryptoContextError as Error;
-
-    let spec = match error {
-        Error::SelectiveDisclosure(inner) => selective_disclosure_spec(inner),
-        Error::InvalidContext(_) => &TRANSACTION_CLAIM_REJECTED,
-    };
-    CliError::registry_error(spec, message)
-}
-
-fn selective_disclosure_spec(
-    error: &chio_selective_disclosure::SelectiveDisclosureError,
-) -> &'static ErrorCodeSpec {
-    use chio_selective_disclosure::SelectiveDisclosureError as Error;
-
-    match error {
-        Error::SignatureVerificationFailed | Error::ReceiptSignatureInvalid => {
-            &TRANSACTION_SIGNATURE_INVALID
-        }
-        Error::ContentHashMismatch(_) | Error::TransparencyInclusionHashMismatch(_) => {
-            &TRANSACTION_ARTIFACT_HASH_MISMATCH
-        }
-        Error::CanonicalJson(_)
-        | Error::MalformedHexField { .. }
-        | Error::DisclosureDuplicateIndex(_)
-        | Error::DisclosureIndexOutOfRange(_)
-        | Error::SchemaMismatch(_)
-        | Error::Hex(_) => &TRANSACTION_ARTIFACT_SCHEMA_INVALID,
-        Error::ProjectionVersionMismatch(_) => &TRANSACTION_VERIFIER_FEATURE_UNSUPPORTED,
-        Error::SignedProjectionMismatch
-        | Error::ProofVerificationFailed
-        | Error::ReceiptBbsSignatureMissing
-        | Error::ReceiptBbsBindingInvalid(_)
-        | Error::ProjectionManifestInvalid(_)
-        | Error::TransparencyInclusionInvalid(_)
-        | Error::UnknownIssuer(_)
-        | Error::IssuerKeyMismatch
-        | Error::KeySeedTooShort
-        | Error::Crypto(_) => &TRANSACTION_CLAIM_REJECTED,
-    }
 }
 
 /// A runtime proof rejection is classed by its owner-defined rejection code.
@@ -479,10 +360,6 @@ pub(super) fn verifier_context_invalid(message: impl Into<String>) -> CliError {
     CliError::registry_error(&TRANSACTION_VERIFIER_CONTEXT_INVALID, message)
 }
 
-pub(super) fn authorization_not_bound(message: impl Into<String>) -> CliError {
-    CliError::registry_error(&TRANSACTION_AUTHORIZATION_NOT_BOUND, message)
-}
-
 fn evidence_graph_artifact_spec(message: &str) -> &'static ErrorCodeSpec {
     if is_required_claim_missing_error(message) {
         &TRANSACTION_REQUIRED_CLAIM_MISSING
@@ -512,10 +389,6 @@ fn is_public_settlement_independent_head_missing_error(message: &str) -> bool {
 fn is_settlement_unverified_error(message: &str) -> bool {
     message.starts_with("settlement event missing settlement packet evidence")
         || message == "public settlement finality requires successful settlement state"
-}
-
-pub(super) fn is_transparency_preview_not_allowed_code(code: &str) -> bool {
-    code == "disclosure_context_transparency_state_insufficient"
 }
 
 fn is_authorization_not_bound_error(message: &str) -> bool {
@@ -629,24 +502,8 @@ mod tests {
             50,
         );
         assert_typed(
-            map_commerce_proof_error(chio_commerce_order::CommerceOrderError::PaymentFailed(
-                "payment merchant mismatch".to_string(),
-            )),
-            &TRANSACTION_CLAIM_REJECTED,
-            10,
-        );
-        assert_typed(
-            map_commerce_proof_error(
-                chio_commerce_order::CommerceOrderError::ReplayDigestMismatch(
-                    "commerce event digest mismatch: event-1".to_string(),
-                ),
-            ),
-            &TRANSACTION_ARTIFACT_HASH_MISMATCH,
-            20,
-        );
-        assert_typed(
             map_public_settlement_proof_error(chio_web3::error::Web3ContractError::MissingField(
-                "public_settlement.commerce_order_id",
+                "public_settlement.chain_id",
             )),
             &TRANSACTION_ARTIFACT_SCHEMA_INVALID,
             30,
@@ -753,33 +610,14 @@ mod tests {
             let error = map_proof_error(error);
             assert_eq!(proof_verify_exit_code(&error), exit_code, "{error}");
         }
-        let lineage_cases = [
-            (
-                Lineage::Unsupported("lineage subgraph signature unsupported".into()),
-                50,
-            ),
-            (
-                Lineage::UnsupportedSchema("unsupported crypto context report schema".into()),
-                30,
-            ),
-        ];
+        let lineage_cases = [(
+            Lineage::UnsupportedSchema("unsupported crypto context report schema".into()),
+            30,
+        )];
         for (error, exit_code) in lineage_cases {
             let error = map_disclosure_lineage_proof_error(error);
             assert_eq!(proof_verify_exit_code(&error), exit_code, "{error}");
         }
-    }
-
-    #[test]
-    fn transparency_preview_matches_only_the_exact_check_code() {
-        assert!(is_transparency_preview_not_allowed_code(
-            "disclosure_context_transparency_state_insufficient"
-        ));
-        assert!(!is_transparency_preview_not_allowed_code(
-            "x_disclosure_context_transparency_state_insufficient"
-        ));
-        assert!(!is_transparency_preview_not_allowed_code(
-            "disclosure_context_nonce_replayed, disclosure_context_transparency_state_insufficient"
-        ));
     }
 
     #[test]
@@ -813,13 +651,6 @@ mod tests {
                     "unknown lineage root receipt: root-digest mismatch".to_string(),
                 ),
             ),
-            &TRANSACTION_CLAIM_REJECTED,
-            10,
-        );
-        assert_typed(
-            map_commerce_proof_error(chio_commerce_order::CommerceOrderError::MandateFailed(
-                "mandate expired: mandate-digest mismatch unsupported".to_string(),
-            )),
             &TRANSACTION_CLAIM_REJECTED,
             10,
         );

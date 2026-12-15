@@ -8,9 +8,7 @@ use crate::federation_policy::{
     FederationAdmissionPolicyRegistry,
 };
 use crate::policy::{load_policy, DefaultCapability};
-use crate::{
-    certify, load_or_create_authority_keypair, require_control_token, trust_control, CliError,
-};
+use crate::{certify, require_control_token, trust_control, CliError};
 
 fn require_enterprise_providers_file(path: Option<&Path>) -> Result<&Path, CliError> {
     path.ok_or_else(|| {
@@ -49,11 +47,14 @@ fn load_enterprise_provider_registry_local(
     }
 }
 
+/// Every record of a local registry verifies under the operator's
+/// `--federation-identity-key` pins. No pin refuses the command.
 fn load_federation_policy_registry_local(
     path: &Path,
+    federation_identity_keys: &chio_core::crypto::DisjointRoleKeys,
 ) -> Result<FederationAdmissionPolicyRegistry, CliError> {
     if path.exists() {
-        FederationAdmissionPolicyRegistry::load(path)
+        FederationAdmissionPolicyRegistry::load(path, federation_identity_keys)
     } else {
         Ok(FederationAdmissionPolicyRegistry::default())
     }
@@ -219,6 +220,7 @@ pub(crate) fn cmd_trust_provider_delete(
 pub(crate) fn cmd_trust_federation_policy_list(
     json_output: bool,
     federation_policies_file: Option<&Path>,
+    federation_identity_keys: &[String],
     control_url: Option<&str>,
     control_token: Option<&str>,
 ) -> Result<(), CliError> {
@@ -228,7 +230,8 @@ pub(crate) fn cmd_trust_federation_policy_list(
             .list_federation_policies()?
     } else {
         let path = require_federation_policies_file(federation_policies_file)?;
-        let registry = load_federation_policy_registry_local(path)?;
+        let keys = crate::require_federation_identity_keys(federation_identity_keys)?;
+        let registry = load_federation_policy_registry_local(path, &keys)?;
         FederationAdmissionPolicyListResponse {
             configured: true,
             count: registry.policies.len(),
@@ -260,6 +263,7 @@ pub(crate) fn cmd_trust_federation_policy_get(
     policy_id: &str,
     json_output: bool,
     federation_policies_file: Option<&Path>,
+    federation_identity_keys: &[String],
     control_url: Option<&str>,
     control_token: Option<&str>,
 ) -> Result<(), CliError> {
@@ -269,7 +273,8 @@ pub(crate) fn cmd_trust_federation_policy_get(
             .get_federation_policy(policy_id)?
     } else {
         let path = require_federation_policies_file(federation_policies_file)?;
-        let registry = load_federation_policy_registry_local(path)?;
+        let keys = crate::require_federation_identity_keys(federation_identity_keys)?;
+        let registry = load_federation_policy_registry_local(path, &keys)?;
         registry.get(policy_id).cloned().ok_or_else(|| {
             CliError::cli_other_error(format!("federation policy `{policy_id}` was not found"))
         })?
@@ -300,6 +305,7 @@ pub(crate) fn cmd_trust_federation_policy_upsert(
     input_path: &Path,
     json_output: bool,
     federation_policies_file: Option<&Path>,
+    federation_identity_keys: &[String],
     control_url: Option<&str>,
     control_token: Option<&str>,
 ) -> Result<(), CliError> {
@@ -311,8 +317,9 @@ pub(crate) fn cmd_trust_federation_policy_upsert(
             .upsert_federation_policy(&record.policy.body.policy_id, &record)?
     } else {
         let path = require_federation_policies_file(federation_policies_file)?;
-        let mut registry = load_federation_policy_registry_local(path)?;
-        registry.upsert(record.clone())?;
+        let keys = crate::require_federation_identity_keys(federation_identity_keys)?;
+        let mut registry = load_federation_policy_registry_local(path, &keys)?;
+        registry.upsert(record.clone(), &keys)?;
         registry.save(path)?;
         registry
             .get(&record.policy.body.policy_id)
@@ -340,6 +347,7 @@ pub(crate) fn cmd_trust_federation_policy_delete(
     policy_id: &str,
     json_output: bool,
     federation_policies_file: Option<&Path>,
+    federation_identity_keys: &[String],
     control_url: Option<&str>,
     control_token: Option<&str>,
 ) -> Result<(), CliError> {
@@ -349,7 +357,8 @@ pub(crate) fn cmd_trust_federation_policy_delete(
             .delete_federation_policy(policy_id)?
     } else {
         let path = require_federation_policies_file(federation_policies_file)?;
-        let mut registry = load_federation_policy_registry_local(path)?;
+        let keys = crate::require_federation_identity_keys(federation_identity_keys)?;
+        let mut registry = load_federation_policy_registry_local(path, &keys)?;
         let deleted = registry.remove(policy_id);
         registry.save(path)?;
         FederationAdmissionPolicyDeleteResponse {
@@ -415,11 +424,13 @@ pub(crate) fn cmd_trust_federation_policy_evaluate(
 pub(crate) fn cmd_certify_registry_publish(
     input_path: &Path,
     certification_registry_file: Option<&Path>,
+    certifier_pins: &crate::CertifierPinsFile,
     json_output: bool,
     control_url: Option<&str>,
     control_token: Option<&str>,
 ) -> Result<(), CliError> {
     if let Some(url) = control_url {
+        // The service verifies the check under its own certifier pins.
         let token = require_control_token(control_token)?;
         let artifact: certify::SignedCertificationCheck =
             crate::input::json(&crate::input::read(input_path)?)?;
@@ -437,7 +448,12 @@ pub(crate) fn cmd_certify_registry_publish(
         Ok(())
     } else {
         let path = require_certification_registry_file(certification_registry_file)?;
-        certify::cmd_certify_registry_publish_local(input_path, path, json_output)
+        certify::cmd_certify_registry_publish_local(
+            input_path,
+            path,
+            certifier_pins.required()?,
+            json_output,
+        )
     }
 }
 
@@ -681,14 +697,18 @@ pub(crate) fn cmd_trust_federated_delegation_policy_create(
     json_output: bool,
 ) -> Result<(), CliError> {
     let capability = load_single_default_capability(capability_policy_path)?;
-    let keypair = load_or_create_authority_keypair(signing_seed_file)?;
+    let signer = crate::load_schema_role_signer(
+        signing_seed_file,
+        trust_control::FEDERATED_DELEGATION_POLICY_SCHEMA,
+    )?;
+    let signer_public_key = chio_core::crypto::Signer::public_key(&signer)?;
     let created_at = crate::input::time::seconds()?;
     let body = trust_control::FederatedDelegationPolicyBody {
         schema: trust_control::FEDERATED_DELEGATION_POLICY_SCHEMA.to_string(),
         issuer: issuer.to_string(),
         partner: partner.to_string(),
         verifier: verifier.to_string(),
-        signer_public_key: keypair.public_key(),
+        signer_public_key: signer_public_key.clone(),
         created_at,
         expires_at,
         ttl_seconds: capability.ttl,
@@ -696,11 +716,16 @@ pub(crate) fn cmd_trust_federated_delegation_policy_create(
         purpose: purpose.map(str::to_string),
         parent_capability_id: parent_capability_id.map(str::to_string),
     };
-    let signature = keypair.sign_wrapped(
+    let (outcome, _) = chio_core::crypto::sign_wrapped_for_identity(
+        &signer,
+        &signer_public_key,
         trust_control::FEDERATED_DELEGATION_POLICY_SCHEMA,
-        &chio_core::canonical::CanonicalBytes::from_serializable(&body)?,
+        &body,
     )?;
-    let policy = trust_control::FederatedDelegationPolicyDocument { body, signature };
+    let policy = trust_control::FederatedDelegationPolicyDocument {
+        body,
+        signature: outcome.signature,
+    };
     trust_control::verify_federated_delegation_policy(&policy)?;
     fs::write(output_path, serde_json::to_vec_pretty(&policy)?)?;
 
@@ -714,7 +739,7 @@ pub(crate) fn cmd_trust_federated_delegation_policy_create(
         println!("verifier:            {}", policy.body.verifier);
         println!(
             "signer_public_key:   {}",
-            policy.body.signer_public_key.to_hex()
+            policy.body.signer_public_key.to_text()
         );
         println!("ttl_seconds:         {}", policy.body.ttl_seconds);
         println!("expires_at:          {}", policy.body.expires_at);

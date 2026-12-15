@@ -38,14 +38,18 @@ impl MarketWeb {
                 terms: &self.terms,
                 fee_schedule: &self.schedule,
                 collateral: &keypair(4),
+                fee_schedule_operator: &self.fee_schedule_operator,
+                checkpoint_signer: &keypair(KERNEL_CHECKPOINT_SEED),
             },
             evaluated_at,
         )?;
         let mut admission = self.admission.body.clone();
         admission.verifier_report_id = self.report.body.report_id.clone();
-        admission.verifier_report_envelope_sha256 = digest_of(&self.report)?;
+        admission.verifier_report_ref = self.report.body_ref()?;
         admission.admission_id = compute_admission_id(&admission)?;
-        self.admission = SignedExportEnvelope::sign(admission, &self.venue)?;
+        self.admission =
+            SignedExportEnvelope::sign(admission, &role_signer(6, AuthorityRole::Subject))?;
+        self.admission_ref = self.admission.body_ref()?;
         self.admission_json = canonical_string(&self.admission)?;
         self.admission_sha256 = sha256_hex(self.admission_json.as_bytes());
         Ok(())

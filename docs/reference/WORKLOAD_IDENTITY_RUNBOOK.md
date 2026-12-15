@@ -40,14 +40,14 @@ The appraisal contract is intentionally conservative. Vendor-specific claims
 remain vendor-scoped, and Chio only normalizes the small set of assertions it
 can defend across verifier families.
 
-Operators can export one signed appraisal report over that contract either
-locally with:
+Operators export one signed appraisal report over that contract from the
+running trust service, which applies its own runtime-assurance policy:
 
-- `chio trust appraisal export --input <runtime-attestation.json> --policy-file <policy.yaml>`
-
-or remotely through:
-
+- `chio --control-url <url> --control-token <token> trust appraisal export --input <runtime-attestation.json>`
 - `POST /v1/reports/runtime-attestation-appraisal`
+
+The CLI never signs an export locally; without `--control-url` it refuses with
+`LOCAL_EXPORT_REQUIRES_TRUST_SERVICE`.
 
 Chio can also exchange one signed appraisal result over that same contract and
 evaluate imported results only through one explicit local import policy. The

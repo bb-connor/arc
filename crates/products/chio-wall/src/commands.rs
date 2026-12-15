@@ -1,9 +1,9 @@
 mod authorities;
 mod evidence;
-mod siem_pins;
+mod serve_pins;
+pub(crate) use crate::commands::authorities::ExportAuthorities;
 #[cfg(test)]
 use crate::commands::evidence::create_chio_wall_receipt_db;
-pub(crate) use crate::commands::authorities::ExportAuthorities;
 use crate::commands::evidence::write_chio_evidence_package;
 
 use std::collections::BTreeSet;
@@ -931,21 +931,31 @@ const DESERIALIZE_EXPORTER: &str = "_deserialize";
 /// path installs the same registry metrics sink into a real `AlertingExporter`
 /// (so `chio_alert_dispatch_total`/`_latency` emit real production values) and
 /// pre-registers the alert-dispatch series at zero.
-pub fn cmd_chio_wall_siem_export(receipt_db: &Path, cursor_db: &Path) -> Result<(), CliError> {
+pub fn cmd_chio_wall_siem_export(
+    receipt_db: &Path,
+    cursor_db: &Path,
+    authority_pins: Option<&Path>,
+) -> Result<(), CliError> {
+    // The registration is the only pin source; refuse before any runtime.
+    let pins = std::sync::Arc::new(serve_pins::ServePins::load(authority_pins)?);
     let runtime = tokio::runtime::Runtime::new().map_err(|error| {
         CliError::cli_other_error(format!("tokio runtime init failed: {error}"))
     })?;
-    runtime.block_on(serve_siem_export(receipt_db, cursor_db))
+    runtime.block_on(serve_siem_export(receipt_db, cursor_db, pins))
 }
 
-async fn serve_siem_export(receipt_db: &Path, cursor_db: &Path) -> Result<(), CliError> {
+async fn serve_siem_export(
+    receipt_db: &Path,
+    cursor_db: &Path,
+    pins: std::sync::Arc<serve_pins::ServePins>,
+) -> Result<(), CliError> {
     let alert_backends = configured_alert_backends()?;
-    let (config, trusted_kernel_keys) = siem_pins::configuration(
-        receipt_db,
-        cursor_db,
-        !alert_backends.is_empty(),
-        std::env::var(siem_pins::ENV),
-    )?;
+    let config = chio_siem::SiemConfig {
+        db_path: receipt_db.to_path_buf(),
+        cursor_db_path: cursor_db.to_path_buf(),
+        trusted_kernel_keys: Some(pins.receipt_trust.clone()),
+        ..chio_siem::SiemConfig::default()
+    };
     let metrics_sink: std::sync::Arc<dyn chio_siem::SiemMetricsSink> =
         std::sync::Arc::new(crate::registry_metrics_sink::RegistryMetricsSink);
     let mut manager = chio_siem::ExporterManager::new(config)
@@ -972,9 +982,11 @@ async fn serve_siem_export(receipt_db: &Path, cursor_db: &Path) -> Result<(), Cl
     // per-poll dispatch loop drives those metrics. Alerting is a notification
     // overlay, so it runs ALONGSIDE a SOC sink and never satisfies the gate on
     // its own.
-    if let Some((alerting, routes)) =
-        build_serve_alerting_exporter(alert_backends, metrics_sink.clone(), trusted_kernel_keys)
-    {
+    if let Some((alerting, routes)) = build_serve_alerting_exporter(
+        alert_backends,
+        metrics_sink.clone(),
+        pins.receipt_trust.clone(),
+    ) {
         // Alerting is registered with the manager so its per-poll dispatch loop
         // runs, but it is NOT added to `registered_exporters` (the SOC-export
         // sink list): it is a notification overlay, not a SOC export sink, so it
@@ -1006,7 +1018,7 @@ async fn serve_siem_export(receipt_db: &Path, cursor_db: &Path) -> Result<(), Cl
     // Receipt-log gap/lag watchdog: sample the receipt store's health on an
     // interval and publish the uncheckpointed-range and checkpoint-age gauges.
     // Never panics; logs and continues on error.
-    let watchdog = spawn_receipt_watchdog(receipt_db.to_path_buf(), cancel_rx.clone());
+    let watchdog = spawn_receipt_watchdog(receipt_db.to_path_buf(), pins, cancel_rx.clone());
 
     // Prometheus scrape endpoint: serve the SOC-export / DLQ / alert-dispatch /
     // checkpoint families this process records so a co-located agent can scrape
@@ -1044,6 +1056,7 @@ async fn serve_siem_export(receipt_db: &Path, cursor_db: &Path) -> Result<(), Cl
 /// rather than aborting the serve.
 fn spawn_receipt_watchdog(
     receipt_db: std::path::PathBuf,
+    pins: std::sync::Arc<serve_pins::ServePins>,
     mut cancel: tokio::sync::watch::Receiver<bool>,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
@@ -1052,7 +1065,9 @@ fn spawn_receipt_watchdog(
             tokio::select! {
                 _ = ticker.tick() => {
                     let db = receipt_db.clone();
-                    let sampled = tokio::task::spawn_blocking(move || sample_receipt_health(&db)).await;
+                    let pins = std::sync::Arc::clone(&pins);
+                    let sampled =
+                        tokio::task::spawn_blocking(move || sample_receipt_health(&db, &pins)).await;
                     match sampled {
                         Ok(Ok(report)) => {
                             let now_ms = std::time::SystemTime::now()
@@ -1081,6 +1096,7 @@ fn spawn_receipt_watchdog(
 
 fn sample_receipt_health(
     receipt_db: &Path,
+    pins: &serve_pins::ServePins,
 ) -> Result<chio_kernel::receipt_store::ReceiptStoreHealthReport, String> {
     // Sample via a READ-ONLY open (no create/WAL/writer-pool), matching the
     // read-only receipt-polling contract. The watchdog observes a receipt DB the
@@ -1088,8 +1104,13 @@ fn sample_receipt_health(
     // spin a writer pool, and fail outright on a read-only mount. The read-only
     // sampler reports a missing DB as missing (NotFound) instead of creating it;
     // the caller logs and continues on any error.
-    SqliteReceiptStore::receipt_store_health_read_only(receipt_db)
-        .map_err(|error| error.to_string())
+    // Checkpoints and receipts verify under the registration's pins.
+    SqliteReceiptStore::receipt_store_health_read_only(
+        receipt_db,
+        &pins.receipt_trust,
+        &pins.checkpoints,
+    )
+    .map_err(|error| error.to_string())
 }
 
 /// Read the operator-configured SIEM alert backends from the environment.
@@ -1174,13 +1195,11 @@ fn non_empty_env(key: &str) -> Option<String> {
 fn build_serve_alerting_exporter(
     backends: Vec<Box<dyn chio_siem::AlertBackend>>,
     metrics_sink: std::sync::Arc<dyn chio_siem::SiemMetricsSink>,
-    trusted_kernel_keys: Option<chio_kernel::receipt_store::ReceiptTrustSource>,
+    trusted_kernel_keys: chio_kernel::receipt_store::ReceiptTrustSource,
 ) -> Option<(chio_siem::AlertingExporter, Vec<String>)> {
     if backends.is_empty() {
         return None;
     }
-    // `siem_pins::configuration` refuses paging without operator pins.
-    let trusted_kernel_keys = trusted_kernel_keys?;
     let routes: Vec<String> = backends
         .iter()
         .map(|backend| backend.name().to_string())
@@ -1505,7 +1524,8 @@ mod tests {
     fn validate_pipeline_emits_bounded_control_room_decision() {
         let output = unique_test_dir("chio-wall-validate-unit");
 
-        cmd_chio_wall_control_path_validate(&output, &authorities(), false).expect("validate pipeline succeeds");
+        cmd_chio_wall_control_path_validate(&output, &authorities(), false)
+            .expect("validate pipeline succeeds");
 
         let report: serde_json::Value =
             serde_json::from_slice(&fs::read(output.join("validation-report.json")).expect("read"))
@@ -1698,7 +1718,9 @@ mod tests {
 
     fn trust(keys: &[PublicKey]) -> ReceiptTrustSource {
         let enrolled = DisjointRoleKeys::from_pins(
-            keys.iter().cloned().map(|key| (AuthorityRole::Receipt, key)),
+            keys.iter()
+                .cloned()
+                .map(|key| (AuthorityRole::Receipt, key)),
         )
         .expect("receipt enrollment");
         ReceiptTrustSource::fixed(
@@ -1775,7 +1797,7 @@ mod tests {
         let (exporter, routes) = build_serve_alerting_exporter(
             vec![backend],
             sink,
-            Some(trust(&[Keypair::from_seed(&[43; 32]).public_key()])),
+            trust(&[Keypair::from_seed(&[43; 32]).public_key()]),
         )
         .expect("a configured backend yields an alerting exporter");
         assert_eq!(routes, vec![route.to_string()]);
@@ -1919,10 +1941,17 @@ mod tests {
                 &'a self,
                 alert: &'a chio_siem::Alert,
             ) -> std::pin::Pin<
-                Box<dyn std::future::Future<Output = Result<(), chio_siem::ExportError>> + Send + 'a>,
+                Box<
+                    dyn std::future::Future<Output = Result<(), chio_siem::ExportError>>
+                        + Send
+                        + 'a,
+                >,
             > {
                 Box::pin(async move {
-                    self.0.lock().expect("pages lock").push(alert.receipt_id.clone());
+                    self.0
+                        .lock()
+                        .expect("pages lock")
+                        .push(alert.receipt_id.clone());
                     Ok(())
                 })
             }
@@ -1931,7 +1960,7 @@ mod tests {
         let (exporter, _) = build_serve_alerting_exporter(
             vec![Box::new(Recorder(pages.clone()))],
             chio_siem::metrics_sink::noop_metrics_sink(),
-            Some(trust(&[pin(RECEIPT)])),
+            trust(&[pin(RECEIPT)]),
         )
         .expect("alerting exporter");
         exporter
@@ -1957,7 +1986,12 @@ mod tests {
     fn serve_alerting_disabled_builds_no_exporter() {
         let sink: std::sync::Arc<dyn chio_siem::SiemMetricsSink> =
             std::sync::Arc::new(crate::registry_metrics_sink::RegistryMetricsSink);
-        assert!(build_serve_alerting_exporter(Vec::new(), sink, None).is_none());
+        assert!(build_serve_alerting_exporter(
+            Vec::new(),
+            sink,
+            serve_pins::tests::pins().receipt_trust
+        )
+        .is_none());
     }
 
     /// The serve mode must fail closed when no consumer is configured, rather
@@ -2048,7 +2082,7 @@ mod tests {
             "precondition: the DB path must be absent"
         );
 
-        let error = sample_receipt_health(&missing)
+        let error = sample_receipt_health(&missing, &serve_pins::tests::pins())
             .expect_err("a missing receipt DB must report missing, not be created");
         assert!(
             error.contains("does not exist"),

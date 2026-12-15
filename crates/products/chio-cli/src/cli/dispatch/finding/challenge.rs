@@ -4,14 +4,14 @@ use chio_control_plane::trust_control::{
     FindingChallengeSubmissionAuthorization, FindingChallengeSubmissionResponse,
     FindingChallengeSubmissionWrite,
 };
-use chio_core_types::crypto::{sha256_hex, Keypair};
-use chio_core_types::receipt::lineage::SignedExportEnvelope;
+use chio_core_types::crypto::sha256_hex;
+use chio_core_types::receipt::lineage::{SignedBodyRef, SignedExportEnvelope};
 use chio_core_types::{canonical_json_bytes, canonical_json_bytes_from_str, canonical_json_string};
 use chio_finding::{
-    compute_challenge_id, ensure_challenge_class_compatibility, signed_envelope_sha256,
-    FindingAffectedDelivery, FindingChallenge, FindingChallengeAuthorization,
-    FindingChallengeAuthorizationKind, FindingChallengeEvidence, FindingChallengeEvidenceKind,
-    SignedFindingChallenge, FINDING_CHALLENGE_SCHEMA_V1,
+    compute_challenge_id, ensure_challenge_class_compatibility, FindingAffectedDelivery,
+    FindingChallenge, FindingChallengeAuthorization, FindingChallengeAuthorizationKind,
+    FindingChallengeEvidence, FindingChallengeEvidenceKind, SignedFindingChallenge,
+    FINDING_CHALLENGE_SCHEMA_V1,
 };
 
 use super::finding_verify::{accept_finding_from_venue, AcceptedFinding};
@@ -31,7 +31,7 @@ pub(super) const FINDING_CHALLENGE_EVIDENCE_MAX_BYTES: usize = 512 * 1024;
 /// Every member is one of the registered artifact's own types, so the
 /// document is exactly the challenge body minus the four fields this
 /// surface derives rather than accepts: `schema`, `challenge_id`,
-/// `finding_id`, and `finding_artifact_sha256`. Both closed unions travel
+/// `finding_id`, and `finding_artifact_ref`. Both closed unions travel
 /// verbatim, which is what makes a mixed-branch or mixed-class document
 /// fail at parse time instead of being reassembled into acceptance.
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
@@ -52,11 +52,11 @@ pub(super) struct FindingChallengeEvidenceDocument {
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 struct FindingChallengeListingBinding {
-    backing_envelope_sha256: String,
+    backing_ref: SignedBodyRef,
     listing_id: String,
-    profile_envelope_sha256: String,
-    terms_envelope_sha256: String,
-    venue_admission_envelope_sha256: String,
+    profile_ref: SignedBodyRef,
+    terms_ref: SignedBodyRef,
+    venue_admission_ref: SignedBodyRef,
 }
 
 /// A challenge that cleared every local gate: assembled, schema-checked,
@@ -75,6 +75,7 @@ pub(super) fn cmd_finding_challenge(
     finding: &str,
     class: FindingChallengeClassArg,
     evidence: &Path,
+    trusted_finding_issuer_key: &chio_core_types::crypto::PublicKey,
     challenger_key: Option<&Path>,
     venue_audit: bool,
     dry_run: bool,
@@ -109,7 +110,12 @@ pub(super) fn cmd_finding_challenge(
         )));
     }
 
-    let prepared = prepare_challenge(&accepted, document, challenger_key)?;
+    let prepared = prepare_challenge(
+        &accepted,
+        trusted_finding_issuer_key,
+        document,
+        challenger_key,
+    )?;
 
     if dry_run {
         return emit_prepared_challenge(&prepared, json_output);
@@ -142,26 +148,23 @@ fn submit_prepared_challenge(
         control_url,
         &format!("/v1/findings/{}/challenges", prepared.challenge.finding_id),
     );
-    // CHIO_EGRESS_LINT_ALLOW_DIRECT_UREQ: operator CLI request to the --control-url venue the
-    // operator named
-    let response = match ureq::post(&endpoint)
-        .timeout(std::time::Duration::from_secs(30))
-        .set(AUTHORIZATION_HEADER, &format!("Bearer {control_token}"))
-        .set("Content-Type", "application/json")
-        .send_string(&canonical_envelope)
-    {
-        Ok(response) => response,
-        Err(ureq::Error::Status(status, response)) => {
+    let response = match super::finding_http::post_json(
+        &endpoint,
+        control_token,
+        canonical_envelope.as_bytes(),
+    ) {
+        Ok(super::finding_http::Reply::Success(response)) => response,
+        Ok(super::finding_http::Reply::Status(status, response)) => {
             return Err(http_status_error(status, response))
         }
-        Err(ureq::Error::Transport(error)) => {
+        Err(error) => {
             return Err(CliError::transport_error(format!(
                 "transport request failed: {error}"
             )))
         }
     };
     let submitted: FindingChallengeSubmissionResponse = crate::input::json(
-        &crate::input::read_stream(response.into_reader(), 64 * 1024)?,
+        &crate::input::read_stream(super::finding_http::into_reader(response), 64 * 1024)?,
     )?;
     if submitted.challenge_id != prepared.challenge.challenge_id {
         return Err(CliError::transport_error(
@@ -332,19 +335,38 @@ fn missing_challenger_key_error() -> CliError {
 /// checked against the finding it targets, all before a signature exists.
 pub(super) fn prepare_challenge(
     accepted: &AcceptedFinding,
+    trusted_finding_issuer_key: &chio_core_types::crypto::PublicKey,
     document: FindingChallengeEvidenceDocument,
     challenger_key: Option<&Path>,
 ) -> Result<PreparedChallenge, CliError> {
+    // The challenge binds the finding's body reference, which only a
+    // verification under the challenger's pinned issuer key yields.
+    let issuer_keys = crate::pinned_keys::schema_role_keys(
+        &Default::default(),
+        &[(chio_finding::FINDING_SCHEMA_V1, trusted_finding_issuer_key)],
+        "--trusted-finding-issuer-key",
+    )
+    .map_err(CliError::cli_other_error)?;
+    let finding_artifact_ref = chio_finding::verify_finding(
+        &accepted.finding,
+        &trusted_finding_issuer_key.id(),
+        &issuer_keys,
+    )
+    .map_err(|error| {
+        CliError::cli_other_error(format!(
+            "finding does not verify under --trusted-finding-issuer-key: {error}"
+        ))
+    })?;
     let mut challenge = FindingChallenge {
         schema: FINDING_CHALLENGE_SCHEMA_V1.to_string(),
         challenge_id: String::new(),
         finding_id: accepted.finding.finding_id.clone(),
-        finding_artifact_sha256: accepted.artifact_sha256.clone(),
+        finding_artifact_ref,
         listing_id: document.listing.listing_id,
-        terms_envelope_sha256: document.listing.terms_envelope_sha256,
-        profile_envelope_sha256: document.listing.profile_envelope_sha256,
-        venue_admission_envelope_sha256: document.listing.venue_admission_envelope_sha256,
-        backing_envelope_sha256: document.listing.backing_envelope_sha256,
+        terms_ref: document.listing.terms_ref,
+        profile_ref: document.listing.profile_ref,
+        venue_admission_ref: document.listing.venue_admission_ref,
+        backing_ref: document.listing.backing_ref,
         filed_at: document.filed_at,
         affected_deliveries: document.affected_deliveries,
         authorization: document.authorization,
@@ -373,19 +395,21 @@ pub(super) fn prepare_challenge(
 
     let signed = match (&challenge.authorization, challenger_key) {
         (FindingChallengeAuthorization::BuyerSubmission(submission), Some(path)) => {
-            let keypair = load_challenger_keypair(path)?;
+            // The challenger signs with its own Subject key from an existing
+            // role-bound seed file; the role comes from the registry.
+            let signer = crate::load_schema_role_signer(path, FINDING_CHALLENGE_SCHEMA_V1)?;
+            let challenger_key = chio_core_types::crypto::Signer::public_key(&signer)?.id();
             // The artifact's verifier authorizes a buyer submission by the
             // challenger the body names, so a signature from any other key
             // produces an artifact that can never be accepted.
-            if keypair.public_key() != submission.challenger {
+            if challenger_key != submission.challenger {
                 return Err(CliError::cli_other_error(format!(
-                    "--challenger-key holds {}, but the document names {} as the challenger",
-                    keypair.public_key().to_hex(),
-                    submission.challenger.to_hex()
+                    "--challenger-key holds {challenger_key}, but the document names {} as the challenger",
+                    submission.challenger
                 )));
             }
             Some(
-                SignedExportEnvelope::sign(challenge.clone(), &keypair).map_err(|error| {
+                SignedExportEnvelope::sign(challenge.clone(), &signer).map_err(|error| {
                     CliError::cli_other_error(format!("failed to sign the challenge: {error}"))
                 })?,
             )
@@ -452,13 +476,6 @@ fn validate_against_registered_schema(challenge: &FindingChallenge) -> Result<()
     })
 }
 
-/// Ed25519 seed file, the spelling the runtime signing surfaces read. The
-/// underlying decode error is dropped deliberately: it can quote the
-/// offending byte of a secret seed.
-fn load_challenger_keypair(path: &Path) -> Result<Keypair, CliError> {
-    chio_control_plane::load_existing_authority_keypair(path)
-}
-
 fn evidence_kind_label(kind: FindingChallengeEvidenceKind) -> &'static str {
     match kind {
         FindingChallengeEvidenceKind::DigestMismatch => "digest-mismatch",
@@ -485,11 +502,16 @@ fn emit_prepared_challenge(
     let (canonical_envelope, envelope_sha256) = match &prepared.signed {
         Some(signed) => (
             Some(canonical_json_string(signed)?),
-            Some(signed_envelope_sha256(signed).map_err(|error| {
-                CliError::cli_other_error(format!(
-                    "failed to derive the challenge envelope digest: {error}"
-                ))
-            })?),
+            Some(
+                signed
+                    .body_ref()
+                    .map_err(|error| {
+                        CliError::cli_other_error(format!(
+                            "failed to derive the challenge body reference: {error}"
+                        ))
+                    })?
+                    .to_hex(),
+            ),
         ),
         None => (None, None),
     };
@@ -504,7 +526,7 @@ fn emit_prepared_challenge(
             "authorization": authorization,
             "evidence_class": evidence_class,
             "challenge_sha256": prepared.challenge_sha256,
-            "envelope_sha256": envelope_sha256,
+            "challenge_ref": envelope_sha256,
             "canonical_challenge": prepared.canonical_challenge,
             "canonical_envelope": canonical_envelope,
         });
@@ -519,8 +541,8 @@ fn emit_prepared_challenge(
     println!("evidence_class:      {evidence_class}");
     println!("challenge_sha256:    {}", prepared.challenge_sha256);
     match envelope_sha256.as_deref() {
-        Some(digest) => println!("envelope_sha256:     {digest}"),
-        None => println!("envelope_sha256:     -"),
+        Some(digest) => println!("challenge_ref:       {digest}"),
+        None => println!("challenge_ref:       -"),
     }
     println!("canonical_challenge:");
     println!("{}", prepared.canonical_challenge);

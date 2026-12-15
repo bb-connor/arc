@@ -555,7 +555,9 @@ impl Harness {
                     .claim_automatic_preparation(&request.response_plan, &binding),
                 "claim real automatic preparation",
             ),
-            binding
+            chio_security_types::ports::AutomaticResponsePreparationClaimOutcome::Created(
+                Box::new(binding)
+            )
         );
         request
     }

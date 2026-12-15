@@ -3,8 +3,7 @@ use super::*;
 use chio_kernel::security_admission_operation::AdmissionDispatchState;
 use chio_kernel::{
     ActiveResponseAdmissionRequest, ActiveResponseAuthorizationRequest,
-    ActiveResponseExecutorAuthorityIdentity, KernelError, PreDispatchActiveResponseReconstruction,
-    PreparedActiveResponseAdmission,
+    ActiveResponseExecutorAuthorityIdentity, KernelError, PreparedActiveResponseAdmission,
 };
 use chio_test_support::prelude::TestResultErr;
 
@@ -58,7 +57,8 @@ fn retained_state(
 }
 
 fn stable_fixture(governed: bool) -> (chio_test_support::clock::ClockScope, RealAdapterFixture) {
-    let seconds = real_adapter_now_unix_seconds()
+    let seconds = kernel_fixture::now_unix_seconds()
+        .test_unwrap()
         .checked_add(20)
         .test_unwrap();
     let scope = chio_test_support::clock::scope_unix_secs(seconds);
@@ -84,28 +84,6 @@ fn stable_fixture(governed: bool) -> (chio_test_support::clock::ClockScope, Real
                 .expires_at_unix_ms
     );
     (scope, fixture)
-}
-
-fn assert_original_reconstructs(
-    fixture: &RealAdapterFixture,
-    prepared: &PreparedActiveResponseAdmission,
-    binding: &PreparedActiveResponseDispatchBinding,
-) {
-    let reconstructed = fixture
-        .runtime
-        .kernel
-        .reconstruct_pre_dispatch_active_response_admission(fixture.native_request(), binding)
-        .test_unwrap();
-    let PreDispatchActiveResponseReconstruction::Prepared(actual) = reconstructed else {
-        panic!("the exact original preparation disappeared");
-    };
-    assert_eq!(actual.as_ref(), prepared);
-    assert_eq!(
-        actual
-            .durable_dispatch_binding(fixture.native_request().response_plan())
-            .test_unwrap(),
-        *binding
-    );
 }
 
 fn assert_compensated(fixture: &RealAdapterFixture, prepared: &PreparedActiveResponseAdmission) {

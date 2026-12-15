@@ -1,6 +1,6 @@
 //! Owned process death at report commit and recovery, using the production planner.
 use super::response_dry_run::{
-    dry_run_receipt_authority, signed_receipt_bytes, DryRunFixturePolicy, DryRunStateSource,
+    signed_receipt_bytes, DryRunFixturePolicy, DryRunStateSource, DRY_RUN_RECEIPT_SEED,
 };
 use super::*;
 use crate::security::event_consumer::build_attested_finding_response_plan_publication;
@@ -94,13 +94,11 @@ fn response_process_child() -> TestResult {
     let clock = Arc::new(FixedClock(now.max(row.next_attempt_at_unix_ms)));
     let operator = Keypair::from_seed(&[0x81; 32]);
     let executor = Keypair::from_seed(&[0x82; 32]);
-    let submission = Keypair::from_seed(&[0x84; 32]);
     let threshold = Keypair::from_seed(&[0x85; 32]);
     let runtime = build_real_adapter_runtime(
         &paths,
         &operator,
         &executor,
-        &submission,
         &threshold,
         &from_field(&value, "threshold")?,
         &finding,
@@ -113,19 +111,22 @@ fn response_process_child() -> TestResult {
         from_field(&value, "capability")?,
         from_field(&value, "intent")?,
         from_field(&value, "proof")?,
-        from_field(&value, "attestation")?,
         from_field(&value, "proposal")?,
         from_field(&value, "tokens")?,
     );
     let receipts = Arc::new(CutpointReceipts {
-        inner: Arc::new(SqliteReceiptStore::open(&paths.receipts)?),
+        inner: Arc::new(SqliteReceiptStore::open(
+            &paths.receipts,
+            real_adapter_receipt_trust(),
+        )?),
         phase: std::env::var("CHIO_RESPONSE_RECOVERY_PHASE")?,
         socket: root.join("cutpoint.sock"),
     });
     let simulator = Arc::new(crate::security::ProductionResponseSimulator::new(
         Arc::new(DryRunStateSource(state.clone())),
         receipts,
-        dry_run_receipt_authority(),
+        crate::test_keys::security_receipt_authority(DRY_RUN_RECEIPT_SEED)
+            .map_err(|error| error.to_string())?,
         Digest32::new([0x91; 32]),
     )?);
     let coordinator = Arc::new(KernelAttestedFindingResponseCoordinator::new_unbound(
@@ -137,10 +138,7 @@ fn response_process_child() -> TestResult {
     let planner = recovery_planner(
         state,
         &[finding],
-        Arc::new(DryRunFixturePolicy {
-            artifacts,
-            authority: submission.public_key(),
-        }),
+        Arc::new(DryRunFixturePolicy { artifacts }),
         coordinator,
         clock,
     );
@@ -191,7 +189,7 @@ fn response_simulation_process_death_preserves_exact_report_and_terminal_outbox(
             "threshold": fixture.threshold_requirement,
             "artifact_ref": payload.artifact_ref, "capability": payload.operator_capability,
             "intent": payload.governed_intent, "proof": payload.submission_proof,
-            "attestation": payload.authority_attestation, "proposal": payload.threshold_proposal,
+            "proposal": payload.threshold_proposal,
             "tokens": payload.approval_tokens,
         });
         std::fs::write(root.join("case.json"), serde_json::to_vec(&value)?)?;

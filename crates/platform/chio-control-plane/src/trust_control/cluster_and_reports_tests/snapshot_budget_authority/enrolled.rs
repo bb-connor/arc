@@ -1,72 +1,24 @@
 //! One immutable election and issuer installation, independent of transport.
 //! No peer message or target database supplies an approval or verification key.
 use super::*;
+use crate::issuance::test_authority_head::{single_key_enrollment, TestAuthorityHead};
 use crate::issuance::{
     BudgetAnchorSource, CapabilityIssuanceSource, SelectedBudgetAnchor, SqliteAuthorityHost,
 };
 use crate::{build_kernel_with_clock, policy, KernelAuthorityInputs};
 use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, Keypair, PublicKey, RoleSigner};
-use chio_kernel::authority::{
-    lifecycle::AuthorityKeyLifecycle, replication::AuthorityReplicationAnchor,
-};
+use chio_kernel::authority::lifecycle::AuthorityKeyLifecycle;
 use chio_kernel::{
     AuthorityProfile, AuthoritySnapshot, AuthorityStoreError, AuthorityTrustedKeySnapshot,
     BudgetStoreError, ChioKernel, KernelAuthorities, KernelAuthoritiesSpec,
 };
 use chio_security_types::clock::{Clock, FixedClock};
-use chio_store_sqlite::authority::{
-    AuthorityEnrollment, AuthorityHeadLease, AuthorityHeadSource, AuthorityPublication,
-    AuthorityRotationGuard, AuthoritySignerSource, SqliteCapabilityAuthority,
-};
+use chio_store_sqlite::authority::SqliteCapabilityAuthority;
 use chio_store_sqlite::budget_store::{
     budget_snapshot_anchor_chain_digest, budget_snapshot_anchor_set_digest,
     BudgetAnchorAuthorization, BudgetSnapshotAnchorCommitment,
 };
 use std::num::NonZeroU64;
-
-struct Issuer {
-    publication: Arc<AuthorityPublication>,
-    backend: Arc<Keypair>,
-}
-
-struct Held(Arc<AuthorityPublication>);
-
-impl AuthorityRotationGuard for Held {
-    fn require_current(
-        &self,
-        publication: &AuthorityPublication,
-    ) -> Result<(), AuthorityStoreError> {
-        if !std::ptr::eq(self.0.as_ref(), publication) {
-            return Err(AuthorityStoreError::Fence(
-                "different test installation".into(),
-            ));
-        }
-        Ok(())
-    }
-}
-
-impl AuthorityHeadSource for Issuer {
-    fn observe_head(&self) -> Result<AuthorityHeadLease, AuthorityStoreError> {
-        self.publication
-            .acquire(Box::new(Held(Arc::clone(&self.publication))))
-    }
-}
-
-impl AuthoritySignerSource for Issuer {
-    fn acquire(&self, head: &AuthorityHeadLease) -> Result<RoleSigner, AuthorityStoreError> {
-        if head.publication_id() != self.publication.publication_id()
-            || head.generation() != self.publication.generation()
-            || head.election() != self.publication.election()
-            || head.issuer().as_bytes() != self.backend.public_key().as_bytes()
-        {
-            return Err(AuthorityStoreError::Fence("different test issuer".into()));
-        }
-        Ok(RoleSigner::new(
-            AuthorityRole::Capability,
-            self.backend.clone(),
-        ))
-    }
-}
 
 #[derive(Clone)]
 struct Approval {
@@ -124,14 +76,14 @@ impl BudgetAnchorSource for Anchors {
 }
 
 fn kernel(issuer: Arc<Keypair>, clock: FixedClock) -> (ChioKernel, Arc<KernelAuthorities>) {
-    let role = |role| RoleSigner::new(role, Arc::new(Keypair::generate()));
+    let role = crate::test_keys::role_signer;
     let slots = Arc::new(
         KernelAuthorities::new(
             KernelAuthoritiesSpec {
-                receipt: role(AuthorityRole::Receipt),
-                dispatch: role(AuthorityRole::Dispatch),
+                receipt: role(0xd1, AuthorityRole::Receipt),
+                dispatch: role(0xd2, AuthorityRole::Dispatch),
                 capability: RoleSigner::new(AuthorityRole::Capability, issuer),
-                checkpoint: Some(role(AuthorityRole::Checkpoint)),
+                checkpoint: Some(role(0xd3, AuthorityRole::Checkpoint)),
                 finding_pool: None,
                 exempt_dsse: None,
             },
@@ -228,9 +180,9 @@ pub(super) fn install(
         .test_unwrap()
         .as_secs();
     let clock = FixedClock::new(at);
-    let backend = Arc::new(Keypair::generate());
+    let backend = Arc::new(crate::test_keys::keypair(0xd4));
     let issuer = backend.public_key();
-    let leader = Arc::new(Keypair::generate());
+    let leader = Arc::new(crate::test_keys::keypair(0xd5));
     for state in [&*source, &*target] {
         for peer in state.config.access.peers().iter() {
             assert_ne!(issuer.id(), peer.public_key.id());
@@ -257,17 +209,13 @@ pub(super) fn install(
         term,
         clock,
     );
-    let anchor = AuthorityReplicationAnchor::new("budget-anchor-test".into(), history)?;
-    let pins =
-        DisjointRoleKeys::from_pins([(AuthorityRole::Capability, issuer.clone())]).test_unwrap();
-    let enrollment = AuthorityEnrollment::new(anchor, pins)?;
+    let (enrollment, publication) = single_key_enrollment("budget-anchor-test", &issuer, at)?;
     let observer = Arc::new(enrollment.observer());
-    let publication = AuthorityPublication::new(&enrollment, issuer.id(), NonZeroU64::MIN)?
-        .elected("https://node-a".into(), term)?;
-    let owner = Arc::new(Issuer {
-        publication: Arc::new(publication),
-        backend: Arc::clone(&backend),
-    });
+    let owner = TestAuthorityHead::new(
+        publication.elected("https://node-a".into(), term)?,
+        Some(Arc::clone(&backend)),
+        false,
+    );
     let enrollment = Arc::new(enrollment.with_local_head(owner.clone()));
     let (kernel, slots) = kernel(backend, clock);
     let path = source.config.authority_db_path.clone().test_unwrap();

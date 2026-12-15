@@ -2,417 +2,221 @@ use chio_security_types::clock::Clock;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use chio_core::capability::{
-    runtime_attestation::RuntimeAttestationEvidence, scope::ChioScope, token::CapabilityToken,
-};
-use chio_core::crypto::{KeyId, PublicKey};
-use chio_kernel::receipt_store::{ReceiptTrustError, ReceiptTrustSource, TrustedKernelKeys};
-use chio_kernel::{
-    ensure_capability_issuance_supported, validate_issued_capability_response, CapabilityAuthority,
-    KernelError,
-};
+use chio_core::capability::scope::ChioScope;
+use chio_core::crypto::PublicKey;
+use chio_kernel::receipt_store::ReceiptTrustSource;
+use chio_kernel::{ChioKernel, KernelError};
 use chio_store_sqlite::SqliteReceiptStore;
 
 use crate::policy::{ReputationIssuancePolicy, RuntimeAssuranceIssuancePolicy};
+use crate::CliError;
 
-use super::attestation::verify_runtime_attestation_for_issuance;
-use super::reputation::{enforce_reputation_policy, trust_error, ReputationInspectionContext};
-use super::scope::enforce_runtime_assurance_policy;
-use super::selection::{CapabilityIssuanceSource, IssuanceBatch};
+use super::reputation::{
+    enforce_reputation_policy, trust_error, GatedIssuance, ReputationInspectionContext,
+};
+use super::scope::{enforce_runtime_assurance_credential, enforce_runtime_assurance_policy};
 
-/// An issuing host must provide its independent Receipt enrollment whenever
-/// it consults reputation or records lineage. A host doing neither can omit it.
-pub fn wrap_capability_authority(
-    source: Arc<CapabilityIssuanceSource>,
+/// Install the reputation and runtime-assurance issuance gates on `kernel`.
+/// The kernel's Capability role signer stays the only issuer. With neither
+/// policy configured nothing is installed. A configured reputation policy
+/// needs the receipt database and its independent Receipt enrollment.
+pub fn configure_capability_issuance_policy(
+    kernel: &mut ChioKernel,
     issuance_policy: Option<ReputationIssuancePolicy>,
     runtime_assurance_policy: Option<RuntimeAssuranceIssuancePolicy>,
     receipt_db_path: Option<&Path>,
     receipt_trust: Option<&ReceiptTrustSource>,
     budget_db_path: Option<&Path>,
-) -> Box<dyn CapabilityAuthority> {
-    let clock = source.clock();
-    wrap_capability_authority_with_clock(
-        source,
+) -> Result<(), CliError> {
+    if let Some(policy) = capability_issuance_policy(
+        kernel.authority_clock(),
         issuance_policy,
         runtime_assurance_policy,
         receipt_db_path,
         receipt_trust,
         budget_db_path,
-        clock,
-    )
+    )? {
+        kernel.set_capability_issuance_policy(policy);
+    }
+    Ok(())
 }
 
-/// Wrap a service authority without introducing another time owner.
-pub fn wrap_capability_authority_with_clock(
-    source: Arc<CapabilityIssuanceSource>,
+/// The one issuance policy for every Capability issuer: the kernel's gate
+/// and the trust service's authority host both consult this, built once
+/// from configuration. `None` when no policy is configured.
+pub(crate) fn capability_issuance_policy(
+    clock: Arc<dyn Clock>,
     issuance_policy: Option<ReputationIssuancePolicy>,
     runtime_assurance_policy: Option<RuntimeAssuranceIssuancePolicy>,
     receipt_db_path: Option<&Path>,
     receipt_trust: Option<&ReceiptTrustSource>,
     budget_db_path: Option<&Path>,
-    clock: Arc<dyn Clock>,
-) -> Box<dyn CapabilityAuthority> {
-    wrap_capability_authority_with_history(
-        source,
+) -> Result<Option<Arc<dyn chio_kernel::CapabilityIssuancePolicy>>, CliError> {
+    Ok(CapabilityIssuanceGate::new(
+        clock,
         issuance_policy,
         runtime_assurance_policy,
-        IssuanceHistory::from_path(receipt_db_path, receipt_trust, true),
+        receipt_db_path,
+        receipt_trust,
         budget_db_path,
-        clock,
-    )
+    )?
+    .map(|gate| {
+        let gate: Arc<dyn chio_kernel::CapabilityIssuancePolicy> = Arc::new(gate);
+        gate
+    }))
 }
 
-pub(crate) fn wrap_capability_authority_with_deferred_lineage(
-    source: Arc<CapabilityIssuanceSource>,
-    issuance_policy: Option<ReputationIssuancePolicy>,
-    runtime_assurance_policy: Option<RuntimeAssuranceIssuancePolicy>,
-    receipt_db_path: Option<&Path>,
-    receipt_trust: Option<&ReceiptTrustSource>,
-    budget_db_path: Option<&Path>,
-) -> Box<dyn CapabilityAuthority> {
-    let clock = source.clock();
-    wrap_capability_authority_with_history(
-        source,
-        issuance_policy,
-        runtime_assurance_policy,
-        IssuanceHistory::from_path(receipt_db_path, receipt_trust, false),
-        budget_db_path,
-        clock,
-    )
-}
-
-fn wrap_capability_authority_with_history(
-    source: Arc<CapabilityIssuanceSource>,
-    issuance_policy: Option<ReputationIssuancePolicy>,
-    runtime_assurance_policy: Option<RuntimeAssuranceIssuancePolicy>,
-    history: IssuanceHistory,
-    budget_db_path: Option<&Path>,
-    clock: Arc<dyn Clock>,
-) -> Box<dyn CapabilityAuthority> {
-    Box::new(PolicyBackedCapabilityAuthority {
-        clock,
-        source,
-        issuance_policy,
-        runtime_assurance_policy,
-        history,
-        budget_db_path: budget_db_path.map(Path::to_path_buf),
-    })
-}
-
-/// Wrap a service authority over the service's own long-lived receipt store,
-/// so issuance never opens another store or starts another writer. Issuance
-/// reads time from that store's clock rather than adding another owner.
-pub(crate) fn wrap_capability_authority_with_receipt_store(
-    source: Arc<CapabilityIssuanceSource>,
-    issuance_policy: Option<ReputationIssuancePolicy>,
-    runtime_assurance_policy: Option<RuntimeAssuranceIssuancePolicy>,
-    receipt_store: Arc<SqliteReceiptStore>,
-    receipt_trust: &ReceiptTrustSource,
-    budget_db_path: Option<&Path>,
-    persist_lineage_immediately: bool,
-) -> Box<dyn CapabilityAuthority> {
-    let clock = receipt_store.authority_clock();
-    wrap_capability_authority_with_history(
-        source,
-        issuance_policy,
-        runtime_assurance_policy,
-        IssuanceHistory {
-            trust: Some(receipt_trust.clone()),
-            store: Some(IssuanceReceiptStore::Shared(receipt_store)),
-            persist_immediately: persist_lineage_immediately,
-        },
-        budget_db_path,
-        clock,
-    )
-}
-
-/// Keep the store, its independent reader and the lineage mode together.
-struct IssuanceHistory {
-    trust: Option<ReceiptTrustSource>,
-    store: Option<IssuanceReceiptStore>,
-    persist_immediately: bool,
-}
-
-impl IssuanceHistory {
-    fn from_path(
-        path: Option<&Path>,
-        trust: Option<&ReceiptTrustSource>,
-        persist_immediately: bool,
-    ) -> Self {
-        Self {
-            trust: trust.cloned(),
-            store: path.map(|path| IssuanceReceiptStore::Path(path.to_path_buf())),
-            persist_immediately,
-        }
-    }
-}
-
-/// The receipt history an issuing authority reads and records lineage into.
-enum IssuanceReceiptStore {
-    /// A database path opened for each use by a standalone host.
-    Path(PathBuf),
-    /// A store owned by a long-lived service.
-    Shared(Arc<SqliteReceiptStore>),
-}
-
-/// One publication per issuance, including any lazy store open. A replacement
-/// with the same keys still invalidates the earlier reputation decision.
-struct SelectedReceipts<'a> {
-    source: &'a ReceiptTrustSource,
-    selected: Arc<TrustedKernelKeys>,
-    store: Option<Arc<SqliteReceiptStore>>,
-}
-
-impl SelectedReceipts<'_> {
-    fn require_current(&self) -> Result<(), KernelError> {
-        self.source
-            .require_current(&self.selected)
-            .map_err(trust_error)?;
-        if let Some(store) = &self.store {
-            store
-                .require_current_receipt_trust(&self.selected)
-                .map_err(|error| KernelError::CapabilityIssuanceFailed(error.to_string()))?;
-        }
-        Ok(())
-    }
-}
-
-struct PolicyBackedCapabilityAuthority {
-    clock: Arc<dyn Clock>,
-    source: Arc<CapabilityIssuanceSource>,
-    issuance_policy: Option<ReputationIssuancePolicy>,
-    runtime_assurance_policy: Option<RuntimeAssuranceIssuancePolicy>,
-    history: IssuanceHistory,
+/// The receipt history a reputation policy reads, under its own enrollment.
+struct ReputationGate {
+    policy: ReputationIssuancePolicy,
+    receipt_db_path: PathBuf,
+    receipt_trust: ReceiptTrustSource,
     budget_db_path: Option<PathBuf>,
 }
 
-impl CapabilityAuthority for PolicyBackedCapabilityAuthority {
-    fn authority_key_id(&self) -> Result<KeyId, KernelError> {
-        Ok(self.select_authority()?.issuer.id())
-    }
+/// Fail-closed issuance gate consulted by the kernel before it signs.
+pub(crate) struct CapabilityIssuanceGate {
+    clock: Arc<dyn Clock>,
+    reputation: Option<ReputationGate>,
+    runtime_assurance_policy: Option<RuntimeAssuranceIssuancePolicy>,
+}
 
-    fn trusted_key_ids(&self) -> Vec<KeyId> {
-        let Ok(selected) = self.select_authority() else {
-            return Vec::new();
+impl CapabilityIssuanceGate {
+    pub(crate) fn new(
+        clock: Arc<dyn Clock>,
+        issuance_policy: Option<ReputationIssuancePolicy>,
+        runtime_assurance_policy: Option<RuntimeAssuranceIssuancePolicy>,
+        receipt_db_path: Option<&Path>,
+        receipt_trust: Option<&ReceiptTrustSource>,
+        budget_db_path: Option<&Path>,
+    ) -> Result<Option<Self>, CliError> {
+        let reputation = match issuance_policy {
+            None => None,
+            Some(policy) => {
+                let (Some(receipt_db_path), Some(receipt_trust)) = (receipt_db_path, receipt_trust)
+                else {
+                    return Err(CliError::cli_other_error(
+                        "a reputation issuance policy requires the receipt database and its Receipt enrollment",
+                    ));
+                };
+                Some(ReputationGate {
+                    policy,
+                    receipt_db_path: receipt_db_path.to_path_buf(),
+                    receipt_trust: receipt_trust.clone(),
+                    budget_db_path: budget_db_path.map(Path::to_path_buf),
+                })
+            }
         };
-        // Metadata only. A signer's advertised list cannot extend the
-        // independently installed set or select a response verification key.
-        let mut ids = selected.authority.trusted_key_ids();
-        ids.retain(|id| selected.snapshot.current_capability_issuer(id).is_some());
-        if self.require_current(&selected).is_err() {
-            return Vec::new();
+        if reputation.is_none() && runtime_assurance_policy.is_none() {
+            return Ok(None);
         }
-        ids
+        Ok(Some(Self {
+            clock,
+            reputation,
+            runtime_assurance_policy,
+        }))
     }
 
-    fn check_issuer_lifecycle(
+    /// Deny unless every configured policy admits `subject`, `scope` and
+    /// `ttl_seconds`. A policy that cannot be evaluated denies.
+    pub(crate) fn authorize(
         &self,
-        issuer: &PublicKey,
-        issued_at: u64,
-        now: u64,
+        subject: &PublicKey,
+        scope: &ChioScope,
+        ttl_seconds: u64,
     ) -> Result<(), KernelError> {
-        let selected = self.select_authority()?;
-        let pinned = selected
-            .snapshot
-            .current_capability_issuer(&issuer.id())
-            .filter(|key| key.as_bytes() == issuer.as_bytes())
-            .ok_or(KernelError::UntrustedIssuer)?;
-        selected
-            .authority
-            .check_issuer_lifecycle(&pinned, issued_at, now)?;
-        self.require_current(&selected)
+        if let Some(gate) = &self.reputation {
+            self.authorize_reputation(
+                gate,
+                subject,
+                GatedIssuance::Capability { scope, ttl_seconds },
+            )?;
+        }
+        if let Some(policy) = &self.runtime_assurance_policy {
+            // The kernel issues without attestation evidence, so the request
+            // must fit the ceiling of the tier that admits unattested runtimes.
+            enforce_runtime_assurance_policy(scope, ttl_seconds, policy, None)?;
+        }
+        Ok(())
     }
 
-    fn issue_capability(
+    /// Deny unless every configured policy admits a reputation credential for
+    /// `subject` valid for `validity_seconds`. The credential grants no scope:
+    /// each gate resolves the subject's tier and holds the validity to that
+    /// tier's lifetime ceiling. A policy that cannot be evaluated denies.
+    pub(crate) fn authorize_reputation_credential(
         &self,
         subject: &PublicKey,
-        scope: ChioScope,
-        ttl_seconds: u64,
-    ) -> Result<CapabilityToken, KernelError> {
-        self.issue_capability_with_attestation(subject, scope, ttl_seconds, None)
+        validity_seconds: u64,
+    ) -> Result<(), KernelError> {
+        if let Some(gate) = &self.reputation {
+            self.authorize_reputation(
+                gate,
+                subject,
+                GatedIssuance::Credential { validity_seconds },
+            )?;
+        }
+        if let Some(policy) = &self.runtime_assurance_policy {
+            enforce_runtime_assurance_credential(validity_seconds, policy)?;
+        }
+        Ok(())
     }
 
-    fn issue_aggregate_family_root(
+    fn authorize_reputation(
         &self,
+        gate: &ReputationGate,
         subject: &PublicKey,
-        scope: ChioScope,
-        ttl_seconds: u64,
-        max_invocations: u32,
-    ) -> Result<CapabilityToken, KernelError> {
-        self.issue(subject, scope, ttl_seconds, None, Some(max_invocations))
-    }
-
-    fn issue_capability_with_attestation(
-        &self,
-        subject: &PublicKey,
-        scope: ChioScope,
-        ttl_seconds: u64,
-        runtime_attestation: Option<RuntimeAttestationEvidence>,
-    ) -> Result<CapabilityToken, KernelError> {
-        self.issue(subject, scope, ttl_seconds, runtime_attestation, None)
+        request: GatedIssuance<'_>,
+    ) -> Result<(), KernelError> {
+        let read_context = chio_kernel::ReceiptReadContext::local_operator_admin_all();
+        let context = ReputationInspectionContext::new(
+            self.clock.clone(),
+            &gate.receipt_trust,
+            &read_context,
+            Some(&gate.policy),
+        )?;
+        let selected = Arc::clone(context.selected());
+        gate.receipt_trust
+            .require_current(&selected)
+            .map_err(trust_error)?;
+        let store = SqliteReceiptStore::open_with_clock(
+            &gate.receipt_db_path,
+            self.clock.clone(),
+            gate.receipt_trust.clone(),
+        )
+        .map_err(|error| KernelError::CapabilityIssuanceFailed(error.to_string()))?;
+        store
+            .require_current_receipt_trust(&selected)
+            .map_err(|error| KernelError::CapabilityIssuanceFailed(error.to_string()))?;
+        enforce_reputation_policy(
+            subject,
+            request,
+            &gate.policy,
+            Some(&store),
+            gate.budget_db_path.as_deref(),
+            context,
+        )?;
+        gate.receipt_trust
+            .require_current(&selected)
+            .map_err(trust_error)
     }
 }
 
-impl PolicyBackedCapabilityAuthority {
-    fn select_authority(&self) -> Result<IssuanceBatch, KernelError> {
-        self.source.select()
-    }
-
-    fn require_current(&self, selected: &IssuanceBatch) -> Result<(), KernelError> {
-        self.source.require_current(selected)
-    }
-
-    fn receipt_trust(&self) -> Result<&ReceiptTrustSource, KernelError> {
-        self.history
-            .trust
-            .as_ref()
-            .ok_or_else(|| trust_error(ReceiptTrustError::TrustedKernelSetEmpty))
-    }
-
-    fn select_receipts<'a>(
-        &self,
-        source: &'a ReceiptTrustSource,
-        selected: Arc<TrustedKernelKeys>,
-    ) -> Result<SelectedReceipts<'a>, KernelError> {
-        source.require_current(&selected).map_err(trust_error)?;
-        let store = match &self.history.store {
-            Some(IssuanceReceiptStore::Path(path)) => Some(
-                SqliteReceiptStore::open_with_clock(path, self.clock.clone(), source.clone())
-                    .map(Arc::new)
-                    .map_err(|error| KernelError::CapabilityIssuanceFailed(error.to_string()))?,
-            ),
-            Some(IssuanceReceiptStore::Shared(store)) => Some(Arc::clone(store)),
-            None => None,
-        };
-        let receipts = SelectedReceipts {
-            source,
-            selected,
-            store,
-        };
-        receipts.require_current()?;
-        Ok(receipts)
-    }
-
-    fn issue(
+impl chio_kernel::CapabilityIssuancePolicy for CapabilityIssuanceGate {
+    fn authorize(
         &self,
         subject: &PublicKey,
-        scope: ChioScope,
+        scope: &ChioScope,
         ttl_seconds: u64,
-        runtime_attestation: Option<RuntimeAttestationEvidence>,
-        aggregate_family_limit: Option<u32>,
-    ) -> Result<CapabilityToken, KernelError> {
-        let selected = self.select_authority()?;
-        if selected.authority.workload_binding().is_some() {
-            return Err(KernelError::CapabilityIssuanceDenied(
-                "workload-bound capability issuance requires a security context".into(),
-            ));
-        }
-        let now = self.clock.unix_millis()?.as_secs();
-        let mut scope = scope;
-        let verified_runtime_attestation = verify_runtime_attestation_for_issuance(
-            runtime_attestation.as_ref(),
-            self.runtime_assurance_policy.as_ref(),
-            now,
-        )?;
+    ) -> Result<(), KernelError> {
+        CapabilityIssuanceGate::authorize(self, subject, scope, ttl_seconds)
+    }
 
-        let receipts = if let Some(policy) = &self.issuance_policy {
-            let receipt_trust = self.receipt_trust()?;
-            let read_context = chio_kernel::ReceiptReadContext::local_operator_admin_all();
-            let context = ReputationInspectionContext::new(
-                self.clock.clone(),
-                receipt_trust,
-                &read_context,
-                Some(policy),
-            )?;
-            let receipts = self.select_receipts(receipt_trust, Arc::clone(context.selected()))?;
-            enforce_reputation_policy(
-                subject,
-                &scope,
-                ttl_seconds,
-                policy,
-                receipts.store.as_deref(),
-                self.budget_db_path.as_deref(),
-                context,
-            )?;
-            Some(receipts)
-        } else {
-            None
-        };
-
-        if let Some(policy) = &self.runtime_assurance_policy {
-            scope = enforce_runtime_assurance_policy(
-                &scope,
-                ttl_seconds,
-                policy,
-                verified_runtime_attestation.as_ref(),
-            )?;
-        }
-
-        ensure_capability_issuance_supported(&scope)?;
-
-        // Lineage-only callers still need live enrollment. Delay opening the
-        // store until all non-reputation policy checks have accepted the request.
-        let receipts = match receipts {
-            None if self.history.persist_immediately && self.history.store.is_some() => {
-                let source = self.receipt_trust()?;
-                Some(self.select_receipts(source, source.snapshot().map_err(trust_error)?)?)
-            }
-            other => other,
-        };
-        let issuance_scope = scope.clone();
-        if let Some(receipts) = &receipts {
-            receipts.require_current()?;
-        }
-        self.require_current(&selected)?;
-        let capability = match aggregate_family_limit {
-            Some(limit) => selected.authority.issue_aggregate_family_root(
-                subject,
-                issuance_scope,
-                ttl_seconds,
-                limit,
-            )?,
-            None => selected
-                .authority
-                .issue_capability(subject, issuance_scope, ttl_seconds)?,
-        };
-        let now = self.clock.unix_millis()?;
-        match aggregate_family_limit {
-            Some(limit) => chio_kernel::authority::validate_issued_aggregate_family_root_response(
-                &capability,
-                subject,
-                &scope,
-                ttl_seconds,
-                &selected.issuer,
-                limit,
-                now,
-            )?,
-            None => validate_issued_capability_response(
-                &capability,
-                subject,
-                &scope,
-                ttl_seconds,
-                &selected.issuer,
-                now,
-            )?,
-        }
-        selected.authority.check_issuer_lifecycle(
-            &selected.issuer,
-            capability.issued_at,
-            now.as_secs(),
-        )?;
-
-        if let Some(receipts) = receipts {
-            receipts.require_current()?;
-            if let (true, Some(store)) = (self.history.persist_immediately, &receipts.store) {
-                self.require_current(&selected)?;
-                store
-                    .record_capability_snapshot(&capability, None)
-                    .map_err(|error| KernelError::CapabilityIssuanceFailed(error.to_string()))?;
-                receipts.require_current()?;
-            }
-        }
-
-        self.require_current(&selected)?;
-        Ok(capability)
+    fn authorize_reputation_credential(
+        &self,
+        subject: &PublicKey,
+        validity_seconds: u64,
+    ) -> Result<(), KernelError> {
+        CapabilityIssuanceGate::authorize_reputation_credential(self, subject, validity_seconds)
     }
 }

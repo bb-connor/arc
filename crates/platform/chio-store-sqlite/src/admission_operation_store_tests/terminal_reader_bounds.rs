@@ -5,15 +5,22 @@ const RECORD_BYTES: usize = 1024 * 1024;
 
 fn committed_fixture(
     label: &str,
-) -> Result<(Fixture, AdmissionOperationV1, AdmissionTerminalProjection), Box<dyn std::error::Error>>
-{
+) -> Result<
+    (
+        Fixture,
+        Arc<AnchoredOriginals>,
+        AdmissionOperationV1,
+        AdmissionTerminalProjection,
+    ),
+    Box<dyn std::error::Error>,
+> {
     let (fixture, originals) = anchored_fixture()?;
     let at = now_ms();
     let operation = originals.finalizing_operation(&fixture, label, "rc2-capability", at)?;
     let projection =
         originals.unknown_projection(&fixture, &operation, "rc2-incident", 'b', at + 20)?;
     fixture.store.commit_terminal_projection(&projection)?;
-    Ok((fixture, operation, projection))
+    Ok((fixture, originals, operation, projection))
 }
 
 fn insert_oversized_receipt(
@@ -49,7 +56,7 @@ fn assert_bounds(error: impl std::fmt::Display) {
 #[test]
 fn rc2_terminal_receipt_point_refuses_native_byte_bound_before_authority_decode(
 ) -> AnchoredTestResult {
-    let (fixture, operation, _) = committed_fixture("rc2-point")?;
+    let (fixture, _, operation, _) = committed_fixture("rc2-point")?;
     assert!(fixture
         .store
         .load_chio_receipt("rc2-large-receipt")?
@@ -67,7 +74,7 @@ fn rc2_terminal_receipt_point_refuses_native_byte_bound_before_authority_decode(
 #[test]
 fn rc2_terminal_receipt_page_refuses_native_byte_bound_without_partial_output() -> AnchoredTestResult
 {
-    let (fixture, operation, _) = committed_fixture("rc2-page")?;
+    let (fixture, _, operation, _) = committed_fixture("rc2-page")?;
     assert_eq!(
         fixture.store.list_terminal_receipts_after(None, 1)?.len(),
         1
@@ -84,7 +91,7 @@ fn rc2_terminal_receipt_page_refuses_native_byte_bound_without_partial_output() 
 
 #[test]
 fn rc2_terminal_sealed_reopen_refuses_native_byte_bound_before_json_decode() -> AnchoredTestResult {
-    let (fixture, operation, _) = committed_fixture("rc2-reopen")?;
+    let (fixture, _, operation, _) = committed_fixture("rc2-reopen")?;
     let connection = Connection::open(&fixture.database)?;
     let immutable_trigger: String = connection.query_row(
         "SELECT sql FROM sqlite_master WHERE type = 'trigger'
@@ -127,7 +134,7 @@ fn rc2_terminal_sealed_reopen_refuses_native_byte_bound_before_json_decode() -> 
 
 #[test]
 fn rc2_terminal_healthy_sealed_replay_and_empty_paging_remain_supported() -> AnchoredTestResult {
-    let (fixture, operation, projection) = committed_fixture("rc2-healthy")?;
+    let (fixture, originals, operation, projection) = committed_fixture("rc2-healthy")?;
     let first = fixture.store.commit_terminal_projection(&projection)?;
     assert_eq!(
         fixture
@@ -149,7 +156,12 @@ fn rc2_terminal_healthy_sealed_replay_and_empty_paging_remain_supported() -> Anc
     } = fixture;
     drop(store);
     drop(authority);
-    let reopened = crate::test_authority::open_serving(&database, &lock_root)?;
+    let reopened = SqliteAuthorityStore::open_serving_with_original_authorities(
+        &database,
+        &lock_root,
+        chio_test_support::clock::clock(),
+        originals,
+    )?;
     let store = reopened.admission_operation_store();
     assert_eq!(
         store.load_terminal_replay(&operation.replay_key())?,

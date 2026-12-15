@@ -1,6 +1,6 @@
 use super::*;
 
-pub(super) const RECEIPT_EVIDENCE_SCHEMA: &str = "chio.proof-room.receipt-evidence.v1";
+use super::collect::RECEIPT_EVIDENCE_SCHEMA;
 
 pub(super) fn generate_minimal_receipt_evidence(
     descriptor: &ProofFixtureDescriptor,
@@ -18,7 +18,7 @@ pub(super) fn generate_minimal_receipt_evidence(
     let keypair = Keypair::from_seed(&[53u8; 32]);
     let mut receipt = serde_json::json!({
         "schema": RECEIPT_EVIDENCE_SCHEMA,
-        "kernel_key": keypair.public_key().to_hex(),
+        "kernel_key": keypair.public_key().to_text(),
     });
     for field in [
         "receipt_id",
@@ -50,26 +50,6 @@ pub(super) fn generate_minimal_receipt_evidence(
     write_json_line_file(&graph_path, &graph)
 }
 
-pub(super) fn write_terminal_receipt_evidence(
-    destination: &Path,
-    receipt_id: &str,
-    terminal_status: &str,
-    policy_sha256: &str,
-) -> Result<(), CliError> {
-    let keypair = Keypair::from_seed(&[29u8; 32]);
-    let mut receipt = serde_json::json!({
-        "schema": RECEIPT_EVIDENCE_SCHEMA,
-        "receipt_id": receipt_id,
-        "terminal_status": terminal_status,
-        "policy_digest": policy_sha256,
-        "request_digest": chio_core::sha256_hex(b"{}"),
-        "response_digest": chio_core::sha256_hex(b"{}"),
-        "kernel_key": keypair.public_key().to_hex(),
-    });
-    sign_receipt_evidence(&mut receipt, &keypair)?;
-    write_json_line_file(destination, &receipt)
-}
-
 fn sign_receipt_evidence(
     receipt: &mut serde_json::Value,
     keypair: &Keypair,
@@ -80,6 +60,6 @@ fn sign_receipt_evidence(
                 "proof fixture receipt evidence signing failed: {error}"
             ))
         })?;
-    receipt["signature"] = serde_json::Value::String(signature.to_hex());
+    receipt["signature"] = serde_json::Value::String(signature.to_text());
     Ok(())
 }

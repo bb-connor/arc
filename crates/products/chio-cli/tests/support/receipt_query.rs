@@ -53,6 +53,7 @@ pub(crate) use chio_core::credit::{
     CREDIT_LOSS_LIFECYCLE_REPORT_SCHEMA,
 };
 pub(crate) use chio_core::crypto::Keypair;
+use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, PublicKey, RoleSigner};
 pub(crate) use chio_core::receipt::evidence::CapabilitySnapshot;
 pub(crate) use chio_core::receipt::{
     body::ChioReceipt, body::ChioReceiptBody, decision::Decision, decision::ToolCallAction,
@@ -65,6 +66,7 @@ pub(crate) use chio_core::receipt::{
     governance::MeteredBillingReceiptMetadata, governance::RuntimeAssuranceReceiptMetadata,
     metadata::ReceiptAttributionMetadata,
 };
+use chio_kernel::receipt_store::{ReceiptTrustSource, TrustedKernelKeys};
 pub(crate) use chio_kernel::{
     build_checkpoint, AuthorizationContextReport, BudgetStore, BudgetUsageRecord,
     CreditBacktestReport, CreditBondListReport, CreditBondReport,
@@ -83,8 +85,10 @@ pub(crate) use chio_kernel::{
 };
 pub(crate) use chio_store_sqlite::{SqliteBudgetStore, SqliteReceiptStore};
 pub(crate) use chio_test_support::loopback::{reserve_listen_addr, skip_when_loopback_bind_denied};
+use chio_test_support::prelude::TestResultOk;
 pub(crate) use reqwest::blocking::Client;
 pub(crate) use rusqlite::Connection;
+use std::sync::Arc;
 
 mod environment;
 pub(crate) use environment::{build_test_client, unique_dir, workspace_root};
@@ -98,6 +102,68 @@ pub(crate) const TEST_KERNEL_SEED_HEX: &str =
 
 pub(crate) fn test_kernel_keypair() -> Keypair {
     Keypair::from_seed_hex(TEST_KERNEL_SEED_HEX).expect("test kernel keypair")
+}
+
+/// Seed of the test capability authority: it issues test capabilities and
+/// signs the capability-role exports (loss lifecycles) the tests record.
+pub(crate) const TEST_CAPABILITY_AUTHORITY_SEED: [u8; 32] = [0x22; 32];
+
+pub(crate) fn test_capability_authority_keypair() -> Keypair {
+    Keypair::from_seed(&TEST_CAPABILITY_AUTHORITY_SEED)
+}
+
+/// Seed of the test checkpoint signer, a key distinct from the test kernel's
+/// Receipt key: a checkpoint signature never carries receipt authority.
+pub(crate) const TEST_CHECKPOINT_SEED: [u8; 32] = [0x33; 32];
+
+pub(crate) fn test_checkpoint_keypair() -> Keypair {
+    Keypair::from_seed(&TEST_CHECKPOINT_SEED)
+}
+
+/// `keypair` as a signer for `role`.
+pub(crate) fn role_signer(role: AuthorityRole, keypair: &Keypair) -> RoleSigner {
+    RoleSigner::new(role, Arc::new(keypair.clone()))
+}
+
+/// The role enrollment of a test receipt store: the test kernel signs
+/// receipts, the test checkpoint key signs checkpoints, and the test
+/// capability authority plus `capability_issuers` issue capabilities and sign
+/// capability-role exports.
+pub(crate) fn test_store_role_keys(capability_issuers: &[PublicKey]) -> Arc<DisjointRoleKeys> {
+    let mut pins = vec![
+        (AuthorityRole::Receipt, test_kernel_keypair().public_key()),
+        (
+            AuthorityRole::Checkpoint,
+            test_checkpoint_keypair().public_key(),
+        ),
+        (
+            AuthorityRole::Capability,
+            test_capability_authority_keypair().public_key(),
+        ),
+    ];
+    for issuer in capability_issuers {
+        let pin = (AuthorityRole::Capability, issuer.clone());
+        if !pins.contains(&pin) {
+            pins.push(pin);
+        }
+    }
+    Arc::new(DisjointRoleKeys::from_pins(pins).test_expect("test store role enrollment"))
+}
+
+/// A receipt store that trusts receipts signed by the test kernel,
+/// checkpoints signed by the test checkpoint key, and capabilities and
+/// exports signed by the enrolled capability issuers.
+pub(crate) fn open_test_receipt_store(
+    path: &Path,
+    capability_issuers: &[PublicKey],
+) -> SqliteReceiptStore {
+    let roles = test_store_role_keys(capability_issuers);
+    let trusted = TrustedKernelKeys::new([test_kernel_keypair().public_key()], &roles)
+        .test_expect("test kernel receipt trust");
+    SqliteReceiptStore::open(path, ReceiptTrustSource::fixed(trusted))
+        .test_expect("open test receipt store")
+        .with_checkpoint_signer_keys(roles.clone())
+        .with_export_signer_keys(roles)
 }
 
 pub(crate) fn unix_now_secs() -> u64 {
@@ -495,7 +561,7 @@ pub(crate) fn record_test_credit_loss_event_with_kind(
     finding_code: CreditLossLifecycleReasonCode,
     finding_description: &str,
 ) -> SignedCreditLossLifecycle {
-    let keypair = Keypair::generate();
+    let keypair = test_capability_authority_keypair();
     let issued_at = unix_now_secs();
     let currency = bond
         .body
@@ -601,9 +667,12 @@ pub(crate) fn record_test_credit_loss_event_with_kind(
         description: None,
         report,
     };
-    let event =
-        SignedCreditLossLifecycle::sign(artifact, &keypair).expect("sign test loss lifecycle");
-    let store = SqliteReceiptStore::open(receipt_db_path).expect("open store for loss event");
+    let event = SignedCreditLossLifecycle::sign(
+        artifact,
+        &role_signer(AuthorityRole::Capability, &keypair),
+    )
+    .expect("sign test loss lifecycle");
+    let store = open_test_receipt_store(receipt_db_path, &[]);
     store
         .record_credit_loss_lifecycle(&event)
         .expect("record test loss lifecycle");
@@ -622,8 +691,8 @@ pub(crate) fn record_test_capability_snapshot(
     let token = CapabilityToken::sign(
         CapabilityTokenBody {
             id: capability_id.to_string(),
-            issuer: issuer.public_key(),
-            subject: subject.public_key(),
+            issuer: issuer.public_key().id(),
+            subject: subject.public_key().id(),
             scope: ChioScope {
                 grants: vec![ToolGrant {
                     server_id: tool_server.to_string(),
@@ -649,7 +718,7 @@ pub(crate) fn record_test_capability_snapshot(
             delegation_chain: vec![],
             aggregate_invocation_budget: None,
         },
-        issuer,
+        &role_signer(AuthorityRole::Capability, issuer),
     )
     .expect("sign test capability");
     store
@@ -666,7 +735,7 @@ pub(crate) fn make_receipt(
     timestamp: u64,
     cost: Option<u64>,
 ) -> ChioReceipt {
-    let keypair = Keypair::generate();
+    let keypair = test_kernel_keypair();
     let metadata = cost.map(|c| {
         serde_json::json!({
             "financial": {
@@ -702,10 +771,10 @@ pub(crate) fn make_receipt(
             metadata,
             trust_level: chio_core::receipt::kinds::TrustLevel::default(),
             tenant_id: None,
-            kernel_key: keypair.public_key(),
-            bbs_projection_version: None,
+            signer: keypair.public_key().id(),
+            subject: None,
         },
-        &keypair,
+        &role_signer(AuthorityRole::Receipt, &keypair),
     )
     .unwrap()
 }
@@ -725,7 +794,7 @@ pub(crate) fn make_financial_receipt(
     delegation_depth: u32,
 ) -> ChioReceipt {
     make_financial_receipt_signed_by(
-        &Keypair::generate(),
+        &test_kernel_keypair(),
         id,
         capability_id,
         subject_key,
@@ -834,10 +903,10 @@ pub(crate) fn make_financial_receipt_signed_by(
             metadata: Some(metadata),
             trust_level: chio_core::receipt::kinds::TrustLevel::default(),
             tenant_id: None,
-            kernel_key: signing_key.public_key(),
-            bbs_projection_version: None,
+            signer: signing_key.public_key().id(),
+            subject: None,
         },
-        signing_key,
+        &role_signer(AuthorityRole::Receipt, signing_key),
     )
     .unwrap()
 }
@@ -849,7 +918,7 @@ pub(crate) fn make_financial_receipt_with_budget_authority(
     tool_name: &str,
     timestamp: u64,
 ) -> ChioReceipt {
-    let keypair = Keypair::generate();
+    let keypair = test_kernel_keypair();
     let metadata = serde_json::json!({
         "financial": FinancialReceiptMetadata {
             grant_index: 0,
@@ -917,10 +986,10 @@ pub(crate) fn make_financial_receipt_with_budget_authority(
             metadata: Some(metadata),
             trust_level: chio_core::receipt::kinds::TrustLevel::default(),
             tenant_id: None,
-            kernel_key: keypair.public_key(),
-            bbs_projection_version: None,
+            signer: keypair.public_key().id(),
+            subject: None,
         },
-        &keypair,
+        &role_signer(AuthorityRole::Receipt, &keypair),
     )
     .unwrap()
 }
@@ -935,7 +1004,7 @@ pub(crate) fn make_financial_receipt_with_settlement_status(
     settlement_status: SettlementStatus,
     payment_reference: Option<&str>,
 ) -> ChioReceipt {
-    let keypair = Keypair::generate();
+    let keypair = test_kernel_keypair();
     let budget_authority = FinancialBudgetAuthorityReceiptMetadata {
         guarantee_level: "ha_quorum_commit".to_string(),
         authority_profile: "authoritative_hold_event".to_string(),
@@ -1011,10 +1080,10 @@ pub(crate) fn make_financial_receipt_with_settlement_status(
             metadata: Some(metadata),
             trust_level: chio_core::receipt::kinds::TrustLevel::default(),
             tenant_id: None,
-            kernel_key: keypair.public_key(),
-            bbs_projection_version: None,
+            signer: keypair.public_key().id(),
+            subject: None,
         },
-        &keypair,
+        &role_signer(AuthorityRole::Receipt, &keypair),
     )
     .unwrap()
 }
@@ -1101,10 +1170,10 @@ pub(crate) fn make_governed_financial_receipt_signed_by(
             metadata: Some(metadata),
             trust_level: chio_core::receipt::kinds::TrustLevel::default(),
             tenant_id: None,
-            kernel_key: signing_key.public_key(),
-            bbs_projection_version: None,
+            signer: signing_key.public_key().id(),
+            subject: None,
         },
-        signing_key,
+        &role_signer(AuthorityRole::Receipt, signing_key),
     )
     .unwrap()
 }
@@ -1116,7 +1185,7 @@ pub(crate) fn make_governed_receipt(
     tool_name: &str,
     timestamp: u64,
 ) -> ChioReceipt {
-    let keypair = Keypair::generate();
+    let keypair = test_kernel_keypair();
     let metadata = serde_json::json!({
         "financial": FinancialReceiptMetadata {
             grant_index: 0,
@@ -1193,10 +1262,10 @@ pub(crate) fn make_governed_receipt(
             metadata: Some(metadata),
             trust_level: chio_core::receipt::kinds::TrustLevel::default(),
             tenant_id: None,
-            kernel_key: keypair.public_key(),
-            bbs_projection_version: None,
+            signer: keypair.public_key().id(),
+            subject: None,
         },
-        &keypair,
+        &role_signer(AuthorityRole::Receipt, &keypair),
     )
     .unwrap()
 }
@@ -1361,10 +1430,10 @@ pub(crate) fn make_governed_authorization_receipt_with_runtime_profile(
             metadata: Some(metadata),
             trust_level: chio_core::receipt::kinds::TrustLevel::default(),
             tenant_id: None,
-            kernel_key: keypair.public_key(),
-            bbs_projection_version: None,
+            signer: keypair.public_key().id(),
+            subject: None,
         },
-        &keypair,
+        &role_signer(AuthorityRole::Receipt, &keypair),
     )
     .unwrap()
 }
@@ -1487,10 +1556,10 @@ pub(crate) fn make_credit_history_receipt(
             metadata: Some(metadata),
             trust_level: chio_core::receipt::kinds::TrustLevel::default(),
             tenant_id: None,
-            kernel_key: keypair.public_key(),
-            bbs_projection_version: None,
+            signer: keypair.public_key().id(),
+            subject: None,
         },
-        &keypair,
+        &role_signer(AuthorityRole::Receipt, &keypair),
     )
     .unwrap()
 }
@@ -1573,10 +1642,10 @@ pub(crate) fn make_governed_authorization_receipt_without_runtime_assurance(
             metadata: Some(metadata),
             trust_level: chio_core::receipt::kinds::TrustLevel::default(),
             tenant_id: None,
-            kernel_key: keypair.public_key(),
-            bbs_projection_version: None,
+            signer: keypair.public_key().id(),
+            subject: None,
         },
-        &keypair,
+        &role_signer(AuthorityRole::Receipt, &keypair),
     )
     .unwrap()
 }
@@ -1665,10 +1734,10 @@ pub(crate) fn make_underwriting_simulation_receipt(
             metadata: Some(metadata),
             trust_level: chio_core::receipt::kinds::TrustLevel::default(),
             tenant_id: None,
-            kernel_key: keypair.public_key(),
-            bbs_projection_version: None,
+            signer: keypair.public_key().id(),
+            subject: None,
         },
-        &keypair,
+        &role_signer(AuthorityRole::Receipt, &keypair),
     )
     .unwrap()
 }
@@ -1680,7 +1749,7 @@ pub(crate) fn make_governed_x402_receipt(
     tool_name: &str,
     timestamp: u64,
 ) -> ChioReceipt {
-    let keypair = Keypair::generate();
+    let keypair = test_kernel_keypair();
     let metadata = serde_json::json!({
         "financial": FinancialReceiptMetadata {
             grant_index: 0,
@@ -1752,10 +1821,10 @@ pub(crate) fn make_governed_x402_receipt(
             metadata: Some(metadata),
             trust_level: chio_core::receipt::kinds::TrustLevel::default(),
             tenant_id: None,
-            kernel_key: keypair.public_key(),
-            bbs_projection_version: None,
+            signer: keypair.public_key().id(),
+            subject: None,
         },
-        &keypair,
+        &role_signer(AuthorityRole::Receipt, &keypair),
     )
     .unwrap()
 }
@@ -1767,7 +1836,7 @@ pub(crate) fn make_governed_acp_receipt(
     tool_name: &str,
     timestamp: u64,
 ) -> ChioReceipt {
-    let keypair = Keypair::generate();
+    let keypair = test_kernel_keypair();
     let metadata = serde_json::json!({
         "financial": FinancialReceiptMetadata {
             grant_index: 0,
@@ -1844,10 +1913,10 @@ pub(crate) fn make_governed_acp_receipt(
             metadata: Some(metadata),
             trust_level: chio_core::receipt::kinds::TrustLevel::default(),
             tenant_id: None,
-            kernel_key: keypair.public_key(),
-            bbs_projection_version: None,
+            signer: keypair.public_key().id(),
+            subject: None,
         },
-        &keypair,
+        &role_signer(AuthorityRole::Receipt, &keypair),
     )
     .unwrap()
 }
@@ -1873,7 +1942,7 @@ pub(crate) fn setup_with_receipts(prefix: &str) -> TestSetup {
     let budget_db_path = dir.join("budgets.sqlite3");
 
     {
-        let store = SqliteReceiptStore::open(&receipt_db_path).expect("open receipt store");
+        let store = open_test_receipt_store(&receipt_db_path, &[]);
 
         store
             .append_chio_receipt(&make_receipt(

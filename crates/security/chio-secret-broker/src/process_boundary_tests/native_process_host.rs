@@ -156,7 +156,7 @@ fn process_host(governed: bool) -> TestResult {
         .stdin(Stdio::piped())
         .env(START_GATE_ENV, "1")
         .env(CONFIG_ENV, &fixture.config_path)
-        .env(CERT_ENV, &fixture.certificate_path)
+        .env(CERT_ENV, &fixture.root_certificate_path)
         .env(MASTER_FD_ENV, master.as_raw_fd().to_string())
         .env(SIGNING_FD_ENV, signing.as_raw_fd().to_string());
     inherit_seed_descriptors_in_child(&mut command, [master.as_raw_fd(), signing.as_raw_fd()]);
@@ -297,12 +297,7 @@ fn process_host(governed: bool) -> TestResult {
     );
     execute.capability.body.parent_capability_id = parent.id.clone();
     execute.capability.body.subject = parent.subject.clone();
-    execute.capability.body.proof.caller_public_key = parent.subject.clone();
-    execute.capability = issue_capability(
-        execute.capability.body,
-        &Ed25519Backend::new(issuer.clone()),
-        true,
-    )?;
+    execute.capability = issue_capability(execute.capability.body, &issuer.clone(), true)?;
     let capability_file = root.join("broker-capability.json");
     let provider_request = root.join("provider-request.json");
     let prepared = root.join("prepared.json");
@@ -341,8 +336,7 @@ fn process_host(governed: bool) -> TestResult {
     private_capability.broker_quota_key_id.push_str("-private");
     private_capability.constraints.maximum_body_bytes = private_request.body.len() as u64;
     private_capability.constraints.required_body_sha256 = body_digest(&private_request.body);
-    let private_capability =
-        issue_capability(private_capability, &Ed25519Backend::new(issuer), true)?;
+    let private_capability = issue_capability(private_capability, &issuer, true)?;
     write_private(
         &capability_file,
         &canonical_json_bytes(&private_capability)?,
@@ -575,7 +569,7 @@ fn process_host(governed: bool) -> TestResult {
         "verify-call",
         "--artifact",
         path(&artifact),
-        "--trusted-kernel-pubkey",
+        "--trusted-receipt-key",
         path(&kernel_key),
         "--runtime-id",
         descriptor["runtime_id"].as_str().ok_or("runtime")?,

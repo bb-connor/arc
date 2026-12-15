@@ -1,78 +1,25 @@
 use chio_test_support::prelude::*;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+
+#[path = "support/fixture_trust_pins.rs"]
+mod fixture_trust_pins;
+use fixture_trust_pins::{public_settlement_key_env, seed_keys};
 
 const PROOF_ROOM_DSSE_PAYLOAD_TYPE: &str = "application/vnd.chio.proof-room.bundle.v1+json";
-const TEST_SIGNATURE_SEED: [u8; 32] = [7; 32];
-const STANDARD_WEBHOOKS_VERIFIER_SECRET: &str =
-    "chio-agent-web-standard-webhooks-fixture-secret-v1";
-const STANDARD_WEBHOOKS_FIXTURE_TIMESTAMP: u64 = 1_770_508_800;
-const AGENT_WEB_FIXTURE_TRUSTED_KERNEL_KEYS: &str = concat!(
-    "43046bfe4092b3e94994eada15dcc20d8aaa07b658fd3954eb8e0efb8bdca5de,",
-    "4508a07aa941707f3eb2db94c8897a80b2c1197476b6de213ac273df7d86c4ff,",
-    "bed7d2ab668da3efad613998f06f7abf7875f3a6b7677a9f3ce947d77d7760a6,",
-    "204040e364c10f2bec9c1fe500a1cd4c247c89d650a01ed7e82caba867877c21,",
-    "fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565"
-);
-const AGENT_WEB_FIXTURE_TRUSTED_SIDECAR_KEYS: &str =
-    "d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737";
-const SWARM_FIXTURE_TRUSTED_WITNESS_KEYS: &str =
-    "43046bfe4092b3e94994eada15dcc20d8aaa07b658fd3954eb8e0efb8bdca5de";
-const PROOF_ROOM_FIXTURE_TRUSTED_RECEIPT_KERNEL_KEYS: &str = concat!(
-    "31debe55d37c722768b137131caa6087080b2e0b60b94bd785d14575cfa498bc,",
-    "e8da63a40ca687c87cfce05cb24a786c7e75cc49c70db5573f026f1c6a86ceaa,",
-    "a6d2455ea3a5771aba9fcb037924114c92f9f325049f6b4269e739d9048bb869"
-);
-const PROOF_ROOM_SHIPPED_BUNDLE_SIGNER_KEYS: &str = concat!(
-    "ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c,",
-    "66be7e332c7a453332bd9d0a7f7db055f5c5ef1a06ada66d98b39fb6810c473a"
-);
-const TRANSACTION_FIXTURE_TRUSTED_ROOT_KEYS: &str = concat!(
-    "ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c,",
-    "66be7e332c7a453332bd9d0a7f7db055f5c5ef1a06ada66d98b39fb6810c473a,",
-    "68f4b6017d0f876a55c80a82b8388a54aad264d367269e2de8be079c935b5f96"
-);
-const RUNTIME_FIXTURE_TRUSTED_ROOT_KEYS: &str =
-    "5b8649c0cfcdbe78a5ff962edfa48914dfd45af22afe358de1f4dd7e4567d5ca";
-const ENTERPRISE_FIXTURE_TRUSTED_APPROVAL_KEYS: &str =
-    "f95c6a5dff031fac7b1a6a54b6610caeb83b39f7e8a66be16ff5faa4a511ed2d";
-const ENTERPRISE_FIXTURE_TRUSTED_RISK_COMPTROLLER_KEYS: &str =
-    "3f0dda81e6abbcc5f17c359df8517177769d2dfff3d4ce942e7ce9a82dfb0db2";
-const TRUST_MARKET_FIXTURE_TRUSTED_AUTHORITY_KEYS: &str =
-    "cf1b37e85dc00aee94f10108b37f151e2a37b3ae2a0cae77521f83488db9c4d7";
-const COMMERCE_FIXTURE_TRUSTED_PROVIDER_KEYS: &str =
-    "1398f62c6d1a457c51ba6a4b5f3dbd2f69fca93216218dc8997e416bd17d93ca";
-const COMMERCE_FIXTURE_TRUSTED_EVENT_AUTHORITY_RECEIPT_KERNEL_KEYS: &str =
-    "ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c";
-const COMMERCE_FIXTURE_TRUSTED_PAYMENT_SIGNER_KEYS: &str =
-    "ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c";
-const PUBLIC_SETTLEMENT_FIXTURE_TRUSTED_CAPITAL_SIGNER_KEYS: &str =
-    "fd1724385aa0c75b64fb78cd602fa1d991fdebf76b13c58ed702eac835e9f618";
-const PUBLIC_SETTLEMENT_FIXTURE_TRUSTED_BUNDLE_SIGNER_KEYS: &str =
-    "fd1724385aa0c75b64fb78cd602fa1d991fdebf76b13c58ed702eac835e9f618";
-const PUBLIC_SETTLEMENT_FIXTURE_TRUSTED_ANCHOR_KERNEL_KEYS: &str =
-    "ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c";
-const PUBLIC_SETTLEMENT_FIXTURE_TRUSTED_BENEFICIARY_IDENTITY_KEYS: &str =
-    "91a28a0b74381593a4d9469579208926afc8ad82c8839b7644359b9eba9a4b3a";
-const PUBLIC_SETTLEMENT_FIXTURE_TRUSTED_ORACLE_KEYS: &str =
-    "d9bf2148748a85c89da5aad8ee0b0fc2d105fd39d41a4c796536354f0ae2900c";
+const TEST_SIGNATURE_SEED: [u8; 32] = [chio_proof_room::fixture_seeds::SOURCE_PASSPORT_ISSUER; 32];
+const SWARM_FIXTURE_TRUSTED_WITNESS_KEYS: &[u8] = &[31];
+const PROOF_ROOM_FIXTURE_TRUSTED_RECEIPT_KERNEL_KEYS: &[u8] = &[23, 29, 53];
+const PROOF_ROOM_SHIPPED_BUNDLE_SIGNER_KEYS: &[u8] = &[chio_proof_room::fixture_seeds::BUNDLE_DSSE];
 const PUBLIC_SETTLEMENT_FIXTURE_TRUSTED_CONTRACT_PACKAGE_ID: &str = "chio.official-web3-contracts";
 const PUBLIC_SETTLEMENT_FIXTURE_TRUSTED_REVIEWED_MANIFEST_HASH: &str =
     "0x454a9a92b54a835a2776750196b171501bff6e5c02df1a192616194fc0a095cc";
-const PUBLIC_SETTLEMENT_FIXTURE_TRUSTED_ROOT_REGISTRY_RUNTIME_CODEHASH: &str =
-    "0xfc5d76d87b02096c6ae32ce644a2b98ca0bdf3c56700ad16731fad2062e6bd7f";
-const PUBLIC_SETTLEMENT_FIXTURE_TRUSTED_IDENTITY_REGISTRY_RUNTIME_CODEHASH: &str =
-    "0xd4f87cc63c00d0640c8f232c8fac5e5cb99bc6cf185ef912225e07fa438614cc";
 const PUBLIC_SETTLEMENT_FIXTURE_TRUSTED_ESCROW_RUNTIME_CODEHASH: &str =
     "0x03d8f545c330922a33db6473430c50eafd527e04474f31abee2dc1f8c6ab2d36";
 const PUBLIC_SETTLEMENT_FIXTURE_TRUSTED_BOND_VAULT_RUNTIME_CODEHASH: &str =
     "0x17f7936469584b38404765ac44bd7e2384337983e4bc6448a3500d0637711f09";
 const PUBLIC_SETTLEMENT_FIXTURE_INDEPENDENT_CHAIN_HEAD_JSON: &str =
     "{\"chain_id\":\"eip155:8453\",\"observed_block_number\":12345678,\"observed_block_hash\":\"0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"latest_block_number\":12345701}";
-const DISCLOSURE_FIXTURE_TRUSTED_SIGNER_KEYS: &str =
-    "e8da63a40ca687c87cfce05cb24a786c7e75cc49c70db5573f026f1c6a86ceaa";
 
 fn workspace_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -81,15 +28,6 @@ fn workspace_root() -> PathBuf {
         .and_then(|crates_dir| crates_dir.parent())
         .test_expect("workspace root is parent of crates/products/chio-cli")
         .to_path_buf()
-}
-
-fn unique_agent_web_replay_store_path() -> PathBuf {
-    static NEXT_REPLAY_STORE: AtomicU64 = AtomicU64::new(0);
-    std::env::temp_dir().join(format!(
-        "chio-agent-web-proof-doctor-replay-{}-{}.sqlite",
-        std::process::id(),
-        NEXT_REPLAY_STORE.fetch_add(1, Ordering::Relaxed)
-    ))
 }
 
 fn run_proof_doctor_scenario(root: &Path, scenario: &str) -> std::process::Output {
@@ -122,34 +60,9 @@ fn run_proof_doctor_default_scenario(root: &Path) -> std::process::Output {
 
 fn proof_doctor_command() -> std::process::Command {
     let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_chio"));
-    let (verifier_now, max_age_seconds) = standard_webhooks_clock_env();
-    command.env(
-        "CHIO_AGENT_WEB_STANDARD_WEBHOOKS_SECRET",
-        STANDARD_WEBHOOKS_VERIFIER_SECRET,
-    );
-    command.env(
-        "CHIO_AGENT_WEB_STANDARD_WEBHOOKS_NOW_UNIX_SECONDS",
-        verifier_now,
-    );
-    command.env(
-        "CHIO_AGENT_WEB_STANDARD_WEBHOOKS_MAX_AGE_SECONDS",
-        max_age_seconds,
-    );
-    command.env(
-        "CHIO_AGENT_WEB_REPLAY_STORE_PATH",
-        unique_agent_web_replay_store_path(),
-    );
-    command.env(
-        "CHIO_AGENT_WEB_TRUSTED_KERNEL_KEYS",
-        AGENT_WEB_FIXTURE_TRUSTED_KERNEL_KEYS,
-    );
-    command.env(
-        "CHIO_AGENT_WEB_TRUSTED_ENVELOPE_SIDECAR_KEYS",
-        AGENT_WEB_FIXTURE_TRUSTED_SIDECAR_KEYS,
-    );
     command.env(
         "CHIO_PROOF_ROOM_TRUSTED_RECEIPT_KERNEL_KEYS",
-        PROOF_ROOM_FIXTURE_TRUSTED_RECEIPT_KERNEL_KEYS,
+        seed_keys(PROOF_ROOM_FIXTURE_TRUSTED_RECEIPT_KERNEL_KEYS),
     );
     command.env(
         "CHIO_PROOF_ROOM_TRUSTED_BUNDLE_SIGNER_KEYS",
@@ -157,72 +70,15 @@ fn proof_doctor_command() -> std::process::Command {
     );
     command.env(
         "CHIO_TRANSACTION_TRUSTED_ROOT_KEYS",
-        TRANSACTION_FIXTURE_TRUSTED_ROOT_KEYS,
-    );
-    command.env(
-        "CHIO_RUNTIME_TRUSTED_ROOT_KEYS",
-        RUNTIME_FIXTURE_TRUSTED_ROOT_KEYS,
-    );
-    command.env(
-        "CHIO_ENTERPRISE_TRUSTED_APPROVAL_KEYS",
-        ENTERPRISE_FIXTURE_TRUSTED_APPROVAL_KEYS,
-    );
-    command.env(
-        "CHIO_ENTERPRISE_TRUSTED_RISK_COMPTROLLER_KEYS",
-        ENTERPRISE_FIXTURE_TRUSTED_RISK_COMPTROLLER_KEYS,
-    );
-    command.env(
-        "CHIO_ENTERPRISE_TRUSTED_RECEIPT_KERNEL_KEYS",
-        PROOF_ROOM_FIXTURE_TRUSTED_RECEIPT_KERNEL_KEYS,
+        seed_keys(chio_proof_room::fixture_seeds::TRANSACTION_TRUSTED_ROOTS),
     );
     command.env(
         "CHIO_SWARM_TRUSTED_WITNESS_KEYS",
-        SWARM_FIXTURE_TRUSTED_WITNESS_KEYS,
+        seed_keys(SWARM_FIXTURE_TRUSTED_WITNESS_KEYS),
     );
-    command.env(
-        "CHIO_TRUST_MARKET_TRUSTED_AUTHORITY_KEYS",
-        TRUST_MARKET_FIXTURE_TRUSTED_AUTHORITY_KEYS,
-    );
-    command.env(
-        "CHIO_COMMERCE_TRUSTED_PROVIDER_KEYS",
-        COMMERCE_FIXTURE_TRUSTED_PROVIDER_KEYS,
-    );
-    command.env(
-        "CHIO_COMMERCE_TRUSTED_EVENT_AUTHORITY_RECEIPT_KERNEL_KEYS",
-        COMMERCE_FIXTURE_TRUSTED_EVENT_AUTHORITY_RECEIPT_KERNEL_KEYS,
-    );
-    command.env(
-        "CHIO_COMMERCE_TRUSTED_PAYMENT_SIGNER_KEYS",
-        COMMERCE_FIXTURE_TRUSTED_PAYMENT_SIGNER_KEYS,
-    );
-    command.env(
-        "CHIO_DISCLOSURE_TRUSTED_LINEAGE_SIGNER_KEYS",
-        DISCLOSURE_FIXTURE_TRUSTED_SIGNER_KEYS,
-    );
-    command.env(
-        "CHIO_DISCLOSURE_TRUSTED_CRYPTO_CONTEXT_REPORT_SIGNER_KEYS",
-        DISCLOSURE_FIXTURE_TRUSTED_SIGNER_KEYS,
-    );
-    command.env(
-        "CHIO_PUBLIC_SETTLEMENT_TRUSTED_CAPITAL_SIGNER_KEYS",
-        PUBLIC_SETTLEMENT_FIXTURE_TRUSTED_CAPITAL_SIGNER_KEYS,
-    );
-    command.env(
-        "CHIO_PUBLIC_SETTLEMENT_TRUSTED_BUNDLE_SIGNER_KEYS",
-        PUBLIC_SETTLEMENT_FIXTURE_TRUSTED_BUNDLE_SIGNER_KEYS,
-    );
-    command.env(
-        "CHIO_PUBLIC_SETTLEMENT_TRUSTED_ANCHOR_KERNEL_KEYS",
-        PUBLIC_SETTLEMENT_FIXTURE_TRUSTED_ANCHOR_KERNEL_KEYS,
-    );
-    command.env(
-        "CHIO_PUBLIC_SETTLEMENT_TRUSTED_BENEFICIARY_IDENTITY_KEYS",
-        PUBLIC_SETTLEMENT_FIXTURE_TRUSTED_BENEFICIARY_IDENTITY_KEYS,
-    );
-    command.env(
-        "CHIO_PUBLIC_SETTLEMENT_TRUSTED_ORACLE_KEYS",
-        PUBLIC_SETTLEMENT_FIXTURE_TRUSTED_ORACLE_KEYS,
-    );
+    for (name, value) in public_settlement_key_env() {
+        command.env(name, value);
+    }
     command.env(
         "CHIO_PUBLIC_SETTLEMENT_TRUSTED_CONTRACT_PACKAGE_ID",
         PUBLIC_SETTLEMENT_FIXTURE_TRUSTED_CONTRACT_PACKAGE_ID,
@@ -230,14 +86,6 @@ fn proof_doctor_command() -> std::process::Command {
     command.env(
         "CHIO_PUBLIC_SETTLEMENT_TRUSTED_REVIEWED_MANIFEST_HASH",
         PUBLIC_SETTLEMENT_FIXTURE_TRUSTED_REVIEWED_MANIFEST_HASH,
-    );
-    command.env(
-        "CHIO_PUBLIC_SETTLEMENT_TRUSTED_ROOT_REGISTRY_RUNTIME_CODEHASH",
-        PUBLIC_SETTLEMENT_FIXTURE_TRUSTED_ROOT_REGISTRY_RUNTIME_CODEHASH,
-    );
-    command.env(
-        "CHIO_PUBLIC_SETTLEMENT_TRUSTED_IDENTITY_REGISTRY_RUNTIME_CODEHASH",
-        PUBLIC_SETTLEMENT_FIXTURE_TRUSTED_IDENTITY_REGISTRY_RUNTIME_CODEHASH,
     );
     command.env(
         "CHIO_PUBLIC_SETTLEMENT_TRUSTED_ESCROW_RUNTIME_CODEHASH",
@@ -263,23 +111,14 @@ fn proof_doctor_command() -> std::process::Command {
     command
 }
 
-fn standard_webhooks_clock_env() -> (String, String) {
-    let host_now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .test_expect("host clock is after Unix epoch")
-        .as_secs();
-    let verifier_now = host_now.saturating_add(60);
-    let max_age_seconds = verifier_now
-        .saturating_sub(STANDARD_WEBHOOKS_FIXTURE_TIMESTAMP)
-        .saturating_add(300);
-    (verifier_now.to_string(), max_age_seconds.to_string())
-}
-
 fn proof_room_fixture_trusted_bundle_signer_keys() -> String {
     let test_bundle_signer = chio_core::Keypair::from_seed(&TEST_SIGNATURE_SEED)
         .public_key()
-        .to_hex();
-    format!("{PROOF_ROOM_SHIPPED_BUNDLE_SIGNER_KEYS},{test_bundle_signer}")
+        .to_text();
+    format!(
+        "{},{test_bundle_signer}",
+        seed_keys(PROOF_ROOM_SHIPPED_BUNDLE_SIGNER_KEYS)
+    )
 }
 
 fn copy_dir_all(source: &Path, destination: &Path) -> std::io::Result<()> {
@@ -381,44 +220,6 @@ fn proof_doctor_report_carries_stable_diagnostic_codes() {
 }
 
 #[test]
-fn proof_doctor_accepts_agent_web_interop_evidence() {
-    let output = run_proof_doctor_scenario(&workspace_root(), "agent-web-interop");
-
-    assert!(
-        output.status.success(),
-        "stdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let stdout = String::from_utf8(output.stdout).test_expect("stdout is utf8");
-    let report: serde_json::Value =
-        serde_json::from_str(&stdout).test_expect("doctor report parses");
-    assert_eq!(report["schema"], "chio.proof.doctor-report.v1");
-    assert_eq!(report["scenario"], "agent-web-interop");
-    assert_eq!(report["verdict"], "passed");
-    assert!(stdout.contains("agent_web_interop"));
-    assert!(stdout.contains("agent_web_external_digest_mismatch"));
-    assert!(stdout.contains("agent_web_missing_required_signature"));
-    assert!(stdout.contains("agent_web_cloudevents_specversion_mismatch"));
-    assert!(stdout.contains("agent_web_graphql_http_draft_version_missing"));
-    assert!(stdout.contains("agent_web_graphql_errors_projected_as_success"));
-    assert!(stdout.contains("agent_web_mcp_authority_claim_not_limited"));
-    assert!(stdout.contains("agent_web_sidecar_claim_marked_native"));
-    assert!(stdout.contains("agent_web_unsupported_claim_not_limited"));
-    assert!(stdout.contains("agent_web_x402_detached_from_order"));
-    assert!(stdout.contains("agent_web_external_subject_schema_mismatch"));
-    assert!(stdout.contains("agent_web_acp_client_unsupported_bridge_allowed"));
-    assert!(stdout.contains("agent_web_email_send_missing_message_digest"));
-    assert!(stdout.contains("agent_web_calendar_time_range_mismatch"));
-    assert!(stdout.contains("agent_web_slack_failed_provider_response"));
-    assert!(stdout.contains("agent_web_kubernetes_admission_uid_mismatch"));
-    assert!(stdout.contains("agent_web_oci_tag_only_ref"));
-    assert!(stdout.contains("agent_web_slsa_unverified_provenance"));
-    assert!(stdout.contains("agent_web_a2a_authority_claim_not_limited"));
-    assert!(stdout.contains("agent_web_ap2_detached_from_order"));
-}
-
-#[test]
 fn proof_doctor_accepts_public_settlement_evidence() {
     let output = run_proof_doctor_scenario(&workspace_root(), "public-settlement");
 
@@ -433,33 +234,8 @@ fn proof_doctor_accepts_public_settlement_evidence() {
     assert!(stdout.contains("public_settlement_wrong_chain_id"));
     assert!(stdout.contains("public_settlement_finality_below_threshold"));
     assert!(stdout.contains("public_settlement_observed_execution_outside_window"));
-    assert!(stdout.contains("public_settlement_missing_commerce_order_binding"));
-    assert!(stdout.contains("public_settlement_order_evidence_mismatch"));
     assert!(stdout.contains("public_settlement_missing_oracle_evidence"));
     assert!(stdout.contains("public_settlement_refunded_posture_without_reversal"));
-}
-
-#[test]
-fn proof_doctor_accepts_commerce_payments_evidence() {
-    let output = run_proof_doctor_scenario(&workspace_root(), "commerce-payments");
-
-    assert!(output.status.success());
-    let stdout = String::from_utf8(output.stdout).test_expect("stdout is utf8");
-    let report: serde_json::Value =
-        serde_json::from_str(&stdout).test_expect("doctor report parses");
-    assert_eq!(report["schema"], "chio.proof.doctor-report.v1");
-    assert_eq!(report["scenario"], "commerce-payments");
-    assert_eq!(report["verdict"], "passed");
-    assert!(stdout.contains("commerce_payment_offline_psp"));
-    assert!(stdout.contains("commerce_payment_wrong_merchant"));
-    assert!(stdout.contains("commerce_expired_mandate"));
-    assert!(stdout.contains("commerce_payment_before_budget"));
-    assert!(stdout.contains("commerce_quote_evidence_mismatch"));
-    assert!(stdout.contains("commerce_open_dispute_completed"));
-    assert!(stdout.contains("commerce_fraud_declined"));
-    assert!(stdout.contains("commerce_currency_mismatch"));
-    assert!(stdout.contains("commerce_payment_amount_mismatch"));
-    assert!(stdout.contains("commerce_mandate_occurrence_limit"));
 }
 
 #[test]
@@ -524,32 +300,6 @@ fn proof_doctor_accepts_disclosure_lineage_evidence() {
 }
 
 #[test]
-fn proof_doctor_accepts_trust_market_evidence() {
-    let output = run_proof_doctor_scenario(&workspace_root(), "trust-market");
-
-    assert!(output.status.success());
-    let stdout = String::from_utf8(output.stdout).test_expect("stdout is utf8");
-    let report: serde_json::Value =
-        serde_json::from_str(&stdout).test_expect("doctor report parses");
-    assert_eq!(report["schema"], "chio.proof.doctor-report.v1");
-    assert_eq!(report["scenario"], "trust-market");
-    assert_eq!(report["verdict"], "passed");
-    assert!(stdout.contains("trust_market_context_valid"));
-    assert!(stdout.contains("trust_market_guarantee_wrong_beneficiary"));
-    assert!(stdout.contains("trust_market_unsupported_guarantee_type"));
-    assert!(stdout.contains("trust_market_unsupported_collateral_source"));
-    assert!(stdout.contains("trust_market_guarantee_without_backing"));
-    assert!(stdout.contains("trust_market_reputation_import_overweight"));
-    assert!(stdout.contains("trust_market_required_unsupported_market_claim"));
-    assert!(stdout.contains("trust_market_score_recompute_mismatch"));
-    assert!(stdout.contains("trust_market_selected_provider_absent"));
-    assert!(stdout.contains("trust_market_sla_wrong_order"));
-    assert!(stdout.contains("trust_market_slash_authority_outside_jurisdiction"));
-    assert!(stdout.contains("trust_market_stale_discovery"));
-    assert!(stdout.contains("trust_market_stale_reputation"));
-}
-
-#[test]
 fn proof_doctor_accepts_workflow_preflight_evidence() {
     let output = run_proof_doctor_scenario(&workspace_root(), "workflow-preflight");
 
@@ -563,45 +313,6 @@ fn proof_doctor_accepts_workflow_preflight_evidence() {
     assert!(stdout.contains("workflow_preflight_valid_child_scope"));
     assert!(stdout.contains("workflow_broader_child_scope"));
     assert!(stdout.contains("workflow_planning_artifact_claims_authority"));
-}
-
-#[test]
-fn proof_doctor_accepts_enterprise_export_evidence() {
-    let output = run_proof_doctor_scenario(&workspace_root(), "enterprise-export");
-
-    assert!(output.status.success());
-    let stdout = String::from_utf8(output.stdout).test_expect("stdout is utf8");
-    let report: serde_json::Value =
-        serde_json::from_str(&stdout).test_expect("doctor report parses");
-    assert_eq!(report["schema"], "chio.proof.doctor-report.v1");
-    assert_eq!(report["scenario"], "enterprise-export");
-    assert_eq!(report["verdict"], "passed");
-    assert!(stdout.contains("enterprise_export_autonomous_commerce"));
-    assert!(stdout.contains("enterprise_export_claim_outside_coverage"));
-    assert!(stdout.contains("enterprise_export_control_map_missing_gate"));
-    assert!(stdout.contains("enterprise_export_coverage_order_mismatch"));
-    assert!(stdout.contains("enterprise_export_coverage_subject_mismatch"));
-    assert!(stdout.contains("enterprise_export_double_consumed_reserve"));
-    assert!(stdout.contains("enterprise_export_duplicate_reserve_receipt_id"));
-    assert!(stdout.contains("enterprise_export_export_bundle_digest_mismatch"));
-    assert!(stdout.contains("enterprise_export_pii_overdisclosure"));
-    assert!(stdout.contains("enterprise_export_insurance_copy_exceeds_actuarial_support"));
-    assert!(stdout.contains("enterprise_export_market_slash_facility_reserve"));
-    assert!(stdout.contains("enterprise_export_missing_approval_case"));
-    assert!(stdout.contains("enterprise_export_risk_portfolio_capital_overallocated"));
-    assert!(stdout.contains("enterprise_export_facility_lifecycle_final_state_mismatch"));
-    assert!(stdout.contains("enterprise_export_open_appeal_claim_payout"));
-    assert!(stdout.contains("enterprise_export_open_appeal_facility_closure"));
-    assert!(stdout.contains("enterprise_export_open_appeal_reserve_release"));
-    assert!(stdout.contains("enterprise_export_payout_amount_mismatch"));
-    assert!(stdout.contains("enterprise_export_reverse_slash_without_prior_penalty"));
-    assert!(stdout.contains("enterprise_export_settlement_counterparty_mismatch"));
-    assert!(stdout.contains("enterprise_export_mixed_currency_risk"));
-    assert!(stdout.contains("enterprise_export_actuarial_backtest_breach"));
-    assert!(stdout.contains("enterprise_export_risk_capital_adequacy_breach"));
-    assert!(stdout.contains("enterprise_export_risk_exposure_exceeds_capital"));
-    assert!(stdout.contains("enterprise_export_risk_reserve_state_missing"));
-    assert!(stdout.contains("enterprise_export_telemetry_digest_mismatch"));
 }
 
 #[test]
@@ -622,22 +333,13 @@ fn proof_doctor_accepts_proof_package_evidence() {
     assert_eq!(report["verdict"], "passed");
     assert!(stdout.contains("minimal_passport_valid"));
     assert!(stdout.contains("runtime_side_effecting_call"));
-    assert!(stdout.contains("fixture_commerce_offline_psp"));
     assert!(stdout.contains("fixture_workflow_preflight_valid"));
     assert!(stdout.contains("fixture_recursive_runtime_swarm"));
     assert!(stdout.contains("fixture_disclosure_lineage_ledger"));
     assert!(stdout.contains("public_settlement_offline_finality"));
-    assert!(stdout.contains("agent_web_interop"));
-    assert!(stdout.contains("agent_web_mcp_authority_claim_not_limited"));
-    assert!(stdout.contains("agent_web_a2a_authority_claim_not_limited"));
-    assert!(stdout.contains("fixture_enterprise_autonomous_commerce"));
-    assert!(stdout.contains("fixture_enterprise_risk_portfolio_capital_overallocated"));
-    assert!(stdout.contains("fixture_trust_market_context"));
     assert!(stdout.contains("runtime_missing_execution_lease"));
-    assert!(stdout.contains("commerce_payment_wrong_merchant"));
     assert!(stdout.contains("fixture_workflow_preflight_broader_child_scope"));
     assert!(stdout.contains("swarm_stale_continuation"));
-    assert!(stdout.contains("trust_market_stale_reputation"));
 }
 
 #[test]
@@ -961,7 +663,7 @@ fn proof_doctor_rejects_docker_quickstart_evidence_missing_domain_fixture_endpoi
         .test_expect("Docker evidence endpoints array")
         .retain(|endpoint| {
             endpoint.get("path").and_then(serde_json::Value::as_str)
-                != Some("/proof-room-fixtures/commerce-offline-psp/verifier-report.json")
+                != Some("/proof-room-fixtures/minimal-passport-valid/verifier-report.json")
         });
     write_json(&evidence_path, &evidence);
 
@@ -988,7 +690,7 @@ fn proof_doctor_rejects_docker_quickstart_evidence_missing_domain_fixture_endpoi
     let stdout = String::from_utf8(output.stdout).test_expect("stdout is utf8");
     assert!(stdout.contains("docker_quickstart_evidence"));
     assert!(stdout.contains(
-        "Docker quickstart evidence endpoint missing: /proof-room-fixtures/commerce-offline-psp/verifier-report.json"
+        "Docker quickstart evidence endpoint missing: /proof-room-fixtures/minimal-passport-valid/verifier-report.json"
     ));
 }
 
@@ -1408,11 +1110,13 @@ fn sign_bundle_signature(bundle: &Path, signature: &mut serde_json::Value) {
     let keypair = chio_core::Keypair::from_seed(&TEST_SIGNATURE_SEED);
     signature["payloadRef"]["sha256"] =
         serde_json::Value::String(chio_core::sha256_hex(&manifest_bytes));
-    signature["signatures"][0]["keyid"] = serde_json::Value::String(keypair.public_key().to_hex());
+    signature["signatures"][0]["keyid"] =
+        serde_json::Value::String(keypair.public_key().id().to_hex());
     signature["signatures"][0]["sig"] = serde_json::Value::String(
         keypair
             .sign_exempt(chio_core::crypto::ExemptFormat::DssePae, &signed_payload)
-            .to_hex(),
+            .test_expect("manifest DSSE signs")
+            .to_text(),
     );
 }
 

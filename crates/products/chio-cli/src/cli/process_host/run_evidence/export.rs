@@ -11,9 +11,22 @@ pub(crate) fn export(
     plan: &Path,
     output: &Path,
     receipt_trust: &chio_kernel::receipt_store::ReceiptTrustSource,
+    kernel_roles: &crate::KernelRoleSeedFiles,
 ) -> Result<(), CliError> {
-    let host = Host::open(state, false, receipt_trust)?;
+    let host = Host::open(state, false, receipt_trust, kernel_roles)?;
     host.checkpoint_receipts()?;
+    let purpose = "chio process attest-run";
+    let (receipt_signer, receipt_key) = kernel_roles.receipt_signer(purpose)?;
+    let swarm_signer = kernel_roles.swarm_signer(purpose)?;
+    let swarm_keys = chio_core_types::crypto::DisjointRoleKeys::from_pins([(
+        chio_core_types::crypto::AuthorityRole::Swarm,
+        kernel_roles.swarm_key(purpose)?.clone(),
+    )])
+    .map_err(error)?;
+    let capability_key = kernel_roles
+        .capability_key
+        .clone()
+        .ok_or_else(|| error("attest-run requires --kernel-capability-key"))?;
     let directory = host.lease.directory.path();
     let runner = super::super::runner::completed_snapshot(&host, plan)?;
     require(
@@ -21,7 +34,7 @@ pub(crate) fn export(
         "completed-fanout export requires a single graph",
     )?;
     let bootstrap: ChioReceipt = read_json(&directory.join("swarm-bootstrap.json"))?;
-    verified_receipt(&bootstrap, &host.kernel.public_key())?;
+    verified_receipt(&bootstrap, &receipt_key)?;
     let mut authority: SwarmAuthorityBundle = read_json(&directory.join("swarm-bundle.json"))?;
     require(
         authority.join_receipts.is_empty() && authority.terminal_receipts.is_empty(),
@@ -34,7 +47,7 @@ pub(crate) fn export(
         .unix_millis()
         .get();
     authority.now_unix_ms = now;
-    verify_swarm_authority_for_admission(&authority, &[host.kernel.public_key()]).map_err(error)?;
+    verify_swarm_authority_for_admission(&authority, &swarm_keys).map_err(error)?;
     let calls: Value = read_json(&directory.join("swarm-calls.json"))?;
     require(
         calls["runtime_id"] == host.runtime.runtime_id(),
@@ -65,7 +78,7 @@ pub(crate) fn export(
             &request,
             &context,
             &response,
-            &host.kernel.public_key(),
+            &receipt_key,
         )?;
         require(
             response["verdict"] == "allow",
@@ -102,10 +115,13 @@ pub(crate) fn export(
             == serde_json::to_value(&root.capability).map_err(error)?,
         "root capability differs from bootstrap",
     )?;
-    let verified =
-        verify_aggregate_invocation_budget(&root.capability, &[host.kernel.public_key()], None)
-            .map_err(error)?
-            .ok_or_else(|| error("missing aggregate root budget"))?;
+    let verified = verify_aggregate_invocation_budget(
+        &root.capability,
+        std::slice::from_ref(&capability_key),
+        None,
+    )
+    .map_err(error)?
+    .ok_or_else(|| error("missing aggregate root budget"))?;
     let quota_key = BudgetQuotaKey {
         profile: BudgetQuotaProfile::AggregateFamilyInvocation,
         owner_id: verified.owner_id,
@@ -135,7 +151,6 @@ pub(crate) fn export(
         .iter()
         .map(|parent| parent.receipt_id.clone())
         .collect();
-    let key = host.authority.kernel_keypair();
     authority.join_receipts.push(
         mint_swarm_join_receipt(
             SwarmJoinReceiptMintRequest {
@@ -151,7 +166,7 @@ pub(crate) fn export(
                 result_digest: result_digest.clone(),
                 next_task_id: "root".into(),
             },
-            &key,
+            &swarm_signer,
         )
         .map_err(error)?,
     );
@@ -178,9 +193,12 @@ pub(crate) fn export(
         issuer: authority.task_graph.issuer.clone(),
         signature: String::new(),
     };
-    terminal.signature = sign_swarm_terminal_graph_receipt(&terminal, &key).map_err(error)?;
+    terminal.signature =
+        sign_swarm_terminal_graph_receipt(&terminal, &swarm_signer).map_err(error)?;
     authority.terminal_receipts.push(terminal);
     let native = super::native::export(&host.record.config, &results)?;
+    let keys = host.evidence_keys()?;
+    let snapshot = host.kernel.authority_snapshot();
     let evidence = Evidence {
         schema: SCHEMA.into(),
         runtime_id: host.runtime.runtime_id().into(),
@@ -199,11 +217,12 @@ pub(crate) fn export(
     body.tool_name = "attest_completed_fanout".into();
     body.action = ToolCallAction::from_parameters(value.clone()).map_err(error)?;
     body.content_hash = hash(&value)?;
-    let signed = ChioReceipt::sign(body, &key).map_err(error)?;
+    let signed = ChioReceipt::sign(body, &receipt_signer).map_err(error)?;
     super::verification::verify(
         &signed,
         &evidence,
-        &host.kernel.public_key(),
+        &keys,
+        super::super::nonce_evidence::NonceTrust::Live(&snapshot),
         host.runtime.runtime_id(),
         &native.pins,
     )?;

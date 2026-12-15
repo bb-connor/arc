@@ -56,22 +56,6 @@ pub(crate) fn local_receipt_store(
         .map_err(CliError::from)
 }
 
-pub(crate) fn load_existing_kernel_checkpoint_keypair(
-    path: &Path,
-) -> Result<chio_core::Keypair, CliError> {
-    let seed_hex = std::fs::read_to_string(path).map_err(|error| {
-        if error.kind() == std::io::ErrorKind::NotFound {
-            CliError::cli_other_error(format!(
-                "receipt checkpoint create requires an existing kernel seed file: {}",
-                path.display()
-            ))
-        } else {
-            CliError::Io(error)
-        }
-    })?;
-    chio_core::Keypair::from_seed_hex(seed_hex.trim()).map_err(CliError::from)
-}
-
 pub(crate) fn cmd_receipt_health(
     report_trust: ReportReceiptTrust,
     backend: QueryBackend<'_>,
@@ -80,6 +64,7 @@ pub(crate) fn cmd_receipt_health(
     let report = chio_store_sqlite::SqliteReceiptStore::receipt_store_health_read_only(
         path,
         report_trust.local()?,
+        report_trust.checkpoint_keys("receipt health")?,
     )?;
     if backend.json_output {
         print_receipt_operator_json(CHIO_CLI_RECEIPT_HEALTH_SCHEMA, &report)?;
@@ -135,8 +120,15 @@ pub(crate) fn cmd_receipt_checkpoint_create(
     backend: QueryBackend<'_>,
 ) -> Result<(), CliError> {
     let store = local_receipt_store(report_trust, &backend, "receipt checkpoint create")?;
-    let keypair = load_existing_kernel_checkpoint_keypair(kernel_seed_file)?;
-    let report = store.create_next_receipt_checkpoint(max_batch, &keypair)?;
+    // The kernel's Checkpoint role seed file; the hex seed form is gone.
+    let checkpoint = chio_control_plane::load_role_seed(
+        kernel_seed_file,
+        chio_control_plane::SeedBinding::Role(chio_core::crypto::AuthorityRole::Checkpoint),
+    )?
+    .role_signer(chio_core::crypto::AuthorityRole::Checkpoint)?;
+    let signer = chio_kernel_core::evidence_verify::CheckpointSigner::new(&checkpoint)
+        .map_err(|error| CliError::cli_other_error(error.to_string()))?;
+    let report = store.create_next_receipt_checkpoint(max_batch, signer)?;
     if backend.json_output {
         print_receipt_operator_json(CHIO_CLI_RECEIPT_CHECKPOINT_CREATE_SCHEMA, &report)?;
     } else {
@@ -897,5 +889,78 @@ mod receipt_operator_tests {
             notice.contains("NOT reseeded") && notice.contains("cannot reach"),
             "repair notice must be explicit that a live writer was not reseeded: {notice}"
         );
+    }
+
+    #[derive(clap::Parser)]
+    struct ReportKeysArgs {
+        #[command(flatten)]
+        keys: crate::runtime_cli::receipt_trust::ReportReceiptKeys,
+    }
+
+    fn local_report_trust(args: &[&str]) -> Result<ReportReceiptTrust, Box<dyn std::error::Error>> {
+        let parsed = <ReportKeysArgs as clap::Parser>::try_parse_from(
+            std::iter::once("receipt-health").chain(args.iter().copied()),
+        )?;
+        Ok(parsed.keys.select(None)?)
+    }
+
+    #[test]
+    fn local_receipt_health_refuses_without_checkpoint_pins_and_verifies_with_them(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let directory = chio_test_support::private_tempdir()?;
+        let db_path = directory.path().join("receipts.sqlite3");
+        let receipt_key = chio_core::crypto::Keypair::from_seed(&[71; 32])
+            .public_key()
+            .to_text();
+        let checkpoint_key = chio_core::crypto::Keypair::from_seed(&[72; 32])
+            .public_key()
+            .to_text();
+        let pins = directory.path().join("checkpoint-keys.json");
+        std::fs::write(
+            &pins,
+            serde_json::json!({ "signerPublicKeys": [checkpoint_key] }).to_string(),
+        )?;
+        let unpinned = local_report_trust(&["--trusted-receipt-key", &receipt_key])?;
+        drop(chio_store_sqlite::SqliteReceiptStore::open(
+            &db_path,
+            unpinned.local()?.clone(),
+        )?);
+
+        let refused = cmd_receipt_health(unpinned, backend(Some(&db_path), None))
+            .err()
+            .ok_or("receipt health ran without checkpoint pins")?;
+        assert!(
+            refused
+                .to_string()
+                .contains("receipt health requires --trusted-checkpoint-keys-file"),
+            "{refused}"
+        );
+
+        let pinned = local_report_trust(&[
+            "--trusted-receipt-key",
+            &receipt_key,
+            "--trusted-checkpoint-keys-file",
+            pins.to_str().ok_or("pin path is not UTF-8")?,
+        ])?;
+        cmd_receipt_health(pinned, backend(Some(&db_path), None))?;
+        Ok(())
+    }
+
+    #[test]
+    fn checkpoint_pins_apply_only_to_local_reports() -> Result<(), Box<dyn std::error::Error>> {
+        let parsed = <ReportKeysArgs as clap::Parser>::try_parse_from([
+            "receipt-health",
+            "--trusted-checkpoint-keys-file",
+            "checkpoint-keys.json",
+        ])?;
+        let refused = parsed
+            .keys
+            .select(Some("https://service.invalid"))
+            .err()
+            .ok_or("a remote report accepted checkpoint pins")?;
+        assert!(refused
+            .to_string()
+            .contains("--trusted-checkpoint-keys-file applies only to local reports"));
+        Ok(())
     }
 }

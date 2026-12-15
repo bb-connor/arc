@@ -79,6 +79,7 @@ pub(super) fn assemble_transaction_passport(
     passport_id: &str,
     issued_at: &str,
     out: &Path,
+    issuer: &chio_core::crypto::RoleSigner,
     json_output: bool,
 ) -> Result<(), CliError> {
     if passport_id.trim().is_empty() {
@@ -117,29 +118,18 @@ pub(super) fn assemble_transaction_passport(
     write_json_line_file(&evidence_graph_path, &graph)?;
     let evidence_graph_bytes = crate::input::read(&evidence_graph_path)?;
 
-    let keypair = super::collect::proof_collect_bundle_signer_from_env()?;
     let mut passport = serde_json::json!({
         "schema": TRANSACTION_PASSPORT_SCHEMA,
         "id": passport_id,
         "issued_at": issued_at,
-        "issuer": format!("did:chio:{}", keypair.public_key().to_hex()),
         "evidence_graph_sha256": chio_core::sha256_hex(&evidence_graph_bytes),
         "evidence_graph_path": "evidence-graph.json",
         "claim_set_sha256": claim_set_sha256,
         "claim_set_path": "claim-set.json",
         "verifier_policy_sha256": chio_core::sha256_hex(&verifier_policy_bytes),
-        "verifier_policy_path": "verifier-policy.json",
-        "signature": ""
+        "verifier_policy_path": "verifier-policy.json"
     });
-    let typed_passport: chio_control_plane::transaction_passport::TransactionPassport =
-        crate::input::project(passport.clone())?;
-    passport["signature"] = serde_json::Value::String(
-        chio_control_plane::transaction_passport::sign_transaction_passport(
-            &typed_passport,
-            &keypair,
-        )
-        .map_err(map_proof_error)?,
-    );
+    sign_transaction_passport_value(&mut passport, issuer)?;
     let passport_path = out.join("transaction-passport.json");
     write_json_line_file(&passport_path, &passport)?;
 
@@ -344,11 +334,6 @@ fn evidence_role_for_schema(path: &str, schema: &str) -> String {
         "chio.swarm.budget-pool.v1" => "swarm-budget-pool".to_string(),
         "chio.swarm.join-receipt.v1" => "swarm-join-receipt".to_string(),
         "chio.swarm.route-plan-receipt.v1" => "swarm-route-plan-receipt".to_string(),
-        "chio.enterprise.data-governance-report.v1" => "data-governance-report".to_string(),
-        "chio.enterprise.evidence-export-bundle.v1" => "evidence-export-bundle".to_string(),
-        "chio.enterprise.telemetry-projection.v1" => "telemetry-projection".to_string(),
-        "chio.enterprise.approval-case.v1" => "approval-case".to_string(),
-        "chio.enterprise.control-evidence-map.v1" => "control-evidence-map".to_string(),
         "chio.web3-settlement-proof-bundle.v1" => "public-settlement-proof-bundle".to_string(),
         _ => schema
             .trim_start_matches("chio.")

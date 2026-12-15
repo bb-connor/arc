@@ -344,7 +344,9 @@ fn fixture_for_pool(
             rollback_anchor_root(),
             pool_receipt_trust(),
         )
-        .test_expect("open fixture receipt store"),
+        .test_expect("open fixture receipt store")
+        .with_checkpoint_signer_keys(pool_role_keys())
+        .with_export_signer_keys(pool_role_keys()),
     );
     let authority = Keypair::from_seed(&[authority_seed; 32]);
     let purchaser = Keypair::from_seed(&[purchaser_seed; 32]);
@@ -397,14 +399,34 @@ fn fixture_for_pool(
 }
 
 /// Receipt trust for every kernel key these fixtures sign with: the ordinary
-/// key and the rotated key.
+/// and rotated Receipt keys, and the FindingPool keys that sign pool mutation
+/// receipts.
 fn pool_receipt_trust() -> ReceiptTrustSource {
-    let keys = [99_u8, 100].map(|seed| Keypair::from_seed(&[seed; 32]).public_key());
-    let pins =
-        DisjointRoleKeys::from_pins(keys.iter().map(|key| (AuthorityRole::Receipt, key.clone())))
-            .test_expect("pin kernel receipt keys");
+    let receipt = [99_u8, 100].map(|seed| Keypair::from_seed(&[seed; 32]).public_key());
+    let pool = [76_u8, 77].map(|seed| Keypair::from_seed(&[seed; 32]).public_key());
+    let pins = DisjointRoleKeys::from_pins(
+        receipt
+            .iter()
+            .map(|key| (AuthorityRole::Receipt, key.clone()))
+            .chain(pool.iter().map(|key| (AuthorityRole::FindingPool, key.clone()))),
+    )
+    .test_expect("pin kernel receipt and finding pool keys");
     ReceiptTrustSource::fixed(
-        TrustedKernelKeys::new(keys, &pins).test_expect("trust kernel receipt keys"),
+        TrustedKernelKeys::new(receipt, &pins)
+            .and_then(|trusted| trusted.with_role(AuthorityRole::FindingPool, pool, &pins))
+            .test_expect("trust kernel receipt and finding pool keys"),
+    )
+}
+
+/// The kernel's Checkpoint key and the fixture's Capability issuer, pinned
+/// for the receipt store's checkpoint and lineage reads.
+fn pool_role_keys() -> Arc<DisjointRoleKeys> {
+    Arc::new(
+        DisjointRoleKeys::from_pins([
+            (AuthorityRole::Checkpoint, Keypair::from_seed(&[80; 32]).public_key()),
+            (AuthorityRole::Capability, Keypair::from_seed(&[78; 32]).public_key()),
+        ])
+        .test_expect("pin checkpoint and capability keys"),
     )
 }
 
@@ -1206,6 +1228,9 @@ fn assert_pool_receipt(receipt: &ChioReceipt, pinned: &PublicKey) {
     ensure_schema_role(SCHEMA, AuthorityRole::FindingPool)
         .test_expect("mutation receipts must be registered for the FindingPool role");
     assert_eq!(receipt.signer, pinned.id());
+    // The store selects the verification schema with the same fn: it must
+    // name the schema the kernel signed this receipt under.
+    assert_eq!(receipt.wrapper_schema(), SCHEMA);
     let body = receipt.body();
     body.validate_signable_semantics()
         .test_expect("valid mutation receipt body");

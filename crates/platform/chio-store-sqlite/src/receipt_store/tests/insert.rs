@@ -230,11 +230,21 @@ fn duplicate_tool_receipt_id_with_different_bytes_conflicts() {
     let tx = connection
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .test_unwrap();
-    let error = append_chio_receipt_tx(&tx, &receipt, &format!("{raw_json}\n"), test_trusted()).test_unwrap_err();
+    // Same body, fresh randomized signature: same id, different bytes.
+    let conflicting = sample_receipt_with_id("rcpt-duplicate-tool-conflict");
+    assert_eq!(conflicting.id, receipt.id);
+    let conflicting_json = serde_json::to_string(&conflicting).test_unwrap();
+    assert_ne!(conflicting_json, raw_json);
+    let error =
+        append_chio_receipt_tx(&tx, &conflicting, &conflicting_json, test_trusted()).test_unwrap_err();
 
-    assert!(error
-        .to_string()
-        .contains("already exists with different content"));
+    assert_eq!(
+        error.to_string(),
+        format!(
+            "conflict: tool receipt `{}` already exists with different content",
+            receipt.id
+        )
+    );
     drop(tx);
     drop(connection);
     assert_eq!(store.tool_receipt_count().test_unwrap(), 1);
@@ -425,8 +435,7 @@ fn receipt_commit_flush_waits_for_queued_receipts() -> Result<(), Box<dyn std::e
 fn receipt_commit_flush_reports_queued_batch_error() -> Result<(), Box<dyn std::error::Error>> {
     let (_path_dir, path) = temp_sqlite_path("chio-receipts-group-flush-error");
     let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
-    let mut invalid = sample_receipt_with_id("rcpt-group-flush-error-invalid");
-    invalid.timestamp = u64::MAX;
+    let invalid = sample_receipt_with_id_and_timestamp("rcpt-group-flush-error-invalid", u64::MAX);
     let raw_json = serde_json::to_string(&invalid)?;
     let (response, result) = std::sync::mpsc::sync_channel(1);
     store
@@ -450,7 +459,7 @@ fn receipt_commit_flush_reports_queued_batch_error() -> Result<(), Box<dyn std::
     assert!(matches!(
         error,
         chio_kernel::ReceiptStoreError::Conflict(message)
-            if message.contains("receipt timestamp")
+            if message == format!("receipt timestamp value {} exceeds SQLite INTEGER range", u64::MAX)
     ));
     assert!(result
         .recv()
@@ -472,10 +481,12 @@ fn append_receipt_batch_isolates_trailing_invalid_in_full_batch(
     let mut requests = Vec::new();
 
     for i in 0..RECEIPT_GROUP_COMMIT_MAX_BATCH {
-        let mut receipt = sample_receipt_with_id(&format!("rcpt-full-batch-flush-error-{i}"));
-        if i == RECEIPT_GROUP_COMMIT_MAX_BATCH - 1 {
-            receipt.timestamp = u64::MAX;
-        }
+        let id = format!("rcpt-full-batch-flush-error-{i}");
+        let receipt = if i == RECEIPT_GROUP_COMMIT_MAX_BATCH - 1 {
+            sample_receipt_with_id_and_timestamp(&id, u64::MAX)
+        } else {
+            sample_receipt_with_id(&id)
+        };
         let raw_json = serde_json::to_string(&receipt)?;
         let (response, _result) = std::sync::mpsc::sync_channel(1);
         requests.push(ReceiptCommitRequest {
@@ -500,7 +511,7 @@ fn append_receipt_batch_isolates_trailing_invalid_in_full_batch(
                 matches!(
                     result,
                     Err(chio_kernel::ReceiptStoreError::Conflict(message))
-                        if message.contains("receipt timestamp")
+                        if *message == format!("receipt timestamp value {} exceeds SQLite INTEGER range", u64::MAX)
                 ),
                 "the trailing invalid receipt must fail: {result:?}"
             );
@@ -919,6 +930,8 @@ fn group_commit_isolates_per_record_failure() -> Result<(), Box<dyn std::error::
     // appends bracketing ONE bad request that reuses `base`'s receipt_id with
     // DIFFERENT raw JSON (a conflicting duplicate). `append_chio_receipt_tx`
     // rejects it with "already exists with different content".
+    // Re-signing the base body yields its id under fresh signature bytes.
+    let conflicting = sample_receipt_with_keypair("rcpt-p2-base", 1, &keypair);
     let good_one = sample_receipt_with_keypair("rcpt-p2-good-1", 2, &keypair);
     let good_two = sample_receipt_with_keypair("rcpt-p2-good-2", 3, &keypair);
     let (r0_tx, _r0) = std::sync::mpsc::sync_channel(1);
@@ -934,8 +947,8 @@ fn group_commit_isolates_per_record_failure() -> Result<(), Box<dyn std::error::
         },
         ReceiptCommitRequest {
             trusted: test_trusted().clone(),
-            receipt: base.clone(),
-            raw_json: "{\"conflicting\":\"payload\"}".to_string(),
+            receipt: conflicting.clone(),
+            raw_json: serde_json::to_string(&conflicting)?,
             ensure_lineage: false,
             response: r1_tx,
         },
@@ -978,9 +991,13 @@ fn group_commit_isolates_per_record_failure() -> Result<(), Box<dyn std::error::
         results[2]
     );
     match &results[1] {
-        Err(ReceiptStoreError::Conflict(message)) => assert!(
-            message.contains("different content"),
-            "expected the conflicting-duplicate Conflict, got: {message}"
+        Err(ReceiptStoreError::Conflict(message)) => assert_eq!(
+            message,
+            &format!(
+                "tool receipt `{}` already exists with different content",
+                base.id
+            ),
+            "expected the conflicting-duplicate Conflict"
         ),
         other => {
             return Err(format!("expected a Conflict for the bad record, got {other:?}").into())

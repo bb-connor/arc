@@ -4,9 +4,9 @@ use super::{
     ActiveResponseFindingAuthorityError, Arc, AttestedFindingAdmissionArtifacts,
     AttestedFindingBatchBinding, AttestedFindingBatchKey, AttestedFindingBatchPlanner,
     AttestedFindingBatchPublication, AttestedFindingBatchStore,
-    AttestedFindingDispatchCommittedResume, AttestedFindingPreDispatchReconstruction,
-    AttestedFindingResponseAdmissionState, AttestedFindingResponseCompletionProof,
-    AttestedFindingResponseCompletionState, AttestedFindingResponseCoordinator,
+    AttestedFindingDispatchCommittedResume, AttestedFindingResponseAdmissionState,
+    AttestedFindingResponseCompletionProof, AttestedFindingResponseCompletionState,
+    AttestedFindingResponseCoordinator,
     AttestedFindingResponseOutboxHealth, AttestedFindingResponseOutboxKey,
     AttestedFindingResponseOutboxRecord, AttestedFindingResponseOutboxStore,
     AttestedFindingResponseOutboxTransition, AttestedFindingResponsePlanningState,
@@ -636,6 +636,20 @@ impl DurableAttestedFindingBatchPlanner {
                 }
             }
         }
+        // A prepared row outlived the process that prepared it. Its one-use
+        // preparation is gone and is never rebuilt from retained state: the
+        // row waits, outcome unknown, until expiry closes it above as never
+        // committed.
+        if claimed.admission_state == AttestedFindingResponseAdmissionState::Prepared {
+            return self.mark_outcome_unknown_after_dispatch(
+                &claimed,
+                PortError::new(
+                    PortErrorKind::Unavailable,
+                    error_code(ACTIVE_RESPONSE_RESUME_REFUSED)?,
+                ),
+                report,
+            );
+        }
         if let Err(error) = self.ensure_ready() {
             return self.close_admission_failure(&claimed, error, report);
         }
@@ -684,15 +698,7 @@ impl DurableAttestedFindingBatchPlanner {
             Ok(artifacts) => artifacts,
             Err(error) => return self.close_admission_failure(&claimed, error, report),
         };
-        let trusted_artifact_authority = match self.policy.trusted_artifact_authority() {
-            Ok(authority) => authority,
-            Err(error) => return self.close_admission_failure(&claimed, error, report),
-        };
-        let (plan, artifact_digest) = match plan.bind_admission_artifacts(
-            &artifacts,
-            &trusted_artifact_authority,
-            now_unix_ms,
-        ) {
+        let (plan, artifact_digest) = match plan.bind_admission_artifacts(&artifacts, now_unix_ms) {
             Ok(bound) => bound,
             Err(error) => return self.close_admission_failure(&claimed, error, report),
         };
@@ -731,27 +737,9 @@ impl DurableAttestedFindingBatchPlanner {
             AttestedFindingResponseAdmissionState::Pending => {
                 self.coordinator.prepare_admission(&plan, artifacts)
             }
+            // Prepared rows were refused before planning.
             AttestedFindingResponseAdmissionState::Prepared => {
-                let binding = artifact_bound
-                    .prepared_dispatch_binding
-                    .as_ref()
-                    .ok_or_else(PortError::integrity_failure)?;
-                match self
-                    .coordinator
-                    .reconstruct_pre_dispatch(&plan, artifacts, binding)
-                {
-                    Ok(AttestedFindingPreDispatchReconstruction::Prepared(prepared)) => {
-                        Ok(*prepared)
-                    }
-                    Ok(AttestedFindingPreDispatchReconstruction::NotPrepared) => {
-                        return self.mark_outcome_unknown_after_dispatch(
-                            &artifact_bound,
-                            PortError::unavailable(),
-                            report,
-                        );
-                    }
-                    Err(error) => Err(error),
-                }
+                return Err(PortError::integrity_failure());
             }
             AttestedFindingResponseAdmissionState::Rejected => {
                 return Err(terminal_admission_error(&artifact_bound));
@@ -762,19 +750,6 @@ impl DurableAttestedFindingBatchPlanner {
         };
         let prepared = match preparation {
             Ok(prepared) => prepared,
-            Err(error)
-                if artifact_bound.admission_state
-                    == AttestedFindingResponseAdmissionState::Prepared
-                    && error.kind() == PortErrorKind::InvalidData =>
-            {
-                return self.terminate_prepared_never_committed(
-                    &artifact_bound,
-                    plan.response_plan(),
-                    Some(&termination_artifacts),
-                    Some(error),
-                    report,
-                );
-            }
             Err(error) => return self.close_admission_failure(&artifact_bound, error, report),
         };
         let prepared_dispatch_binding =
@@ -828,13 +803,7 @@ impl DurableAttestedFindingBatchPlanner {
                 }
             }
             AttestedFindingResponseAdmissionState::Prepared => {
-                if artifact_bound.execution_dispatch_id.as_ref() != Some(&prepared_dispatch_id)
-                    || artifact_bound.prepared_dispatch_binding.as_ref()
-                        != Some(&prepared_dispatch_binding)
-                {
-                    return Err(PortError::integrity_failure());
-                }
-                artifact_bound
+                return Err(PortError::integrity_failure());
             }
             AttestedFindingResponseAdmissionState::Rejected => {
                 return Err(terminal_admission_error(&artifact_bound));
@@ -845,6 +814,10 @@ impl DurableAttestedFindingBatchPlanner {
         };
         let evidence = match self.coordinator.execute_prepared(&plan, prepared) {
             Ok(evidence) => evidence,
+            // The kernel already compensated the reservation it refused.
+            Err(error) if is_definitively_never_committed(&error) => {
+                return self.close_prepared_never_committed(&admitted, error, report);
+            }
             Err(error) if error.kind() == PortErrorKind::InvalidData => {
                 return self.terminate_prepared_never_committed(
                     &admitted,
@@ -1069,6 +1042,9 @@ impl DurableAttestedFindingBatchPlanner {
         Err(error)
     }
 }
+
+/// A prepared active response is never resumed after its process ended.
+pub(super) const ACTIVE_RESPONSE_RESUME_REFUSED: &str = "active_response.resume_refused";
 
 pub(super) fn error_code(value: &str) -> PortResult<ErrorCode> {
     ErrorCode::new(value).map_err(|_| PortError::integrity_failure())

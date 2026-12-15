@@ -23,6 +23,7 @@ mod issuer_lifecycle;
 const KERNEL_SEED: u8 = 42;
 const RECEIPT_SEED: u8 = 82;
 const DISPATCH_SEED: u8 = 83;
+const CHECKPOINT_SEED: u8 = 84;
 const SUBJECT_SEED: u8 = 3;
 const SERVER_ID: &str = "support-server";
 
@@ -160,7 +161,7 @@ fn kernel_with(
             receipt: signer(AuthorityRole::Receipt, RECEIPT_SEED),
             dispatch: signer(AuthorityRole::Dispatch, DISPATCH_SEED),
             capability: signer(AuthorityRole::Capability, KERNEL_SEED),
-            checkpoint: None,
+            checkpoint: Some(signer(AuthorityRole::Checkpoint, CHECKPOINT_SEED)),
             finding_pool: None,
             exempt_dsse: None,
         },
@@ -196,6 +197,9 @@ fn kernel_with(
         fixture.origins.clone(),
         fixture.origins.clone(),
     )?;
+    // The deployment's recovery policy: the exact inspect grant. Tests that
+    // issue another scope pin it in `issued`.
+    crate::test_authority::pin_capability_scope(&kernel, &scope(vec![recovery_grant("inspect")]))?;
     Ok(kernel)
 }
 
@@ -250,9 +254,11 @@ fn scope(grants: Vec<ToolGrant>) -> ChioScope {
 }
 
 fn issued(harness: &Harness, subject: u8, grants: Vec<ToolGrant>) -> TestResult<CapabilityToken> {
+    let scope = scope(grants);
+    crate::test_authority::pin_capability_scope(&harness.kernel, &scope)?;
     Ok(harness
         .kernel
-        .issue_capability(&key_pair(subject).public_key(), scope(grants), 300)?)
+        .issue_capability(&key_pair(subject).public_key(), scope, 300)?)
 }
 
 /// A capability signed directly by `issuer` with the given validity window.

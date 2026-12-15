@@ -107,7 +107,7 @@ curl -H "Authorization: Bearer $TOKEN" \
 Finance-facing metered reconciliation:
 
 ```bash
-chio --json --receipt-db receipts.sqlite3 \
+chio --json --control-url https://trust.example --control-token "$TOKEN" \
   trust behavioral-feed export \
   --capability cap-123 \
   --receipt-limit 20

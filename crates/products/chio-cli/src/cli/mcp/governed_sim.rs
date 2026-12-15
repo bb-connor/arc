@@ -111,11 +111,41 @@ pub(crate) fn cmd_mcp_governed_sim(args: &GovernedSimArgs) -> Result<(), CliErro
         std::fs::set_permissions(&state_root, std::fs::Permissions::from_mode(0o700))
             .map_err(|e| CliError::cli_io_error(format!("simulation state directory: {e}")))?;
     }
-    let admission =
-        chio_control_plane::DurableAdmissionRuntime::open(&state_root.join("authority.db"))?;
+    // A self-contained simulation: its kernel roles are explicit in-memory
+    // signers for this run only, bound to a temporary store, and nothing it
+    // signs is trusted outside the run.
+    let role = |role: chio_core::crypto::AuthorityRole, keypair: Keypair| {
+        chio_core::crypto::RoleSigner::new(role, std::sync::Arc::new(keypair))
+    };
+    let receipt = Keypair::generate();
+    let receipt_key = receipt.public_key();
+    let authorities = chio_kernel::KernelAuthorities::new(
+        chio_kernel::KernelAuthoritiesSpec {
+            receipt: role(chio_core::crypto::AuthorityRole::Receipt, receipt),
+            dispatch: role(
+                chio_core::crypto::AuthorityRole::Dispatch,
+                Keypair::generate(),
+            ),
+            capability: role(
+                chio_core::crypto::AuthorityRole::Capability,
+                Keypair::generate(),
+            ),
+            checkpoint: None,
+            finding_pool: None,
+            exempt_dsse: None,
+        },
+        chio_kernel::AuthorityProfile::Local,
+    )
+    .map_err(|error| CliError::cli_other_error(format!("simulation kernel roles: {error}")))?;
+    let admission = chio_control_plane::DurableAdmissionRuntime::open(
+        &state_root.join("authority.db"),
+        &receipt_key,
+    )?;
     let mut kernel = chio_kernel::ChioKernel::new(KernelConfig {
-        keypair: admission.kernel_keypair(),
-        ca_public_keys: vec![],
+        authorities: std::sync::Arc::new(authorities),
+        verify_only_keys: std::collections::BTreeMap::new(),
+        capability_issuers: chio_core::crypto::KeySet::default(),
+        capability_trust_roots: std::collections::BTreeMap::new(),
         max_delegation_depth: 5,
         policy_hash: chio_core::sha256_hex(b"governed-x402-sim-smoke"),
         allow_sampling: false,
@@ -130,7 +160,8 @@ pub(crate) fn cmd_mcp_governed_sim(args: &GovernedSimArgs) -> Result<(), CliErro
         retention_config: None,
         memory_budget: chio_kernel::MemoryBudgetConfig::defaults(),
         deadlines: chio_kernel::HotPathDeadlineConfig::default(),
-    });
+    })
+    .map_err(|error| CliError::cli_other_error(format!("simulation kernel: {error}")))?;
     admission.attach(&mut kernel, None)?;
     let approver = Keypair::generate();
     kernel
@@ -234,8 +265,8 @@ pub(crate) fn cmd_mcp_governed_sim(args: &GovernedSimArgs) -> Result<(), CliErro
     let approval_token = GovernedApprovalToken::sign(
         GovernedApprovalTokenBody {
             id: "governed-sim-approval-1".to_string(),
-            approver: approver.public_key(),
-            subject: agent_kp.public_key(),
+            approver: approver.public_key().id(),
+            subject: agent_kp.public_key().id(),
             governed_intent_hash: intent_hash,
             request_id: "governed-sim-req-1".to_string(),
             threshold_proposal_hash: None,
@@ -243,7 +274,10 @@ pub(crate) fn cmd_mcp_governed_sim(args: &GovernedSimArgs) -> Result<(), CliErro
             expires_at: now + SIM_TTL_SECS,
             decision: GovernedApprovalDecision::Approved,
         },
-        &approver,
+        &chio_core::crypto::RoleSigner::new(
+            chio_core::crypto::AuthorityRole::Subject,
+            std::sync::Arc::new(approver.clone()),
+        ),
     )
     .map_err(|e| CliError::cli_other_error(format!("approval token sign: {e}")))?;
 
@@ -252,7 +286,7 @@ pub(crate) fn cmd_mcp_governed_sim(args: &GovernedSimArgs) -> Result<(), CliErro
         capability: cap,
         tool_name: SIM_TOOL_NAME.to_string(),
         server_id: SIM_SERVER_ID.to_string(),
-        agent_id: agent_kp.public_key().to_hex(),
+        agent_id: agent_kp.public_key().id().to_hex(),
         arguments: serde_json::json!({}),
         dpop_proof: None,
         execution_nonce: None,

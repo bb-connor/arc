@@ -68,6 +68,8 @@ async fn serve_async_inner(
     >,
 ) -> Result<(), CliError> {
     let selected = config.validate_bootstrap()?;
+    // Pinned keys refuse before any store opens or listener binds.
+    let receipt_store_keys = ServiceReceiptStoreKeys::load(&config)?;
     let payload_maintenance_config = crate::TerminalPayloadMaintenanceConfig::from_env()?;
     payload_maintenance::validate_requested_authority(
         config.joint_authority_db_path.as_deref(),
@@ -103,11 +105,13 @@ async fn serve_async_inner(
     ) {
         (Some(keyring_config), Some(seed_path), Some(receipt_path), Some(anchor_root)) => {
             config.require_current_receipt_trust(&selected)?;
-            let receipt_store = Arc::new(SqliteReceiptStore::open_for_finding_pool(
-                receipt_path,
-                anchor_root,
-                config.receipt_trust.clone(),
-            )?);
+            let receipt_store = Arc::new(receipt_store_keys.install(
+                SqliteReceiptStore::open_for_finding_pool(
+                    receipt_path,
+                    anchor_root,
+                    config.receipt_trust.clone(),
+                )?,
+            ));
             receipt_store.join_writer_on_reaper();
             // Keyring custody writes through this store, so it waits for the
             // seed to finish instead of serving while the writer seeds.
@@ -144,6 +148,19 @@ async fn serve_async_inner(
     let mut config = config;
     if authority_keyring.is_some() {
         config.authority_seed_path = None;
+    }
+    // Build the one issuance policy once and bind it to the issuer, so every
+    // Capability the service signs passes the same gate as the kernel's.
+    if let Some(source) = config.capability_issuance.take() {
+        let policy = crate::issuance::capability_issuance_policy(
+            source.clock(),
+            config.issuance_policy.clone(),
+            config.runtime_assurance_policy.clone(),
+            config.receipt_db_path.as_deref(),
+            Some(&config.receipt_trust),
+            config.budget_db_path.as_deref(),
+        )?;
+        config.capability_issuance = Some(source.with_issuance_policy(policy));
     }
     validate_finding_purchase_runtime_dependencies(
         finding_purchase_executor.is_some(),
@@ -233,8 +250,9 @@ async fn serve_async_inner(
             let path = config.receipt_db_path.clone();
             let receipt_trust = config.receipt_trust.clone();
             let selected = Arc::clone(&selected);
+            let keys = receipt_store_keys.clone();
             tokio::task::spawn_blocking(move || {
-                open_service_receipt_store(path.as_deref(), receipt_trust, &selected)
+                open_service_receipt_store(path.as_deref(), receipt_trust, &selected, &keys)
             })
             .await
             .map_err(|error| {
@@ -278,7 +296,7 @@ async fn serve_async_inner(
         joint_authority_store.as_ref(),
         finding_purchase_executor.as_ref(),
     )?;
-    let state = TrustServiceState {
+    let mut state = TrustServiceState {
         finding_challenge_clock,
         config,
         authority_keyring,
@@ -290,6 +308,11 @@ async fn serve_async_inner(
         revocation_store,
         passport_revocation_oracle,
         partner_revocation_door: Arc::new(crate::trust_control::PartnerRevocationDoor::strict()),
+        trusted_partner_issuer_keys: Default::default(),
+        runtime_attestation_import_keys: None,
+        trust_service_attestation: None,
+        trusted_passport_verifier_policy_keys: None,
+        trusted_certifier_keys: None,
         receipt_store,
         receipt_query_snapshots,
         receipt_query_lane: Arc::new(tokio::sync::Semaphore::new(4)),
@@ -325,6 +348,30 @@ async fn serve_async_inner(
     {
         provision_service_authority(&state.config, state.finding_challenge_clock.clone())?;
     }
+    // Partner issuer pins are validated once, after the own authority exists,
+    // so no request ever reads the pin file.
+    state.trusted_partner_issuer_keys =
+        crate::trust_control::passport_handlers::load_trusted_partner_issuers(&state.config)?;
+    state.runtime_attestation_import_keys =
+        crate::trust_control::attestation_import_signers::load(&state.config)?;
+    state.trust_service_attestation =
+        crate::trust_control::attestation_import_signers::load_attestation_signer(&state.config)?;
+    if let Some(attestation) = state.trust_service_attestation.as_deref() {
+        receipt_store_keys.bind_attestation(attestation.public_key())?;
+    }
+    state.trusted_passport_verifier_policy_keys =
+        crate::passport_verifier::load_trusted_passport_verifier_policy_keys(
+            state
+                .config
+                .trusted_passport_verifier_policy_keys_file
+                .as_deref(),
+        )?;
+    state.trusted_certifier_keys = state
+        .config
+        .trusted_certifier_keys_file
+        .as_deref()
+        .map(|path| crate::certify::load_certifier_pins(path).map(Arc::new))
+        .transpose()?;
     state.config.require_current_receipt_trust(&selected)?;
     drop(selected);
     let controller = Arc::new(ShutdownController::install());
@@ -488,6 +535,61 @@ enum ReceiptWriterStartup {
     Seeding,
 }
 
+/// The role keys the service receipt store verifies under, loaded once at
+/// startup and installed on whichever store serves.
+///
+/// - Checkpoint: the pinned `trusted_checkpoint_keys_file`. Absent, every
+///   checkpoint-dependent path refuses with `CHECKPOINT_KEYS_UNCONFIGURED`.
+/// - Signed exports and capability lineage: [`ServiceExportSignerKeys`] over
+///   the runtime authority. It resolves nothing until the attestation key is
+///   bound, so the store's refusal stands without one.
+#[derive(Clone, Default)]
+pub(crate) struct ServiceReceiptStoreKeys {
+    checkpoint: Option<Arc<chio_core::crypto::DisjointRoleKeys>>,
+    export: ServiceExportSignerKeys,
+}
+
+impl ServiceReceiptStoreKeys {
+    /// Read the checkpoint pin file through the one pinned key parser. An
+    /// unreadable, malformed or empty file refuses to start.
+    pub(crate) fn load(config: &TrustServiceConfig) -> Result<Self, CliError> {
+        let checkpoint = config
+            .trusted_checkpoint_keys_file
+            .as_deref()
+            .map(|path| {
+                crate::load_pinned_key_file(path, chio_core::crypto::AuthorityRole::Checkpoint)
+                    .map(Arc::new)
+            })
+            .transpose()?;
+        Ok(Self {
+            checkpoint,
+            export: ServiceExportSignerKeys::new(config.capability_issuance.clone()),
+        })
+    }
+
+    /// Bind the provisioned TrustServiceAttestation key for signed exports.
+    pub(crate) fn bind_attestation(
+        &self,
+        attestation: &chio_core::crypto::PublicKey,
+    ) -> Result<(), CliError> {
+        self.export.bind_attestation(attestation)
+    }
+
+    fn install(&self, store: SqliteReceiptStore) -> SqliteReceiptStore {
+        let export: Arc<dyn chio_core::crypto::RoleKeyResolver + Send + Sync> =
+            Arc::new(self.export.clone());
+        let store = store.with_export_signer_keys(export);
+        match self.checkpoint.clone() {
+            Some(checkpoint) => {
+                let checkpoint: Arc<dyn chio_core::crypto::RoleKeyResolver + Send + Sync> =
+                    checkpoint;
+                store.with_checkpoint_signer_keys(checkpoint)
+            }
+            None => store,
+        }
+    }
+}
+
 /// Open the service's unanchored receipt store and wait for its writer.
 ///
 /// A failed seed (a poisoned verified head or a dead writer) refuses startup. A
@@ -498,6 +600,7 @@ pub(crate) fn open_service_receipt_store(
     path: Option<&Path>,
     receipt_trust: ReceiptTrustSource,
     selected: &Arc<TrustedKernelKeys>,
+    keys: &ServiceReceiptStoreKeys,
 ) -> Result<Option<Arc<SqliteReceiptStore>>, CliError> {
     // Queued startup work must still have the caller's exact enrollment.
     let require_current = || {
@@ -511,11 +614,13 @@ pub(crate) fn open_service_receipt_store(
     };
     chio_store_sqlite::receipt_query_snapshot::reclaim_abandoned_snapshots(path);
     require_current()?;
-    let store = SqliteReceiptStore::open(path, receipt_trust.clone()).map_err(|error| {
-        CliError::cli_other_error(format!(
-            "failed to open trust-control receipt store: {error}"
-        ))
-    })?;
+    let store = keys.install(
+        SqliteReceiptStore::open(path, receipt_trust.clone()).map_err(|error| {
+            CliError::cli_other_error(format!(
+                "failed to open trust-control receipt store: {error}"
+            ))
+        })?,
+    );
     store.join_writer_on_reaper();
     await_receipt_writer(&store, RECEIPT_WRITER_READY_WAIT)?;
     require_current()?;
@@ -643,11 +748,18 @@ mod windows_authority_tests {
             fiscal_runtime: None,
             enterprise_providers_file: None,
             federation_policies_file: None,
+            federation_identity: None,
+            runtime_attestation_import_signers_file: None,
+            trust_service_attestation_seed_path: None,
             scim_lifecycle_file: None,
             verifier_policies_file: None,
             verifier_challenge_db_path: None,
             passport_statuses_file: None,
             revocation_partners_file: None,
+            trusted_partner_issuers_file: None,
+            trusted_passport_verifier_policy_keys_file: None,
+            trusted_certifier_keys_file: None,
+            trusted_checkpoint_keys_file: None,
             passport_issuance_offers_file: None,
             certification_registry_file: None,
             certification_discovery_file: None,

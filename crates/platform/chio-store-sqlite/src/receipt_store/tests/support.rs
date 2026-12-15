@@ -1489,8 +1489,10 @@ pub(super) fn signed_capital_execution_instruction_fixture(
     subject_key: &str,
     amount: MonetaryAmount,
 ) -> chio_kernel::SignedCapitalExecutionInstruction {
-    let treasury = Keypair::generate();
-    let custodian = Keypair::generate();
+    // Each authority step verifies under the enrolled Subject pin, which
+    // holds one key, so treasury and custodian share it.
+    let treasury = export_role_keypair(chio_core::crypto::AuthorityRole::Subject);
+    let custodian = export_role_keypair(chio_core::crypto::AuthorityRole::Subject);
     let custodian_id = custodian.public_key().id().to_hex();
     sign_export(chio_kernel::CapitalExecutionInstructionArtifact {
         schema: chio_kernel::CAPITAL_EXECUTION_INSTRUCTION_ARTIFACT_SCHEMA.to_string(),

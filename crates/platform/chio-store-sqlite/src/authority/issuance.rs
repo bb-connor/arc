@@ -1,7 +1,12 @@
 //! Every issuance holds an independent local publication, role signer, and
 //! the authority transaction until the exact response has been verified.
 use super::*;
-use chio_kernel::authority::{lifecycle::issuer_is_live, validate_issued_capability_response_at};
+use chio_core::canonical::{CanonicalBytes, CanonicalJsonWitness};
+use chio_core::crypto::SigningOutcome;
+use chio_kernel::authority::{
+    ensure_capability_export_schema, lifecycle::issuer_is_live, sign_capability_export_with,
+    sign_reputation_credential_with, validate_issued_capability_response_at,
+};
 use chio_security_types::clock::UnixMillis;
 
 fn refused(reason: &'static str) -> AuthorityStoreError {
@@ -97,17 +102,81 @@ impl SqliteCapabilityAuthority {
         scope: ChioScope,
         ttl_seconds: u64,
     ) -> Result<CapabilityToken, AuthorityStoreError> {
+        self.sign_under_lease(
+            |lease, now| issue_bound(lease, subject, scope, ttl_seconds, now),
+            |token, after| after.as_secs() < token.expires_at,
+            "authority clock regressed or issued capability expired",
+        )
+    }
+
+    /// Sign a Capability-role export under the same enrolled head, election
+    /// fence and readback as issuance.
+    fn sign_export_with_lease(
+        &self,
+        schema_id: &str,
+        canonical: &CanonicalBytes<CanonicalJsonWitness>,
+    ) -> Result<SigningOutcome, AuthorityStoreError> {
+        self.sign_artifact_with_lease(
+            |signer| sign_capability_export_with(signer, schema_id, canonical),
+            "authority refused to sign the export",
+        )
+    }
+
+    /// Sign a reputation credential body under the same enrolled head,
+    /// election fence and readback as issuance.
+    fn sign_reputation_credential_with_lease(
+        &self,
+        canonical: &CanonicalBytes<CanonicalJsonWitness>,
+    ) -> Result<SigningOutcome, AuthorityStoreError> {
+        self.sign_artifact_with_lease(
+            |signer| sign_reputation_credential_with(signer, canonical),
+            "authority refused to sign the reputation credential",
+        )
+    }
+
+    // One signature by the enrolled head's backend, which must report the
+    // head's own key, inside the shared lease, fence and readback.
+    fn sign_artifact_with_lease(
+        &self,
+        sign: impl FnOnce(&RoleSigner) -> Result<SigningOutcome, KernelError>,
+        refusal: &'static str,
+    ) -> Result<SigningOutcome, AuthorityStoreError> {
+        self.sign_under_lease(
+            |lease, _| {
+                lease.check_backend()?;
+                let outcome = sign(lease.signer()).map_err(|_| refused(refusal))?;
+                lease.check_backend()?;
+                if outcome.public_key.as_bytes() != lease.head().issuer().as_bytes() {
+                    return Err(refused(
+                        "artifact signer differs from the enrolled signing head",
+                    ));
+                }
+                Ok(outcome)
+            },
+            |_, _| true,
+            "authority clock regressed during artifact signing",
+        )
+    }
+
+    /// Run one signing operation under a fresh enrolled-head lease inside an
+    /// IMMEDIATE authority transaction. The result is returned only after
+    /// the live head, the observed time and the signing state read back and
+    /// the transaction commits under the same lease.
+    fn sign_under_lease<T>(
+        &self,
+        sign: impl FnOnce(&AuthoritySigningLease, UnixMillis) -> Result<T, AuthorityStoreError>,
+        fresh: impl FnOnce(&T, UnixMillis) -> bool,
+        stale: &'static str,
+    ) -> Result<T, AuthorityStoreError> {
         let lease = self.select_signer()?;
         let mut connection = Self::open_connection(&self.custody)?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let now = self.clock.unix_millis()?;
         let selected = self.signing_state(&transaction, &lease, now)?;
-        let token = issue_bound(&lease, subject, scope, ttl_seconds, now)?;
+        let signed = sign(&lease, now)?;
         let after = self.clock.unix_millis()?;
-        if after.get() < now.get() || after.as_secs() >= token.expires_at {
-            return Err(refused(
-                "authority clock regressed or issued capability expired",
-            ));
+        if after.get() < now.get() || !fresh(&signed, after) {
+            return Err(refused(stale));
         }
         self.require_live_signer(&lease, &selected.snapshot, after)?;
         lifecycle::persist_observed_time(&transaction, after)?;
@@ -117,7 +186,7 @@ impl SqliteCapabilityAuthority {
         transaction.commit()?;
         self.custody.validate(&connection)?;
         lease.require_current(&selected.snapshot)?;
-        Ok(token)
+        Ok(signed)
     }
 }
 
@@ -246,6 +315,24 @@ impl CapabilityAuthority for SqliteCapabilityAuthority {
     ) -> Result<CapabilityToken, KernelError> {
         ensure_capability_issuance_supported(&scope)?;
         self.issue_with_lease(subject, scope, ttl_seconds)
+            .map_err(|error| KernelError::CapabilityIssuanceFailed(error.to_string()))
+    }
+
+    fn sign_capability_export(
+        &self,
+        schema_id: &str,
+        canonical: &CanonicalBytes<CanonicalJsonWitness>,
+    ) -> Result<SigningOutcome, KernelError> {
+        ensure_capability_export_schema(schema_id)?;
+        self.sign_export_with_lease(schema_id, canonical)
+            .map_err(|error| KernelError::CapabilityIssuanceFailed(error.to_string()))
+    }
+
+    fn sign_reputation_credential(
+        &self,
+        canonical: &CanonicalBytes<CanonicalJsonWitness>,
+    ) -> Result<SigningOutcome, KernelError> {
+        self.sign_reputation_credential_with_lease(canonical)
             .map_err(|error| KernelError::CapabilityIssuanceFailed(error.to_string()))
     }
 }

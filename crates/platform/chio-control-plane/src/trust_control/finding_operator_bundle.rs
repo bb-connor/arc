@@ -1,15 +1,14 @@
 //! Closed public-artifact bundle for the single-operator purchase runtime.
 
 use chio_finding::{
-    signed_envelope_sha256, verify_finding, verify_signed_admission, verify_signed_bond_backing,
-    verify_signed_market_terms, verify_signed_profile, verify_signed_seller_authorization,
-    verify_signed_verifier_report, Finding, SignedFindingAdmission, SignedFindingBondBacking,
-    SignedFindingChallengeVerifierProfile, SignedFindingMarketTerms,
-    SignedFindingSellerAuthorization, SignedFindingVerifierReport,
+    compute_finding_id, verify_finding, verify_signed_admission,
+    verify_signed_bond_backing, verify_signed_market_terms, verify_signed_profile,
+    verify_signed_seller_authorization, verify_signed_verifier_report, Finding,
+    SignedFindingAdmission, SignedFindingBondBacking, SignedFindingChallengeVerifierProfile,
+    SignedFindingMarketTerms, SignedFindingSellerAuthorization, SignedFindingVerifierReport,
 };
 use chio_open_market::fee_schedule::SignedOpenMarketFeeSchedule;
-use chio_open_market::fiscal_adapter::signed_fee_schedule_digest;
-use chio_open_market::listing::{ensure_generic_listing_signed_by_namespace_owner, Listing};
+use chio_open_market::listing::{Listing, SignedGenericNamespace};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -24,6 +23,9 @@ pub const FINDING_OPERATOR_BUNDLE_SCHEMA: &str = "chio.finding.operator-bundle.v
 pub struct FindingOperatorBundle {
     pub schema: String,
     pub finding: Finding,
+    /// The venue's namespace record, signed under `GovernanceAuthority`. It
+    /// names the only key whose listings the namespace admits.
+    pub namespace: SignedGenericNamespace,
     pub listing: Listing,
     pub admission: SignedFindingAdmission,
     pub market_terms: SignedFindingMarketTerms,
@@ -59,94 +61,90 @@ impl FindingOperatorBundle {
         if self.schema != FINDING_OPERATOR_BUNDLE_SCHEMA {
             return Err(FindingOperatorBundleError::UnsupportedSchema);
         }
-        verify_finding(&self.finding)
+        // Seller artifacts resolve the seller only through the market
+        // resolver (the listing pin or `partyKeys`).
+        let finding_ref = verify_finding(&self.finding, &self.finding.issuer, config)
             .map_err(|error| FindingOperatorBundleError::Artifact(error.to_string()))?;
 
         let venue = config
             .venue
             .key()
             .map_err(|error| FindingOperatorBundleError::Artifact(error.to_string()))?;
-        verify_signed_admission(&self.admission, &venue, &config.venue_id)
+        verify_signed_admission(&self.admission, &venue.id(), &config.venue_id, config)
             .map_err(|error| FindingOperatorBundleError::Artifact(error.to_string()))?;
-        let listing_key = config
-            .listing
-            .key()
+        // The listing owner comes from the authenticated namespace record,
+        // and the signer must also be in the seller set.
+        config
+            .verify_listing(&self.listing.listing, &self.namespace)
             .map_err(|error| FindingOperatorBundleError::Artifact(error.to_string()))?;
-        ensure_generic_listing_signed_by_namespace_owner(
-            &self.listing.listing,
-            "finding operator listing",
-        )
-        .map_err(FindingOperatorBundleError::Artifact)?;
         if self
             .listing
             .listing
             .body
-            .namespace_ownership
-            .signer_public_key
-            != listing_key
+            .compatibility
+            .source_artifact_sha256
+            != compute_finding_id(&self.finding)
+                .map_err(|_| FindingOperatorBundleError::Canonicalization)?
         {
-            return Err(FindingOperatorBundleError::Binding("listing authority"));
+            return Err(FindingOperatorBundleError::Binding(
+                "listing source artifact",
+            ));
         }
         self.listing
             .pricing
             .body
             .validate()
             .map_err(FindingOperatorBundleError::Artifact)?;
-        if self.listing.pricing.signer_key != listing_key
-            || !self
-                .listing
-                .pricing
-                .verify_signature(&listing_key)
-                .map_err(|error| FindingOperatorBundleError::Artifact(error.to_string()))?
-        {
-            return Err(FindingOperatorBundleError::Binding("pricing authority"));
+        match self.listing.pricing.clone().verify(config) {
+            Ok(pricing) if pricing.signer() == &self.listing.listing.signer => {}
+            _ => return Err(FindingOperatorBundleError::Binding("pricing authority")),
         }
 
-        verify_signed_seller_authorization(&self.seller_authorization)
-            .map_err(|error| FindingOperatorBundleError::Artifact(error.to_string()))?;
-        verify_signed_market_terms(&self.market_terms)
+        verify_signed_seller_authorization(
+            &self.seller_authorization,
+            &self.finding.issuer,
+            config,
+        )
+        .map_err(|error| FindingOperatorBundleError::Artifact(error.to_string()))?;
+        verify_signed_market_terms(&self.market_terms, &self.market_terms.body.seller, config)
             .map_err(|error| FindingOperatorBundleError::Artifact(error.to_string()))?;
         let governance = config
             .governance_root
             .key()
             .map_err(|error| FindingOperatorBundleError::Artifact(error.to_string()))?;
-        verify_signed_profile(&self.verifier_profile, &governance)
+        verify_signed_profile(&self.verifier_profile, &governance.id(), config)
             .map_err(|error| FindingOperatorBundleError::Artifact(error.to_string()))?;
         let collateral = config
             .collateral
             .key()
             .map_err(|error| FindingOperatorBundleError::Artifact(error.to_string()))?;
-        verify_signed_bond_backing(&self.bond_backing, &collateral)
+        verify_signed_bond_backing(&self.bond_backing, &collateral.id(), config)
             .map_err(|error| FindingOperatorBundleError::Artifact(error.to_string()))?;
         let verifier = config
             .verifier_report
             .key()
             .map_err(|error| FindingOperatorBundleError::Artifact(error.to_string()))?;
-        verify_signed_verifier_report(&self.verifier_report, &verifier)
+        verify_signed_verifier_report(&self.verifier_report, &verifier.id(), config)
             .map_err(|error| FindingOperatorBundleError::Artifact(error.to_string()))?;
         self.fee_schedule
             .body
             .validate()
             .map_err(FindingOperatorBundleError::Artifact)?;
-        if !self
-            .fee_schedule
-            .verify_signature(&self.fee_schedule.signer_key)
-            .map_err(|error| FindingOperatorBundleError::Artifact(error.to_string()))?
-            || !config
-                .fee_schedule_operators()
-                .map_err(|error| FindingOperatorBundleError::Artifact(error.to_string()))?
-                .contains(&self.fee_schedule.signer_key)
-        {
+        // The schedule verifies only under an enrolled OperatorConfig key.
+        if self.fee_schedule.clone().verify(config).is_err() {
             return Err(FindingOperatorBundleError::Binding(
                 "fee schedule authority",
             ));
         }
 
-        self.verify_bindings()?;
+        self.verify_bindings(finding_ref)?;
         self.verify_liveness(now)
     }
 
-    fn verify_bindings(&self) -> Result<(), FindingOperatorBundleError> {
+    fn verify_bindings(
+        &self,
+        finding_ref: chio_core::receipt::lineage::SignedBodyRef,
+    ) -> Result<(), FindingOperatorBundleError> {
         let admission = &self.admission.body;
         if admission.finding_id != self.finding.finding_id
             || self.market_terms.body.finding_id != self.finding.finding_id
@@ -156,11 +154,10 @@ impl FindingOperatorBundle {
         {
             return Err(FindingOperatorBundleError::Binding("finding identity"));
         }
-        let finding_sha256 = canonical_sha256(&self.finding)?;
-        if admission.finding_artifact_sha256 != finding_sha256
-            || self.market_terms.body.finding_artifact_sha256 != finding_sha256
-            || self.seller_authorization.body.finding_artifact_sha256 != finding_sha256
-            || self.verifier_report.body.finding_artifact_sha256 != finding_sha256
+        if admission.finding_artifact_ref != finding_ref
+            || self.market_terms.body.finding_artifact_ref != finding_ref
+            || self.seller_authorization.body.finding_artifact_ref != finding_ref
+            || self.verifier_report.body.finding_artifact_ref != finding_ref
         {
             return Err(FindingOperatorBundleError::Binding("finding artifact"));
         }
@@ -174,50 +171,50 @@ impl FindingOperatorBundle {
         }
         let checks = [
             (
-                admission.listing_envelope_sha256.as_str(),
-                signed_envelope_sha256(&self.listing.listing)
+                admission.listing_ref,
+                self.listing.listing.body_ref()
                     .map_err(|_| FindingOperatorBundleError::Canonicalization)?,
                 "listing envelope",
             ),
             (
-                admission.pricing_hint_envelope_sha256.as_str(),
-                signed_envelope_sha256(&self.listing.pricing)
+                admission.pricing_hint_ref,
+                self.listing.pricing.body_ref()
                     .map_err(|_| FindingOperatorBundleError::Canonicalization)?,
                 "pricing envelope",
             ),
             (
-                admission.seller_authorization_envelope_sha256.as_str(),
-                signed_envelope_sha256(&self.seller_authorization)
+                admission.seller_authorization_ref,
+                self.seller_authorization.body_ref()
                     .map_err(|_| FindingOperatorBundleError::Canonicalization)?,
                 "seller authorization envelope",
             ),
             (
-                admission.terms_envelope_sha256.as_str(),
-                signed_envelope_sha256(&self.market_terms)
+                admission.terms_ref,
+                self.market_terms.body_ref()
                     .map_err(|_| FindingOperatorBundleError::Canonicalization)?,
                 "terms envelope",
             ),
             (
-                admission.profile_envelope_sha256.as_str(),
-                signed_envelope_sha256(&self.verifier_profile)
+                admission.profile_ref,
+                self.verifier_profile.body_ref()
                     .map_err(|_| FindingOperatorBundleError::Canonicalization)?,
                 "profile envelope",
             ),
             (
-                admission.backing_envelope_sha256.as_str(),
-                signed_envelope_sha256(&self.bond_backing)
+                admission.backing_ref,
+                self.bond_backing.body_ref()
                     .map_err(|_| FindingOperatorBundleError::Canonicalization)?,
                 "backing envelope",
             ),
             (
-                admission.verifier_report_envelope_sha256.as_str(),
-                signed_envelope_sha256(&self.verifier_report)
+                admission.verifier_report_ref,
+                self.verifier_report.body_ref()
                     .map_err(|_| FindingOperatorBundleError::Canonicalization)?,
                 "verifier report envelope",
             ),
             (
-                admission.fee_schedule_envelope_sha256.as_str(),
-                signed_fee_schedule_digest(&self.fee_schedule)
+                admission.fee_schedule_ref,
+                self.fee_schedule.body_ref()
                     .map_err(|_| FindingOperatorBundleError::Canonicalization)?,
                 "fee schedule envelope",
             ),
@@ -288,10 +285,4 @@ impl FindingOperatorBundle {
         chio_core::canonical_json_bytes(self)
             .map_err(|_| FindingOperatorBundleError::Canonicalization)
     }
-}
-
-fn canonical_sha256<T: Serialize>(value: &T) -> Result<String, FindingOperatorBundleError> {
-    chio_core::canonical_json_bytes(value)
-        .map(|bytes| chio_core::sha256_hex(&bytes))
-        .map_err(|_| FindingOperatorBundleError::Canonicalization)
 }

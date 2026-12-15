@@ -54,10 +54,6 @@ async fn next_event<T: 'static>(
     }
 }
 
-pub(super) fn cleanup_socket_for_export(db: &rusqlite::Connection) -> Result<(), CliError> {
-    socket::cleanup_for_export(db)
-}
-
 /// Read completion from the bound journal while the caller owns the stopped host.
 pub(super) fn completed_snapshot(host: &Host, path: &Path) -> Result<serde_json::Value, CliError> {
     if !host.lease.directory.path().join("runner.db").is_file() {
@@ -81,9 +77,10 @@ pub(super) fn run(
     state: &Path,
     plan: &Path,
     receipt_trust: &chio_kernel::receipt_store::ReceiptTrustSource,
+    kernel_roles: &crate::KernelRoleSeedFiles,
 ) -> Result<(), CliError> {
     let plan: Plan = read_json(plan)?;
-    let host = Host::open(state, true, receipt_trust)?;
+    let host = Host::open(state, true, receipt_trust, kernel_roles)?;
     plan.validate(&host)?;
     // Direct workers do not need container custody. Resolve the external
     // Receipt pin before any worker, listener or engine is started.

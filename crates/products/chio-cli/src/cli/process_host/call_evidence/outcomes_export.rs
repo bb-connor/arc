@@ -9,8 +9,9 @@ pub(crate) fn export(
     plan: &Path,
     output: &Path,
     receipt_trust: &chio_kernel::receipt_store::ReceiptTrustSource,
+    kernel_roles: &crate::KernelRoleSeedFiles,
 ) -> Result<(), CliError> {
-    let host = Host::open(state, false, receipt_trust)?;
+    let host = Host::open(state, false, receipt_trust, kernel_roles)?;
     let signer = host.receipt_signer()?;
     host.checkpoint_receipts()?;
     let directory = host.lease.directory.path();
@@ -104,6 +105,8 @@ pub(crate) fn export(
         .map_err(error)?
         .ok_or_else(|| error("missing retained family usage"))?;
     let native = native::export(&host.record.config, &calls)?;
+    let keys = host.evidence_keys()?;
+    let snapshot = host.kernel.authority_snapshot();
     let run = Outcomes {
         schema: OUTCOMES_SCHEMA.into(),
         runtime_id: host.runtime.runtime_id().into(),
@@ -133,7 +136,8 @@ pub(crate) fn export(
     verify_outcomes(
         &signed,
         &run,
-        signer.pin(),
+        &keys,
+        super::super::super::nonce_evidence::NonceTrust::Live(&snapshot),
         host.runtime.runtime_id(),
         &native.pins,
     )?;

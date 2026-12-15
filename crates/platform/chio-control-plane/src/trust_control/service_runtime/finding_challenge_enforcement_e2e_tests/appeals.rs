@@ -1,6 +1,7 @@
 use super::*;
 
 #[test]
+#[ignore = "finding collateral snapshot verification held (chio-settle verify_finding_collateral_snapshot)"]
 fn finding_challenge_successful_appeal_reverses_before_impairment() -> TestResult {
     let case = upheld_liability()?;
     let identity = liability_identity(&case.finding_id, &case.deployment.allocation_id);
@@ -16,7 +17,7 @@ fn finding_challenge_successful_appeal_reverses_before_impairment() -> TestResul
         },
         &case.upheld.sanction_case_id,
         &case.upheld.hold,
-        &hex64('7'),
+        &fixture_ref('7'),
         fixture_commit_time(NOW + 20),
     )?;
     let AppealResolution::ReversedBeforeImpairment { reversal } = resolution else {

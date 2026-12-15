@@ -14,8 +14,6 @@ pub mod issuance;
 pub mod public_registry;
 #[path = "service_runtime/remote_admission.rs"]
 pub(crate) mod remote_admission;
-#[path = "service_runtime/remote_authority.rs"]
-pub mod remote_authority;
 #[path = "service_runtime/remote_stores.rs"]
 pub mod remote_stores;
 #[path = "service_runtime/reputation.rs"]
@@ -30,7 +28,7 @@ mod tests;
 use super::*;
 
 #[cfg(test)]
-pub(crate) use init::open_service_receipt_store;
+pub(crate) use init::{open_service_receipt_store, ServiceReceiptStoreKeys};
 #[cfg(test)]
 pub(crate) fn provision_service_authority(
     config: &TrustServiceConfig,

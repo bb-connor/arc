@@ -3,7 +3,7 @@ use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::Path;
 
-use chio_core::{canonical_json_bytes, sha256_hex, PublicKey, Signature, SigningAlgorithm};
+use chio_core::{canonical_json_bytes, sha256_hex, PublicKey, Signature};
 use chio_manifest::{
     verify_manifest, DeclassificationPurpose, NativeSyscallProfile, NetworkDestination,
     SignedManifest, ToolManifest, TOOL_MANIFEST_SCHEMA,
@@ -441,7 +441,7 @@ fn build_shadow_migration_report(
             server_id: verified.manifest.server_id.clone(),
             source_schema: verified.source_schema.clone(),
             registered_key_id: verified.registration.registered_key_id.clone(),
-            signer_public_key: verified.registration.signed_envelope.signer_key.to_hex(),
+            signer_public_key: verified.registration.signed_envelope.signer_key.to_text(),
             canonical_manifest_digest: verified.source_manifest_digest.clone(),
             signed_envelope_digest: verified.signed_envelope_digest.clone(),
             outcome: ManifestOutcome::Verified,
@@ -482,12 +482,6 @@ fn validate_key_registry(
     let mut by_key = BTreeSet::new();
     for registered in keys {
         validate_identifier(&format!("{label} key id"), &registered.key_id)?;
-        if registered.public_key.algorithm() != SigningAlgorithm::Ed25519 {
-            return Err(ShadowMigrationError::Invalid(format!(
-                "{label} key {} is not Ed25519",
-                registered.key_id
-            )));
-        }
         if by_id
             .insert(registered.key_id.clone(), registered.public_key.clone())
             .is_some()
@@ -497,10 +491,10 @@ fn validate_key_registry(
                 registered.key_id
             )));
         }
-        if !by_key.insert(registered.public_key.to_hex()) {
+        if !by_key.insert(registered.public_key.id()) {
             return Err(ShadowMigrationError::Invalid(format!(
                 "duplicate {label} public key {}",
-                registered.public_key.to_hex()
+                registered.public_key.id().to_hex()
             )));
         }
     }
@@ -515,12 +509,6 @@ fn verify_registered_manifest(
         return Err(ShadowMigrationError::Invalid(format!(
             "manifest {} signer does not match registered key {}",
             registration.registry_id, registration.registered_key_id
-        )));
-    }
-    if registration.signed_envelope.signature.algorithm() != SigningAlgorithm::Ed25519 {
-        return Err(ShadowMigrationError::Invalid(format!(
-            "manifest {} signature is not Ed25519",
-            registration.registry_id
         )));
     }
     let valid = match chio_core::crypto::verify_wrapped(
@@ -574,7 +562,6 @@ fn verify_registered_manifest(
     let signed = SignedManifest {
         manifest: manifest.clone(),
         signature: registration.signed_envelope.signature.clone(),
-        signer_key: registration.signed_envelope.signer_key.clone(),
     };
     verify_manifest(&signed, registered_key).map_err(ShadowMigrationError::Manifest)?;
 

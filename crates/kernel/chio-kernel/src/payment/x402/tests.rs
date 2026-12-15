@@ -1,6 +1,6 @@
 use super::*;
 use crate::execution_nonce::InMemoryExecutionNonceStore;
-use crate::payment::test_http::{spawn_json_server, spawn_once_json_server};
+use crate::payment::test_http::{header_value, spawn_json_server, spawn_once_json_server};
 use crate::payment::{PaymentJournalRecord, PaymentJournalTransition};
 use chio_security_types::clock::{
     ClockError, ClockReading, FixedClock, MonotonicInstant, UnixMillis,
@@ -166,7 +166,10 @@ fn authorize_verifies_then_settles_and_returns_the_rail_identity() {
     assert!(verify.starts_with("POST /verify HTTP/1.1"));
     assert!(settle.starts_with("POST /settle HTTP/1.1"));
     for captured in [&verify, &settle] {
-        assert!(captured.contains("Authorization: Bearer facilitator-token"));
+        assert_eq!(
+            header_value(captured, "authorization"),
+            Some("Bearer facilitator-token")
+        );
         assert!(captured.contains("\"x402Version\":2"));
         assert!(captured.contains("\"paymentPayload\":{"));
         assert!(captured.contains("\"paymentRequirements\":{"));

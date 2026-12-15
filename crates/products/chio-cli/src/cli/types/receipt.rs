@@ -11,7 +11,7 @@ pub(crate) enum ReceiptCommands {
         /// File containing one independently trusted kernel public key for receipts.
         /// Use canonical `pk1.` text without whitespace or a trailing newline.
         #[arg(long)]
-        trusted_kernel_pubkey: PathBuf,
+        trusted_receipt_key: PathBuf,
     },
     /// Bind a process response to a frozen request and independently selected context.
     /// Verifies the receipt, result content and decision. Does not verify execution nonces.
@@ -26,7 +26,7 @@ pub(crate) enum ReceiptCommands {
         /// File containing one independently trusted kernel public key for receipts.
         /// Use canonical `pk1.` text without whitespace or a trailing newline.
         #[arg(long)]
-        trusted_kernel_pubkey: PathBuf,
+        trusted_receipt_key: PathBuf,
     },
     /// Verify a released native launch against its signed policy and external pins.
     /// Does not establish target death, call completion or a terminal outcome.
@@ -177,7 +177,7 @@ pub(crate) enum ReceiptCommands {
         /// Repeat for distinct keys during rotation. Without a key, the signature
         /// remains unverified and the receipt is never reported as authorized.
         #[arg(long)]
-        trusted_kernel_pubkey: Vec<PathBuf>,
+        trusted_receipt_key: Vec<PathBuf>,
     },
 }
 
@@ -207,12 +207,13 @@ pub(crate) enum ReceiptCheckpointCommands {
         #[arg(long, default_value_t = 1024, value_parser = clap::value_parser!(u64).range(1..))]
         max_batch: u64,
     },
-    /// Create the next receipt checkpoint, signed by the kernel keypair.
+    /// Create the next receipt checkpoint, signed by the kernel's Checkpoint key.
     Create {
         #[command(flatten)]
         receipt_keys: crate::runtime_cli::receipt_trust::ReportReceiptKeys,
-        /// Kernel checkpoint signing-seed file.
-        #[arg(long)]
+        /// Existing `checkpoint` role seed file of the kernel
+        /// (`chio key generate --role checkpoint`).
+        #[arg(long = "kernel-checkpoint-seed-file", value_name = "FILE")]
         kernel_seed_file: PathBuf,
         /// Maximum number of receipts to include in the checkpoint batch.
         #[arg(long, default_value_t = 1024, value_parser = clap::value_parser!(u64).range(1..))]
@@ -227,9 +228,17 @@ pub(crate) enum EvidenceCommands {
         /// Output directory for the evidence package. Must not already contain files.
         #[arg(long)]
         output: PathBuf,
-        /// Existing private kernel seed file used to sign the complete export.
-        #[arg(long)]
-        kernel_seed_file: PathBuf,
+        /// The kernel's role seed files; the package commitment is signed
+        /// with its Receipt role file.
+        #[command(flatten)]
+        kernel_roles: crate::KernelRoleSeedFiles,
+        /// Receipt keys the stored receipts verify under, including the kernel.s
+        /// own --kernel-receipt-key.
+        #[command(flatten)]
+        receipt_keys: crate::cert::CertificateReceiptKeys,
+        /// Checkpoint keys for the receipt log. At least one is required.
+        #[command(flatten)]
+        checkpoint_keys: crate::cert::CheckpointKeys,
         /// Filter tool receipts by capability ID.
         #[arg(long)]
         capability: Option<String>,
@@ -277,6 +286,11 @@ pub(crate) enum EvidenceCommands {
         /// trusted kernel key and the checkpoint trust anchor.
         #[arg(long)]
         trust: PathBuf,
+        /// pk1 pin file (`{"signerPublicKeys":[...]}`) of the operator's own
+        /// Receipt keys. Required to import into --receipt-db; with
+        /// --control-url the service uses its own enrolled set.
+        #[arg(long, value_name = "PATH")]
+        trusted_receipt_keys_file: Option<PathBuf>,
     },
     /// Create a signed bilateral receipt-sharing policy document.
     FederationPolicy {
@@ -292,7 +306,7 @@ pub(crate) enum EvidenceFederationPolicyCommands {
         /// Output JSON file for the signed policy document.
         #[arg(long)]
         output: PathBuf,
-        /// Persistent seed file used to sign the policy document.
+        /// Existing `federation_identity` role seed file (`chio key generate --role federation_identity`).
         #[arg(long)]
         signing_seed_file: PathBuf,
         /// Human-readable identifier for the issuing organization.
@@ -331,6 +345,32 @@ pub(crate) enum EvidenceFederationPolicyCommands {
     },
 }
 
+/// The operator's pinned certifier keys. A certification check verifies only
+/// under a certifier pinned here (Subject role); its embedded key is never
+/// trusted.
+#[derive(clap::Args, Clone, Debug, Default)]
+pub(crate) struct CertifierPinsFile {
+    /// pk1 pin file (`{"signerPublicKeys":[...]}`) of the trusted certifier keys.
+    #[arg(long = "trusted-certifier-keys-file", value_name = "PATH")]
+    pub(crate) trusted_certifier_keys_file: Option<PathBuf>,
+}
+
+impl CertifierPinsFile {
+    /// The pin file, for commands that verify a check locally.
+    pub(crate) fn required(&self) -> Result<&std::path::Path, crate::CliError> {
+        self.trusted_certifier_keys_file.as_deref().ok_or_else(|| {
+            crate::CliError::attest_error(format!(
+                "{}: verifying a certification check requires --trusted-certifier-keys-file",
+                chio_control_plane::certify::CERTIFIER_PINS_UNCONFIGURED
+            ))
+        })
+    }
+
+    pub(crate) fn optional(&self) -> Option<&std::path::Path> {
+        self.trusted_certifier_keys_file.as_deref()
+    }
+}
+
 #[derive(Subcommand)]
 pub(crate) enum CertifyCommands {
     /// Evaluate conformance evidence and emit a signed pass/fail certification artifact.
@@ -356,7 +396,7 @@ pub(crate) enum CertifyCommands {
         /// Certification criteria profile to apply.
         #[arg(long, default_value = "conformance-all-pass-v1")]
         criteria_profile: String,
-        /// Persistent seed file used to sign certification artifacts.
+        /// Existing `subject` role seed file of the certifier (`chio key generate --role subject`).
         #[arg(long)]
         signing_seed_file: PathBuf,
     },
@@ -366,6 +406,8 @@ pub(crate) enum CertifyCommands {
         /// Input path for the signed certification artifact JSON.
         #[arg(long)]
         input: PathBuf,
+        #[command(flatten)]
+        certifier_pins: CertifierPinsFile,
     },
 
     /// Publish, resolve, and revoke certification artifacts in a registry.
@@ -385,6 +427,8 @@ pub(crate) enum CertifyRegistryCommands {
         /// Local registry file to update when not using --control-url.
         #[arg(long)]
         certification_registry_file: Option<PathBuf>,
+        #[command(flatten)]
+        certifier_pins: CertifierPinsFile,
     },
 
     /// Publish one certification artifact across configured discovery-network operators.
@@ -398,6 +442,8 @@ pub(crate) enum CertifyRegistryCommands {
         /// Optional operator id allowlist. Repeat to target specific operators.
         #[arg(long = "operator-id")]
         operator_ids: Vec<String>,
+        #[command(flatten)]
+        certifier_pins: CertifierPinsFile,
     },
 
     /// List certification artifacts from a local or remote registry.
@@ -489,6 +535,9 @@ pub(crate) enum CertifyRegistryCommands {
         /// Optional allowed evidence profile. Repeat to allow multiple profiles.
         #[arg(long = "evidence-profile")]
         allowed_evidence_profiles: Vec<String>,
+        /// Required without --control-url: remote entries verify under these pins.
+        #[command(flatten)]
+        certifier_pins: CertifierPinsFile,
     },
 
     /// Revoke one certification artifact in a local or remote registry.

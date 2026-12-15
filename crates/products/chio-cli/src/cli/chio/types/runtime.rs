@@ -9,7 +9,7 @@ pub(crate) enum ChioRuntimeCommands {
         #[arg(long, value_name = "PATH")]
         body: PathBuf,
 
-        /// Hex-encoded 32-byte Ed25519 signing seed file.
+        /// Existing `operator_config` role seed file (`chio key generate --role operator_config`).
         #[arg(long = "signing-seed-file", value_name = "PATH")]
         signing_seed_file: PathBuf,
 
@@ -35,6 +35,11 @@ pub(crate) enum ChioRuntimeCommands {
         /// Runtime loopback scenario JSON.
         #[arg(long, value_name = "PATH")]
         scenario: PathBuf,
+
+        /// Owner-only `chio.attest-loopback.role-seeds.v1` file: one seed
+        /// per loopback role holder.
+        #[arg(long, value_name = "PATH")]
+        role_seeds_file: PathBuf,
 
         /// Static proof package used as the parity baseline.
         #[arg(

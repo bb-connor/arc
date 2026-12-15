@@ -1,6 +1,5 @@
 // The broker reads the original kernel capture; it cannot acquire another hold.
 use super::*;
-use chio_core::crypto::Ed25519Backend;
 use chio_kernel::admission_operation::AdmissionDigest;
 use chio_kernel::budget_store::BudgetInvocationCaptureDecision;
 use chio_kernel::supplemental_admission::{
@@ -387,7 +386,7 @@ fn install_broker(
             },
             trusted_receipt_signer: Keypair::from_seed(&[35; 32]).public_key(),
         },
-        authority_signer: Arc::new(Ed25519Backend::new(Keypair::from_seed(&[34; 32]))),
+        authority_signer: Arc::new(Keypair::from_seed(&[34; 32])),
         revocation_authority_domain: "native-broker-domain".into(),
     };
     let mut other = route.clone();
@@ -440,7 +439,7 @@ fn install_broker(
             issuer: issuer.public_key(),
             capability_id: "native-broker-cap".into(),
             parent_capability_id: fixture.request.capability.id.clone(),
-            subject: fixture.agent.public_key(),
+            subject: fixture.agent.public_key().id(),
             audience: "native-broker".into(),
             issued_at_unix_seconds: now,
             not_before_unix_seconds: now,
@@ -470,11 +469,10 @@ fn install_broker(
             revocation_id: "native-broker-revocation".into(),
             proof: ProofBinding {
                 mode: ProofMode::PublicKey,
-                caller_public_key: fixture.agent.public_key(),
                 nonce_ttl_seconds: 300,
             },
         },
-        &Ed25519Backend::new(issuer),
+        &issuer,
         true,
     )?;
     let proof = issue_request_proof(&capability, &request, "1".repeat(32), now, &fixture.agent)?;
@@ -484,6 +482,10 @@ fn install_broker(
         capability,
         proof,
         request,
+        keys: chio_secret_broker::protocol::SubjectKey::new(
+            fixture.agent.public_key().id(),
+            fixture.agent.public_key(),
+        )?,
     };
     fixture.request.arguments = serde_json::to_value(&execute)?;
     fixture.request.supplemental_authorization = Some(serde_json::from_value(serde_json::json!({

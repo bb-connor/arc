@@ -8,6 +8,8 @@ use chio_control_plane::trust_control::finding_purchase_routes::{
 };
 use chio_finding_verifier::MAX_RAW_FINDING_BYTES;
 
+#[path = "finding/http.rs"]
+mod finding_http;
 #[path = "finding/verify.rs"]
 mod finding_verify;
 use finding_verify::cmd_finding_verify;
@@ -202,6 +204,7 @@ pub(crate) fn dispatch_finding(
             id,
             feed,
             operator_authorization,
+            status_operator_key,
             service_bond,
             rollback_floor,
             max_epoch_age_secs,
@@ -209,6 +212,7 @@ pub(crate) fn dispatch_finding(
             &id,
             &feed,
             &operator_authorization,
+            &status_operator_key,
             &service_bond,
             &rollback_floor,
             max_epoch_age_secs,
@@ -219,6 +223,7 @@ pub(crate) fn dispatch_finding(
             finding,
             class,
             evidence,
+            trusted_finding_issuer_key,
             challenger_key,
             venue_audit,
             dry_run,
@@ -226,6 +231,7 @@ pub(crate) fn dispatch_finding(
             &finding,
             class,
             &evidence,
+            &trusted_finding_issuer_key,
             challenger_key.as_deref(),
             venue_audit,
             dry_run,
@@ -234,6 +240,15 @@ pub(crate) fn dispatch_finding(
             control_token.as_deref(),
         ),
     }
+}
+
+/// A Finding operator key as the Subject role signer that operator
+/// artifacts (findings, status epochs, retractions, authority status) use.
+fn operator_subject_signer(key: chio_core::Keypair) -> chio_core::crypto::RoleSigner {
+    chio_core::crypto::RoleSigner::new(
+        chio_core::crypto::AuthorityRole::Subject,
+        std::sync::Arc::new(key),
+    )
 }
 
 /// The venue base URL every finding surface resolves against.
@@ -266,7 +281,7 @@ pub(super) fn require_finding_id(value: &str) -> Result<&str, CliError> {
     }
 }
 
-fn http_status_error(status: u16, response: ureq::Response) -> CliError {
+fn http_status_error(status: u16, response: finding_http::HttpResponse) -> CliError {
     let _ = response;
     CliError::transport_error(format!("finding request failed with HTTP {status}"))
 }
@@ -276,17 +291,14 @@ fn http_status_error(status: u16, response: ureq::Response) -> CliError {
 /// response body is the canonical artifact and never a reserialization.
 pub(super) fn fetch_finding_bytes(control_url: &str, finding_id: &str) -> Result<String, CliError> {
     let url = finding_endpoint(control_url, &format!("/v1/findings/{finding_id}"));
-    // CHIO_EGRESS_LINT_ALLOW_DIRECT_UREQ: operator CLI request to the --control-url venue the
-    // operator named
-    match ureq::get(&url)
-        .timeout(std::time::Duration::from_secs(30))
-        .call()
-    {
-        Ok(response) => read_bounded_response(response, MAX_RAW_FINDING_BYTES, "finding response"),
-        Err(ureq::Error::Status(status, _)) => Err(CliError::transport_error(format!(
+    match finding_http::get(&url) {
+        Ok(finding_http::Reply::Success(response)) => {
+            read_bounded_response(response, MAX_RAW_FINDING_BYTES, "finding response")
+        }
+        Ok(finding_http::Reply::Status(status, _)) => Err(CliError::transport_error(format!(
             "finding request failed with status {status}"
         ))),
-        Err(ureq::Error::Transport(error)) => Err(CliError::transport_error(format!(
+        Err(error) => Err(CliError::transport_error(format!(
             "transport request failed: {error}"
         ))),
     }
@@ -322,26 +334,19 @@ fn cmd_finding_publish(
 
     let accepted = finding_verify::strict_finding_ingress(artifact, "publish input")?;
     let endpoint = finding_endpoint(url, FINDING_PUBLISH_PATH);
-    // CHIO_EGRESS_LINT_ALLOW_DIRECT_UREQ: operator CLI request to the --control-url venue the
-    // operator named
-    let response = match ureq::post(&endpoint)
-        .timeout(std::time::Duration::from_secs(30))
-        .set(AUTHORIZATION_HEADER, &format!("Bearer {token}"))
-        .set("Content-Type", "application/json")
-        .send_string(&accepted.raw)
-    {
-        Ok(response) => response,
-        Err(ureq::Error::Status(status, response)) => {
+    let response = match finding_http::post_json(&endpoint, token, accepted.raw.as_bytes()) {
+        Ok(finding_http::Reply::Success(response)) => response,
+        Ok(finding_http::Reply::Status(status, response)) => {
             return Err(http_status_error(status, response))
         }
-        Err(ureq::Error::Transport(error)) => {
+        Err(error) => {
             return Err(CliError::transport_error(format!(
                 "transport request failed: {error}"
             )))
         }
     };
     let published: FindingPublishResponse = crate::input::json(&crate::input::read_stream(
-        response.into_reader(),
+        finding_http::into_reader(response),
         crate::input::MAX_DOCUMENT_BYTES,
     )?)?;
 
@@ -437,21 +442,16 @@ fn cmd_finding_search(
     })?;
     let endpoint = format!("{}?{encoded}", finding_endpoint(url, FINDING_SEARCH_PATH));
 
-    // CHIO_EGRESS_LINT_ALLOW_DIRECT_UREQ: operator CLI request to the --control-url venue the
-    // operator named
-    let body = match ureq::get(&endpoint)
-        .timeout(std::time::Duration::from_secs(30))
-        .call()
-    {
-        Ok(response) => read_bounded_response(
+    let body = match finding_http::get(&endpoint) {
+        Ok(finding_http::Reply::Success(response)) => read_bounded_response(
             response,
             crate::input::MAX_DOCUMENT_BYTES,
             "search response",
         )?,
-        Err(ureq::Error::Status(status, response)) => {
+        Ok(finding_http::Reply::Status(status, response)) => {
             return Err(http_status_error(status, response))
         }
-        Err(ureq::Error::Transport(error)) => {
+        Err(error) => {
             return Err(CliError::transport_error(format!(
                 "transport request failed: {error}"
             )))
@@ -517,7 +517,7 @@ struct FindingPurchaseErrorBody {
     message: String,
 }
 
-fn purchase_http_status_error(status: u16, response: ureq::Response) -> CliError {
+fn purchase_http_status_error(status: u16, response: finding_http::HttpResponse) -> CliError {
     let body = match read_bounded_response(
         response,
         FINDING_PURCHASE_ERROR_MAX_BYTES,
@@ -594,19 +594,12 @@ fn cmd_finding_buy(
 
     let request_bytes = chio_core::canonical_json_bytes(&request)?;
     let endpoint = finding_endpoint(url, &format!("/v1/findings/{finding_id}/purchase"));
-    // CHIO_EGRESS_LINT_ALLOW_DIRECT_UREQ: operator CLI request to the --control-url venue the
-    // operator named
-    let response = match ureq::post(&endpoint)
-        .timeout(std::time::Duration::from_secs(30))
-        .set(AUTHORIZATION_HEADER, &format!("Bearer {token}"))
-        .set("Content-Type", "application/json")
-        .send_bytes(&request_bytes)
-    {
-        Ok(response) => response,
-        Err(ureq::Error::Status(status, response)) => {
+    let response = match finding_http::post_json(&endpoint, token, &request_bytes) {
+        Ok(finding_http::Reply::Success(response)) => response,
+        Ok(finding_http::Reply::Status(status, response)) => {
             return Err(purchase_http_status_error(status, response))
         }
-        Err(ureq::Error::Transport(error)) => {
+        Err(error) => {
             return Err(CliError::transport_error(format!(
                 "transport request failed: {error}"
             )))
@@ -623,13 +616,12 @@ fn cmd_finding_buy(
 }
 
 fn read_bounded_response(
-    response: ureq::Response,
+    response: finding_http::HttpResponse,
     max_bytes: usize,
     label: &str,
 ) -> Result<String, CliError> {
     let mut bytes = Vec::new();
-    response
-        .into_reader()
+    finding_http::into_reader(response)
         .take(max_bytes.saturating_add(1) as u64)
         .read_to_end(&mut bytes)
         .map_err(|error| CliError::transport_error(format!("failed to read {label}: {error}")))?;
@@ -708,7 +700,7 @@ fn emit_purchase_result(result: &FindingPurchaseResult, json_output: bool) -> Re
     println!("request_id:        {}", result.request_id);
     println!("finding_id:        {}", result.finding_id);
     println!("payer:             {}", result.payer);
-    println!("payer_key:         {}", result.payer_key.to_hex());
+    println!("payer_key:         {}", result.payer_key.to_text());
     println!(
         "verdict:           {}",
         match result.verdict {
@@ -852,6 +844,7 @@ fn load_status_service_bond(
     path: &Path,
     expected_feed: &str,
     authorization: &chio_finding::FindingStatusOperatorAuthorization,
+    status_operator_key: &chio_core::crypto::PublicKey,
     authorization_sha256: &str,
     now: u64,
 ) -> Result<chio_control_plane::trust_control::FindingStatusServiceBond, CliError> {
@@ -884,7 +877,7 @@ fn load_status_service_bond(
         role: chio_control_plane::trust_control::FINDING_STATUS_OPERATOR_ROLE.to_owned(),
         authority: chio_control_plane::trust_control::FindingAuthorityPin {
             authority_id: authorization.operator.authority_id.clone(),
-            key_hex: authorization.operator.key.to_hex(),
+            public_key: status_operator_key.to_text(),
             key_epoch: authorization.operator.key_epoch,
             valid_from: authorization.operator.valid_from,
             valid_until: authorization.operator.valid_until,
@@ -916,6 +909,7 @@ fn verify_status_projection(
     expected_service_bond_evidence_sha256: &str,
     max_epoch_age_secs: u64,
     trusted_now: u64,
+    keys: &dyn chio_core::crypto::RoleKeyResolver,
 ) -> Result<(), CliError> {
     if response.feed_id != expected_feed || response.finding_id != expected_finding {
         return Err(CliError::cli_other_error(
@@ -958,7 +952,6 @@ fn verify_status_projection(
         map_epoch,
         finding_id,
         epoch_id,
-        epoch_sha256,
         epoch_b64,
         root_hash,
         checked_at,
@@ -970,7 +963,6 @@ fn verify_status_projection(
             value.map_epoch,
             value.finding_id.as_str(),
             value.status_epoch_id.as_str(),
-            value.status_epoch_sha256.as_str(),
             value.signed_status_epoch_b64.as_str(),
             value.root_hash.as_str(),
             value.checked_at,
@@ -982,7 +974,6 @@ fn verify_status_projection(
             value.map_epoch,
             value.finding_id.as_str(),
             value.status_epoch_id.as_str(),
-            value.status_epoch_sha256.as_str(),
             value.signed_status_epoch_b64.as_str(),
             value.root_hash.as_str(),
             value.checked_at,
@@ -994,7 +985,6 @@ fn verify_status_projection(
         || response.map_epoch != map_epoch
         || response.finding_id != finding_id
         || response.epoch_id != epoch_id
-        || response.signed_epoch_sha256 != epoch_sha256
         || response.signed_epoch_b64 != epoch_b64
         || response.root_hash != root_hash
         || response.checked_at != checked_at
@@ -1022,14 +1012,8 @@ fn verify_status_projection(
         || epoch.body.status_epoch_id != response.epoch_id
         || epoch.body.root_hash != response.root_hash
         || epoch.body.valid_until != response.valid_until
-        || epoch.signer_key != epoch.body.operator_key
-        || !epoch
-            .verify_signature(&epoch.body.operator_key)
-            .map_err(|error| {
-                CliError::cli_other_error(format!(
-                    "finding status epoch signature check failed: {error}"
-                ))
-            })?
+        || epoch.signer != epoch.body.operator_key
+        || epoch.clone().verify(keys).is_err()
     {
         return Err(CliError::cli_other_error(
             "finding status epoch signature or response binding is invalid".to_string(),
@@ -1042,6 +1026,7 @@ fn verify_status_projection(
             now: trusted_now,
             max_epoch_age_secs,
         },
+        keys,
     )
     .map_err(|error| {
         CliError::cli_other_error(format!(
@@ -1060,6 +1045,7 @@ fn cmd_finding_status(
     finding_id: &str,
     feed_id: &str,
     operator_authorization: &Path,
+    status_operator_key: &chio_core::crypto::PublicKey,
     service_bond: &Path,
     rollback_floor: &Path,
     max_epoch_age_secs: u64,
@@ -1075,6 +1061,20 @@ fn cmd_finding_status(
         ));
     }
     let authorization = load_status_operator_authorization(operator_authorization, feed_id)?;
+    if status_operator_key.id() != authorization.operator.key {
+        return Err(CliError::cli_other_error(
+            "--status-operator-key is not the operator the authorization names".to_owned(),
+        ));
+    }
+    let keys = crate::pinned_keys::schema_role_keys(
+        &Default::default(),
+        &[(
+            chio_finding::FINDING_STATUS_EPOCH_SCHEMA_V1,
+            status_operator_key,
+        )],
+        "--status-operator-key",
+    )
+    .map_err(CliError::cli_other_error)?;
     let authorization_sha256 =
         chio_core::sha256_hex(&chio_core::canonical_json_bytes(&authorization)?);
     let _floor_lock = FindingStatusFloorLock::acquire(rollback_floor)?;
@@ -1084,6 +1084,7 @@ fn cmd_finding_status(
         service_bond,
         feed_id,
         &authorization,
+        status_operator_key,
         &authorization_sha256,
         now,
     )?;
@@ -1092,17 +1093,12 @@ fn cmd_finding_status(
         url,
         &format!("/v1/findings/status/{encoded_feed}/proof/{finding_id}"),
     );
-    // CHIO_EGRESS_LINT_ALLOW_DIRECT_UREQ: operator CLI request to the --control-url venue the
-    // operator named
-    let response = match ureq::get(&endpoint)
-        .timeout(std::time::Duration::from_secs(30))
-        .call()
-    {
-        Ok(response) => response,
-        Err(ureq::Error::Status(status, response)) => {
+    let response = match finding_http::get(&endpoint) {
+        Ok(finding_http::Reply::Success(response)) => response,
+        Ok(finding_http::Reply::Status(status, response)) => {
             return Err(http_status_error(status, response))
         }
-        Err(ureq::Error::Transport(error)) => {
+        Err(error) => {
             return Err(CliError::transport_error(format!(
                 "transport request failed: {error}"
             )))
@@ -1134,6 +1130,7 @@ fn cmd_finding_status(
         &service_bond.evidence_sha256,
         max_epoch_age_secs,
         post_fetch_now,
+        &keys,
     )?;
     status_floor::advance_status_floor_locked(
         rollback_floor,
@@ -1172,8 +1169,6 @@ fn cmd_finding_status(
     }
     Ok(())
 }
-
-const AUTHORIZATION_HEADER: &str = "Authorization";
 
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::unwrap_used)]

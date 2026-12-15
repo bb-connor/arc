@@ -3,7 +3,7 @@ use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
-use chio_core::crypto::{Keypair, PublicKey};
+use chio_core::crypto::PublicKey;
 use chio_kernel::admission_operation::{
     DurableAdmissionMode, OriginalAdmissionAuthorities, StoreMutationFence,
 };
@@ -18,15 +18,14 @@ use chio_store_sqlite::{
     SqliteBudgetStore, SqliteRevocationStore,
 };
 
-use crate::{load_or_create_authority_keypair, CliError};
+use crate::CliError;
 
 #[cfg(windows)]
 #[path = "durable_admission/windows.rs"]
 mod windows;
 
-#[path = "durable_admission/retention.rs"]
-mod retention;
-pub use retention::{IndependentToolCustody, RetainedToolOrigins};
+// One implementation of host custody, in the kernel.
+pub use chio_kernel::admission_operation::{IndependentToolCustody, RetainedToolOrigins};
 
 #[path = "durable_admission/enrolled.rs"]
 mod enrolled;
@@ -53,7 +52,7 @@ pub(crate) mod payload_maintenance_tests;
 mod dpop_authority_tests;
 
 #[derive(Clone)]
-pub struct DurableAdmissionRuntime<Bootstrap = Keypair> {
+pub struct DurableAdmissionRuntime<Bootstrap = PublicKey> {
     // Drop this shared owner before releasing any authority ports. Its worker
     // independently retains this same authority until stop and join complete.
     payload_maintenance: Arc<payload_maintenance::PayloadMaintenanceOwner>,
@@ -75,13 +74,22 @@ pub struct DurableAdmissionRuntime<Bootstrap = Keypair> {
 }
 
 impl DurableAdmissionRuntime {
-    pub fn open(path: &Path) -> Result<Self, CliError> {
-        Self::open_with_clock(path, Arc::new(chio_security_types::clock::SystemClock))
+    /// Open the local durable store for the kernel whose enrolled Receipt key
+    /// is `receipt`. The store is bound to that key on first open and refuses
+    /// any other key later. It never creates or reads a signing seed: the
+    /// kernel's role signers come from the operator's role seed files.
+    pub fn open(path: &Path, receipt: &PublicKey) -> Result<Self, CliError> {
+        Self::open_with_clock(
+            path,
+            receipt,
+            Arc::new(chio_security_types::clock::SystemClock),
+        )
     }
 
     /// Use the service's authority clock for the complete joint durable store.
     pub fn open_with_clock(
         path: &Path,
+        receipt: &PublicKey,
         clock: Arc<dyn chio_security_types::clock::Clock>,
     ) -> Result<Self, CliError> {
         clock.read().map_err(std::io::Error::other)?;
@@ -101,10 +109,8 @@ impl DurableAdmissionRuntime {
         let authority = Arc::new(SqliteAuthorityStore::open_serving_with_clock(
             path, &lock_root, clock,
         )?);
-        let kernel_keypair =
-            load_or_create_authority_keypair(&durable_admission_kernel_seed_path(path)?)?;
-        bind_durable_admission_kernel_identity(path, &kernel_keypair.public_key())?;
-        Ok(Self::from_local(authority, kernel_keypair, None))
+        bind_durable_admission_kernel_identity(path, receipt)?;
+        Ok(Self::from_local(authority, receipt.clone(), None))
     }
 
     /// Retire the authority at `path` and seal it for import at another
@@ -243,8 +249,9 @@ impl DurableAdmissionRuntime {
         Ok(imported)
     }
 
+    /// The enrolled kernel Receipt key this store is bound to.
     #[must_use]
-    pub fn kernel_keypair(&self) -> Keypair {
+    pub fn kernel_receipt_key(&self) -> PublicKey {
         self.bootstrap.clone()
     }
 }
@@ -368,9 +375,12 @@ pub fn validate_durable_admission_participant_paths(
     ))
 }
 
+/// Open the durable runtime for the kernel whose enrolled Receipt key is
+/// `receipt`.
 pub fn open_durable_admission_runtime(
     mode: DurableAdmissionMode,
     database_path: Option<&Path>,
+    receipt: &PublicKey,
 ) -> Result<Option<DurableAdmissionRuntime>, CliError> {
     if mode == DurableAdmissionMode::Off {
         return Ok(None);
@@ -381,7 +391,7 @@ pub fn open_durable_admission_runtime(
                 .to_string(),
         )
     })?;
-    DurableAdmissionRuntime::open(path).map(Some)
+    DurableAdmissionRuntime::open(path, receipt).map(Some)
 }
 
 pub fn durable_admission_sidecar_path(session_database: &Path) -> Result<PathBuf, CliError> {
@@ -1188,10 +1198,6 @@ pub(super) fn write_private_file_atomically(path: &Path, contents: &[u8]) -> Res
     Ok(())
 }
 
-pub(super) fn durable_admission_kernel_seed_path(path: &Path) -> Result<PathBuf, CliError> {
-    sibling_path(path, ".kernel.seed", "durable admission database")
-}
-
 fn durable_admission_kernel_identity_path(path: &Path) -> Result<PathBuf, CliError> {
     sibling_path(path, ".kernel.pub", "durable admission database")
 }
@@ -1315,11 +1321,11 @@ fn bind_durable_admission_kernel_identity(
     public_key: &PublicKey,
 ) -> Result<(), CliError> {
     let identity_path = durable_admission_kernel_identity_path(database_path)?;
-    let expected = public_key.to_hex();
+    let expected = public_key.to_text();
     match std::fs::read_to_string(&identity_path) {
-        Ok(stored) if stored.trim() == expected => Ok(()),
+        Ok(stored) if stored == expected => Ok(()),
         Ok(_) => Err(CliError::cli_other_error(
-            "durable admission database is bound to a different kernel signing key".to_string(),
+            "durable admission database is bound to a different kernel Receipt key".to_string(),
         )),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             write_durable_admission_kernel_identity(&identity_path, &expected)
@@ -1328,17 +1334,33 @@ fn bind_durable_admission_kernel_identity(
     }
 }
 
-fn write_durable_admission_kernel_identity(path: &Path, public_key: &str) -> Result<(), CliError> {
-    write_private_file_atomically(path, format!("{public_key}\n").as_bytes())
+/// The binding holds the Receipt key's exact pk1. text, no newline.
+fn write_durable_admission_kernel_identity(path: &Path, key_text: &str) -> Result<(), CliError> {
+    write_private_file_atomically(path, key_text.as_bytes())
 }
 
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
+    /// Returns one fixed installation for every identity path.
+    struct FixedBindings(Arc<chio_kernel::KernelAuthorities>);
+
+    impl DurableAuthorityBindings for FixedBindings {
+        fn load_bound_authorities(
+            &self,
+            _identity_path: &Path,
+        ) -> Result<
+            (u64, Arc<chio_kernel::KernelAuthorities>),
+            chio_kernel::admission_operation::AdmissionOperationStoreError,
+        > {
+            Ok((1, self.0.clone()))
+        }
+    }
+
     #[cfg(unix)]
     #[test]
-    fn unchecked_relocation_validates_seed_before_any_import_mutation(
+    fn unchecked_relocation_validates_identity_before_any_import_mutation(
     ) -> Result<(), Box<dyn std::error::Error>> {
         use std::os::unix::fs::{symlink, PermissionsExt};
         let temp = private_tempdir()?;
@@ -1346,34 +1368,71 @@ mod tests {
         fs::create_dir(&original)?;
         fs::set_permissions(&original, fs::Permissions::from_mode(0o700))?;
         let database = original.join("authority.db");
-        drop(DurableAdmissionRuntime::open(&database)?);
-        DurableAdmissionRuntime::export_relocation(&database)?;
+        let receipt = crate::test_keys::durable_kernel_keypair();
+        let receipt_key = receipt.public_key();
+        drop(DurableAdmissionRuntime::open(&database, &receipt_key)?);
+        let inputs = crate::kernel_builder::tests::inputs(receipt)?;
+        let bindings: Arc<dyn DurableAuthorityBindings> =
+            Arc::new(FixedBindings(inputs.authorities.clone()));
+        let originals = chio_kernel::test_support::RetainedTestOrigins::new();
+        let custody = || DurableAdmissionCustody::file_backed(bindings.clone(), originals.clone());
+        let kernel = dpop_authority_tests::kernel_from_inputs(
+            inputs,
+            Arc::new(chio_security_types::clock::SystemClock),
+        )?;
+        DurableAdmissionRuntime::export_relocation(&database, &kernel, custody())?;
+        let copy_identity = |copied: &Path| -> Result<(), CliError> {
+            fs::copy(
+                durable_admission_kernel_identity_path(&database)?,
+                durable_admission_kernel_identity_path(copied)?,
+            )?;
+            Ok(())
+        };
         for variant in ["missing", "directory", "symlink", "broad", "malformed"] {
             let destination = temp.path().join(variant);
             fs::create_dir(&destination)?;
             fs::set_permissions(&destination, fs::Permissions::from_mode(0o700))?;
             let copied = destination.join("authority.db");
             fs::copy(&database, &copied)?;
-            let seed = durable_admission_kernel_seed_path(&copied)?;
+            // The Receipt identity binding travels with the database; a
+            // missing, replaced or unsafe binding refuses the import.
+            let binding = durable_admission_kernel_identity_path(&copied)?;
             match variant {
                 "missing" => {}
-                "directory" => fs::create_dir(&seed)?,
-                "symlink" => symlink(durable_admission_kernel_seed_path(&database)?, &seed)?,
+                "directory" => fs::create_dir(&binding)?,
+                "symlink" => symlink(durable_admission_kernel_identity_path(&database)?, &binding)?,
                 "broad" | "malformed" => {
-                    fs::copy(durable_admission_kernel_seed_path(&database)?, &seed)?;
+                    copy_identity(&copied)?;
                     if variant == "broad" {
-                        fs::set_permissions(&seed, fs::Permissions::from_mode(0o644))?;
+                        fs::set_permissions(&binding, fs::Permissions::from_mode(0o644))?;
                     } else {
-                        fs::write(&seed, b"bad seed")?;
+                        fs::write(&binding, b"bad binding")?;
                     }
                 }
                 _ => unreachable!(),
             }
             let before = fs::read(&copied)?;
-            assert!(
-                DurableAdmissionRuntime::import_relocation(&copied).is_err(),
-                "{variant}"
-            );
+            let refused =
+                match DurableAdmissionRuntime::import_relocation(&copied, &kernel, custody()) {
+                    Ok(_) => return Err(format!("{variant} relocation was accepted").into()),
+                    Err(error) => error,
+                };
+            let expected = match variant {
+                "missing" => None,
+                "directory" | "symlink" => Some("authority seed must be a regular file"),
+                "broad" => Some("authority seed must be singly linked with mode 0600 or stricter"),
+                _ => Some("durable admission requires the enrolled Receipt identity"),
+            };
+            match expected {
+                None => assert!(
+                    matches!(&refused, CliError::Io(error) if error.kind() == std::io::ErrorKind::NotFound),
+                    "{variant}: {refused}"
+                ),
+                Some(message) => assert!(
+                    refused.to_string().contains(message),
+                    "{variant}: {refused}"
+                ),
+            }
             assert!(fs::read(&copied)? == before, "{variant} mutated authority");
             assert!(
                 !durable_admission_lock_root(&copied)?.exists(),
@@ -1385,10 +1444,7 @@ mod tests {
             fs::create_dir(&destination)?;
             fs::set_permissions(&destination, fs::Permissions::from_mode(0o700))?;
             let copied = destination.join("authority.db");
-            fs::copy(
-                durable_admission_kernel_seed_path(&database)?,
-                durable_admission_kernel_seed_path(&copied)?,
-            )?;
+            copy_identity(&copied)?;
             match variant {
                 "missing-database" => {}
                 "directory-database" => fs::create_dir(&copied)?,
@@ -1396,7 +1452,19 @@ mod tests {
                 _ => unreachable!(),
             }
             let original_bytes = fs::read(&database)?;
-            assert!(DurableAdmissionRuntime::import_relocation(&copied).is_err());
+            match DurableAdmissionRuntime::import_relocation(&copied, &kernel, custody()) {
+                Ok(_) => return Err(format!("{variant} relocation was accepted").into()),
+                Err(CliError::Io(error)) if variant == "missing-database" => {
+                    assert_eq!(error.kind(), std::io::ErrorKind::NotFound, "{variant}")
+                }
+                Err(error) => assert!(
+                    variant != "missing-database"
+                        && error
+                            .to_string()
+                            .contains("relocated authority must be a regular file"),
+                    "{variant}: {error}"
+                ),
+            }
             assert!(fs::read(&database)? == original_bytes);
             assert!(!durable_admission_lock_root(&copied)?.exists());
         }
@@ -1405,16 +1473,13 @@ mod tests {
         fs::set_permissions(&destination, fs::Permissions::from_mode(0o700))?;
         let copied = destination.join("authority.db");
         fs::copy(&database, &copied)?;
-        fs::copy(
-            durable_admission_kernel_seed_path(&database)?,
-            durable_admission_kernel_seed_path(&copied)?,
-        )?;
-        let imported = DurableAdmissionRuntime::import_relocation(&copied)?;
+        copy_identity(&copied)?;
+        let imported = DurableAdmissionRuntime::import_relocation(&copied, &kernel, custody())?;
         assert_eq!(
-            DurableAdmissionRuntime::import_relocation(&copied)?,
+            DurableAdmissionRuntime::import_relocation(&copied, &kernel, custody())?,
             imported
         );
-        drop(DurableAdmissionRuntime::open(&copied)?);
+        drop(DurableAdmissionRuntime::open(&copied, &receipt_key)?);
         Ok(())
     }
 
@@ -2002,10 +2067,10 @@ mod windows_authority_tests {
         let state_parent = directory.path().join("state");
         let database = state_parent.join("admission.sqlite3");
         let lock_root = durable_admission_lock_root(&database)?;
-        let kernel_seed = durable_admission_kernel_seed_path(&database)?;
         let kernel_identity = durable_admission_kernel_identity_path(&database)?;
 
-        let Err(error) = DurableAdmissionRuntime::open(&database) else {
+        let receipt = crate::test_keys::public_key(61);
+        let Err(error) = DurableAdmissionRuntime::open(&database, &receipt) else {
             return Err(CliError::cli_other_error(
                 "Windows durable admission unexpectedly opened",
             ));
@@ -2017,7 +2082,6 @@ mod windows_authority_tests {
         assert!(!state_parent.exists());
         assert!(!database.exists());
         assert!(!lock_root.exists());
-        assert!(!kernel_seed.exists());
         assert!(!kernel_identity.exists());
         Ok(())
     }

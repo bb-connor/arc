@@ -1,4 +1,6 @@
 use super::*;
+use crate::issuance::test_authority_head::TestKernelInstallation;
+use std::time::Instant;
 
 /// An actual authenticated peer surface with a private runtime and dynamic URL.
 pub(super) struct LoopbackPeer {
@@ -122,16 +124,42 @@ impl Drop for LoopbackPeer {
 pub(super) struct AdmittedReplicationPair {
     pub(super) source: LoopbackPeer,
     pub(super) follower: LoopbackPeer,
+    pub(super) authority: ClusterAuthority,
+    pub(super) kernel: TestKernelInstallation,
 }
 
 impl AdmittedReplicationPair {
-    pub(super) fn new(source_path: PathBuf, follower_path: PathBuf) -> Self {
+    /// The source holds custody of `stream` at `directory/source.db`; the
+    /// follower holds only the enrolled anchor at `directory/follower.db`.
+    pub(super) fn new(directory: &std::path::Path, stream: &str) -> Self {
+        Self::new_with(directory, stream, |_, _, _| {})
+    }
+
+    /// As [`Self::new`]; `prepare` runs on the installed source before any
+    /// peer is served or synchronized.
+    pub(super) fn new_with(
+        directory: &std::path::Path,
+        stream: &str,
+        prepare: impl FnOnce(&ClusterAuthority, &TrustServiceState, &TestKernelInstallation),
+    ) -> Self {
         let (source_listener, source_url) = LoopbackPeer::reserve("127.0.0.1:0");
         let (follower_listener, follower_url) = LoopbackPeer::reserve("127.0.0.2:0");
+        let at = chio_test_support::clock::unix_seconds();
+        let authority = ClusterAuthority::new(stream, at, Some(&source_url));
         let mut source = state_with_cluster(&source_url, &[&follower_url], None, None, None);
-        source.config.authority_db_path = Some(source_path);
+        let kernel = authority.install_custodian_port(
+            &mut source,
+            &directory.join("source.db"),
+            chio_test_support::clock::clock(),
+        );
         let mut follower = state_with_cluster(&follower_url, &[&source_url], None, None, None);
-        follower.config.authority_db_path = Some(follower_path);
+        authority.install_observer_port(
+            &mut follower,
+            &directory.join("follower.db"),
+            chio_test_support::clock::clock(),
+            true,
+        );
+        prepare(&authority, &source, &kernel);
         let source = LoopbackPeer::serve(source_listener, source_url, source);
         let follower = LoopbackPeer::serve(follower_listener, follower_url, follower);
         // The first import can converge before the elected source admits trust.
@@ -158,7 +186,12 @@ impl AdmittedReplicationPair {
             current_leader_url(&follower.state),
             Some(source.url.clone())
         );
-        Self { source, follower }
+        Self {
+            source,
+            follower,
+            authority,
+            kernel,
+        }
     }
 
     /// Refresh only authenticated transport contact, without importing authority.
@@ -188,16 +221,18 @@ impl AdmittedReplicationPair {
 fn unsigned_authority_full_snapshot_cannot_insert_issuer() {
     let root = chio_test_support::private_tempdir().test_unwrap();
     let path = root.path().join("authority.db");
-    let authority = SqliteCapabilityAuthority::open(&path).test_unwrap();
-    authority
-        .initialize_replication("deny-unsigned")
-        .test_unwrap();
+    let enrolled = ClusterAuthority::new(
+        "deny-unsigned",
+        chio_test_support::clock::unix_seconds(),
+        None,
+    );
+    let authority = enrolled.provision_observer(&path, &NodeClock::at(chio_test_support::clock::unix_seconds()));
     let before = authority.snapshot().test_unwrap();
     let mut forged = before.clone();
     forged
         .trusted_keys
         .push(chio_kernel::AuthorityTrustedKeySnapshot {
-            public_key_hex: Keypair::generate().public_key().to_hex(),
+            key_id: crate::test_keys::key_id(UNPINNED_SEED),
             generation: 1,
             activated_at: before.rotated_at,
             lifecycle: chio_kernel::authority::lifecycle::AuthorityKeyLifecycle::Active,
@@ -211,7 +246,8 @@ fn unsigned_authority_full_snapshot_cannot_insert_issuer() {
     );
     let mut snapshot = build_cluster_state_snapshot(&state).test_unwrap();
     snapshot.authority = Some(authority_snapshot_view(forged));
-    state.config.authority_db_path = Some(path);
+    let port = Arc::clone(&state.finding_challenge_clock);
+    enrolled.install_observer_port(&mut state, &path, port, false);
     assert!(matches!(
         apply_cluster_snapshot(&state, "http://127.0.0.1:3301", snapshot),
         Err(CliError::AuthorityStore(chio_kernel::AuthorityStoreError::Fence(message)))
@@ -356,24 +392,17 @@ fn authority_replication_both_import_paths_reject_injected_issuer_and_kernel_den
     let early_time = chio_test_support::clock::unix_seconds()
         .checked_sub(1)
         .test_expect("fixture clock permits an earlier envelope");
+    // Provision, rotate and sign one second early, then bootstrap at the
+    // current time.
     let early_clock = chio_test_support::clock::scope_unix_secs(early_time);
-    let source = SqliteCapabilityAuthority::open_with_clock(
-        root.path().join("source.db"),
-        chio_test_support::clock::clock(),
-    )
-    .test_unwrap();
-    let follower_path = root.path().join("follower.db");
-    let follower = SqliteCapabilityAuthority::open_with_clock(
-        &follower_path,
-        chio_test_support::clock::clock(),
-    )
-    .test_unwrap();
-    let anchor = source.initialize_replication("network-test").test_unwrap();
-    follower.pin_replication_anchor(&anchor).test_unwrap();
-    source.rotate().test_unwrap();
-    let signed = source.signed_snapshot().test_unwrap();
-    drop(early_clock);
-    let pair = AdmittedReplicationPair::new(root.path().join("source.db"), follower_path.clone());
+    let mut early = None;
+    let pair = AdmittedReplicationPair::new_with(root.path(), "network-test", |authority, source, kernel| {
+        authority.rotate(source, kernel, SUCCESSOR_SEED, None);
+        early = Some(signed_envelope(source));
+        drop(early_clock);
+    });
+    let signed = early.test_unwrap();
+    let follower = authority_store(&pair.follower.state);
     let imported = follower.signed_snapshot().test_unwrap();
     assert!(
         imported
@@ -387,13 +416,13 @@ fn authority_replication_both_import_paths_reject_injected_issuer_and_kernel_den
     let state = pair.follower.state.clone();
     let template = build_cluster_state_snapshot(&state).test_unwrap();
     let template = serde_json::to_value(template).test_unwrap();
-    let attacker = Keypair::generate();
+    let attacker = UNPINNED_SEED;
     let mut injected = signed.clone();
     injected
         .snapshot
         .trusted_keys
         .push(chio_kernel::AuthorityTrustedKeySnapshot {
-            public_key_hex: attacker.public_key().to_hex(),
+            key_id: crate::test_keys::key_id(attacker),
             generation: 2,
             activated_at: signed.snapshot.rotated_at,
             lifecycle: chio_kernel::authority::lifecycle::AuthorityKeyLifecycle::Active,
@@ -420,23 +449,25 @@ fn authority_replication_both_import_paths_reject_injected_issuer_and_kernel_den
                 if message == expected)
         );
         assert_eq!(follower.snapshot().test_unwrap(), before);
-        assert_kernel_rejects_issuer(&follower_path, &attacker, root.path());
+        assert_kernel_rejects_issuer(attacker, root.path());
     }
-    let fresh = source.signed_snapshot().test_unwrap();
+    let source = &pair.source.state;
+    let fresh = signed_envelope(source);
     pull_snapshot(&state, &fresh).test_unwrap();
     assert_eq!(
         follower.snapshot().test_unwrap(),
-        source.snapshot().test_unwrap()
+        authority_store(source).snapshot().test_unwrap()
     );
-    source.rotate().test_unwrap();
+    pair.authority
+        .rotate(source, &pair.kernel, LATER_SUCCESSOR_SEED, None);
     let mut full: ClusterStateSnapshotResponse = serde_json::from_value(template).test_unwrap();
-    full.authority = Some(source.signed_snapshot().test_unwrap());
+    full.authority = Some(signed_envelope(source));
     apply_cluster_snapshot(&state, &pair.source.url, full).test_unwrap();
     assert_eq!(
         follower.snapshot().test_unwrap(),
-        source.snapshot().test_unwrap()
+        authority_store(source).snapshot().test_unwrap()
     );
-    assert_kernel_rejects_issuer(&follower_path, &attacker, root.path());
+    assert_kernel_rejects_issuer(attacker, root.path());
 }
 
 #[test]
@@ -446,24 +477,18 @@ fn authority_replication_rejects_older_signed_envelope_after_bootstrap_without_m
         .checked_sub(1)
         .test_expect("fixture clock permits an earlier envelope");
     let early_clock = chio_test_support::clock::scope_unix_secs(early_time);
-    let source_path = root.path().join("source.db");
-    let follower_path = root.path().join("follower.db");
-    let source =
-        SqliteCapabilityAuthority::open_with_clock(&source_path, chio_test_support::clock::clock())
-            .test_unwrap();
-    let follower = SqliteCapabilityAuthority::open_with_clock(
-        &follower_path,
-        chio_test_support::clock::clock(),
-    )
-    .test_unwrap();
-    let anchor = source
-        .initialize_replication("old-envelope-control")
-        .test_unwrap();
-    follower.pin_replication_anchor(&anchor).test_unwrap();
-    source.rotate().test_unwrap();
-    let old = source.signed_snapshot().test_unwrap();
-    drop(early_clock);
-    let pair = AdmittedReplicationPair::new(source_path, follower_path);
+    let mut early = None;
+    let pair = AdmittedReplicationPair::new_with(
+        root.path(),
+        "old-envelope-control",
+        |authority, source, kernel| {
+            authority.rotate(source, kernel, SUCCESSOR_SEED, None);
+            early = Some(signed_envelope(source));
+            drop(early_clock);
+        },
+    );
+    let old = early.test_unwrap();
+    let follower = authority_store(&pair.follower.state);
     let state = &pair.follower.state;
     let imported = follower.signed_snapshot().test_unwrap();
     assert!(
@@ -490,12 +515,9 @@ fn authority_replication_rejects_older_signed_envelope_after_bootstrap_without_m
     }
 }
 
-fn assert_kernel_rejects_issuer(
-    database: &std::path::Path,
-    attacker: &Keypair,
-    root: &std::path::Path,
-) {
-    use chio_kernel::{CapabilityAuthority, LocalCapabilityAuthority, ToolCallRequest};
+/// A kernel whose Capability slot is the enrolled generation-1 head
+/// ([`CUSTODY_SEED`]) and whose Receipt key is the pinned seed 41.
+pub(super) fn pinned_head_kernel(root: &std::path::Path) -> chio_kernel::ChioKernel {
     let policy_path = root.join("kernel.yaml");
     std::fs::write(
         &policy_path,
@@ -503,24 +525,27 @@ fn assert_kernel_rejects_issuer(
     )
     .test_unwrap();
     let policy = crate::policy::load_policy(&policy_path).test_unwrap();
-    let mut kernel = crate::build_kernel(policy, &Keypair::generate());
-    kernel.set_capability_authority(Box::new(
-        SqliteCapabilityAuthority::open(database).test_unwrap(),
-    ));
-    let subject = Keypair::generate().public_key();
-    let scope: ChioScope = serde_json::from_value(json!({"grants": [{
-        "server_id": "test-server", "tool_name": "read", "operations": ["invoke"], "constraints": []
-    }], "resource_grants": [], "prompt_grants": []}))
+    let inputs = crate::kernel_builder::tests::inputs_with_capability(
+        crate::test_keys::keypair(41),
+        crate::test_keys::keypair(CUSTODY_SEED),
+    )
     .test_unwrap();
-    let capability = LocalCapabilityAuthority::new(attacker.clone())
-        .issue_capability(&subject, scope, 60)
-        .test_unwrap();
-    let request = ToolCallRequest {
-        request_id: "refused-issuer".into(),
+    crate::build_kernel_with_clock(policy, inputs, chio_test_support::clock::clock())
+        .test_unwrap()
+}
+
+/// A `read` call on `test-server` under `capability`.
+pub(super) fn kernel_request(
+    capability: CapabilityToken,
+    request_id: &str,
+) -> chio_kernel::ToolCallRequest {
+    let agent_id = capability.subject.to_hex();
+    chio_kernel::ToolCallRequest {
+        request_id: request_id.into(),
         capability,
         tool_name: "read".into(),
         server_id: "test-server".into(),
-        agent_id: subject.to_hex(),
+        agent_id,
         arguments: json!({}),
         dpop_proof: None,
         execution_nonce: None,
@@ -532,8 +557,19 @@ fn assert_kernel_rejects_issuer(
         model_metadata: None,
         federated_origin_kernel_id: None,
         declassification_grant: None,
-    };
-    let response = kernel.evaluate_tool_call_blocking(&request).test_unwrap();
+    }
+}
+
+/// The kernel denies a capability whose issuer it does not pin, and signs
+/// that denial with its pinned Receipt key.
+pub(super) fn assert_kernel_denies_untrusted_issuer(
+    kernel: &chio_kernel::ChioKernel,
+    capability: CapabilityToken,
+    request_id: &str,
+) {
+    let response = kernel
+        .evaluate_tool_call_blocking(&kernel_request(capability, request_id))
+        .test_unwrap();
     assert_eq!(response.verdict, chio_kernel::Verdict::Deny);
     let reason = response.reason.as_deref().test_unwrap();
     assert!(
@@ -542,8 +578,35 @@ fn assert_kernel_rejects_issuer(
     );
     assert!(response
         .receipt
-        .verify_integrity_embedded_key()
+        .verify_signature(&crate::test_keys::public_key(41))
         .test_unwrap());
+}
+
+/// A kernel whose Capability trust is the enrolled head refuses a capability
+/// that the unpinned `attacker` seed issued.
+fn assert_kernel_rejects_issuer(attacker: u8, root: &std::path::Path) {
+    let kernel = pinned_head_kernel(root);
+    let subject = crate::test_keys::key_id(ISSUED_SUBJECT_SEED);
+    let scope: ChioScope = serde_json::from_value(json!({"grants": [{
+        "server_id": "test-server", "tool_name": "read", "operations": ["invoke"], "constraints": []
+    }], "resource_grants": [], "prompt_grants": []}))
+    .test_unwrap();
+    let now = chio_test_support::clock::unix_seconds();
+    let capability = CapabilityToken::sign(
+        chio_core::capability::token::CapabilityTokenBody {
+            id: "refused-issuer-capability".to_string(),
+            issuer: crate::test_keys::key_id(attacker),
+            subject,
+            scope,
+            issued_at: now,
+            expires_at: now + 60,
+            delegation_chain: vec![],
+            aggregate_invocation_budget: None,
+        },
+        &crate::test_keys::capability_signer(attacker),
+    )
+    .test_unwrap();
+    assert_kernel_denies_untrusted_issuer(&kernel, capability, "refused-issuer");
 }
 
 #[test]
@@ -560,7 +623,7 @@ fn authority_replication_peer_client_rejects_plaintext_and_redirects() {
         ),
         crate::trust_control::caller_credentials::tests::peer(
             "http://192.0.2.1:4000",
-            &Keypair::generate(),
+            &crate::test_keys::keypair(UNPINNED_SEED),
             crate::trust_control::caller_credentials::tests::REPLICA_SCOPES,
         )
     ));

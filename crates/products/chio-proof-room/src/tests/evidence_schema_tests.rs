@@ -8,8 +8,13 @@ fn receipt_evidence() -> serde_json::Value {
         "policy_digest": "a".repeat(64),
         "request_digest": "b".repeat(64),
         "response_digest": "c".repeat(64),
-        "kernel_key": "d".repeat(64),
-        "signature": "e".repeat(128),
+        "kernel_key": chio_core_types::crypto::Keypair::from_seed(&[0x5d; 32])
+            .public_key()
+            .to_text(),
+        // A well-formed sig1 value; this schema checks shape, not signatures.
+        "signature": chio_core_types::Signature::from_bytes(&[0; chio_core_types::SIGNATURE_LEN])
+            .expect("zero signature bytes")
+            .to_text(),
         "capability_id": "fixture-capability",
         "guard_decision_id": "fixture-guard",
     })

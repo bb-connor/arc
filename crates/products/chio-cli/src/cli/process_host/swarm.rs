@@ -15,7 +15,10 @@ use std::path::Path;
 use std::sync::Arc;
 
 use chio_control_plane::{DurableAdmissionRuntime, PreparedPrivateDirectory};
-use chio_core_types::crypto::{canonical_json_bytes, sha256_hex, Keypair, Signature};
+use chio_core_types::crypto::{
+    canonical_json_bytes, sha256_hex, AuthorityRole, DisjointRoleKeys, KeyId, PublicKey,
+    RoleSigner, Signature, Signer,
+};
 use chio_kernel::admission_operation::runtime_participant::RuntimeParticipantAuthorityBindingV1;
 use chio_kernel::admission_operation::{AdmissionIdentifier, RuntimeSourcePort};
 use chio_kernel::ChioKernel;
@@ -32,13 +35,27 @@ use crate::CliError;
 
 const PROFILE: &str = "swarm-profile.json";
 const SOURCE: &str = "swarm-runtime.db";
-const SCHEMA: &str = "chio.process.swarm-profile.v1";
+pub(super) const SCHEMA: &str = "chio.process.swarm-profile.v1";
+
+/// The signers a swarm host is provisioned with: the kernel's Receipt and
+/// Swarm role signers and the operator's OperatorConfig signer for the
+/// profile.
+pub(super) struct SwarmSigners<'a> {
+    pub receipt: &'a RoleSigner,
+    pub swarm: &'a RoleSigner,
+    pub profile: &'a RoleSigner,
+}
+
+/// The one swarm witness key, enrolled under the Swarm role.
+fn swarm_witness_keys(key: &PublicKey) -> Result<DisjointRoleKeys, CliError> {
+    DisjointRoleKeys::from_pins([(AuthorityRole::Swarm, key.clone())]).map_err(error)
+}
 
 pub(super) fn bootstrap_host(
     directory: &PreparedPrivateDirectory,
     record: &Record,
     runtime: &ProcessRuntime,
-    issuer: &Keypair,
+    issuer: &RoleSigner,
 ) -> Result<(), CliError> {
     let receipt = requests::bootstrap(
         runtime,
@@ -88,6 +105,8 @@ struct ProfileBody {
 #[serde(deny_unknown_fields)]
 struct SignedProfile {
     body: ProfileBody,
+    /// Key id of the OperatorConfig key that signed the profile.
+    signer: KeyId,
     signature: Signature,
 }
 
@@ -147,7 +166,7 @@ pub(super) fn provision(
     directory: &PreparedPrivateDirectory,
     record: &Record,
     runtime: &ProcessRuntime,
-    issuer: &Keypair,
+    signers: &SwarmSigners<'_>,
     authority: &DurableAdmissionRuntime,
     plan: Plan,
 ) -> Result<(), CliError> {
@@ -178,7 +197,10 @@ pub(super) fn provision(
         return Err(error("root capability expired during initialization"));
     }
     let routes = routes(record)?;
-    let bootstrap = requests::bootstrap(runtime, record, issuer, now, "provision_swarm")?;
+    let receipt_key = signers.receipt.public_key().map_err(error)?;
+    let swarm_key = signers.swarm.public_key().map_err(error)?;
+    let witness_keys = swarm_witness_keys(&swarm_key)?;
+    let bootstrap = requests::bootstrap(runtime, record, signers.receipt, now, "provision_swarm")?;
     let mut bundles = Vec::new();
     for graph in &plan.graphs {
         let bundle = graph::build(
@@ -186,21 +208,21 @@ pub(super) fn provision(
             runtime,
             record,
             &routes,
-            issuer,
+            signers.swarm,
             &bootstrap.id,
             now,
             expires,
             budget.max_invocations,
         )?;
-        chio_swarm_authority::verify_swarm_authority_for_admission(&bundle, &[issuer.public_key()])
+        chio_swarm_authority::verify_swarm_authority_for_admission(&bundle, &witness_keys)
             .map_err(error)?;
         bundles.push(bundle);
     }
     let admission = RuntimeAdmissionProfile {
         schema: CHIO_RUNTIME_ADMISSION_PROFILE_SCHEMA.into(),
         profile_id: format!("process-{}", plan.profile_id),
-        local_kernel_id: format!("kernel:{}", issuer.public_key().to_hex()),
-        verifier_id: format!("did:chio:{}", issuer.public_key().to_hex()),
+        local_kernel_id: format!("kernel:{}", receipt_key.id().to_hex()),
+        verifier_id: format!("did:chio:{}", receipt_key.id().to_hex()),
         issued_at_unix_ms: now,
         expires_at_unix_ms: expires,
     };
@@ -221,7 +243,7 @@ pub(super) fn provision(
         graphs
             .provision_root(
                 bundle.clone(),
-                &[issuer.public_key()],
+                &witness_keys,
                 &graphs.mutation_fence(),
                 runtime
                     .authority_clock()
@@ -265,12 +287,14 @@ pub(super) fn provision(
         binding,
         routes,
     };
-    let signature = issuer
-        .sign_wrapped(
-            SCHEMA,
-            &chio_core::canonical::CanonicalBytes::from_serializable(&body).map_err(error)?,
-        )
-        .map_err(error)?;
+    let outcome = chio_core_types::crypto::sign_wrapped_bytes(
+        signers.profile,
+        SCHEMA,
+        &chio_core::canonical::CanonicalBytes::from_serializable(&body).map_err(error)?,
+    )
+    .map_err(error)?;
+    let profile_signer = outcome.public_key.id();
+    let signature = outcome.signature;
     let (bundle_name, bundle_bytes) =
         if let [bundle] = bundles.as_slice() {
             (
@@ -295,7 +319,12 @@ pub(super) fn provision(
         ),
         (
             PROFILE,
-            canonical_json_bytes(&SignedProfile { body, signature }).map_err(error)?,
+            canonical_json_bytes(&SignedProfile {
+                body,
+                signer: profile_signer,
+                signature,
+            })
+            .map_err(error)?,
         ),
     ] {
         write_secret(directory, std::ffi::OsStr::new(name), &bytes)?;
@@ -303,16 +332,22 @@ pub(super) fn provision(
     Ok(())
 }
 
-fn load(directory: &Path, issuer: &Keypair) -> Result<SignedProfile, CliError> {
+/// The signed profile, verified under the operator's pinned OperatorConfig
+/// keys. The profile names its signer; no key it carries is trusted.
+fn load(
+    directory: &Path,
+    kernel_roles: &crate::KernelRoleSeedFiles,
+) -> Result<SignedProfile, CliError> {
+    let pins = kernel_roles.operator_config_keys()?;
     let signed: SignedProfile = read_json(&directory.join(PROFILE))?;
+    let key = chio_core_types::crypto::RoleKeyResolver::resolve(
+        &pins,
+        AuthorityRole::OperatorConfig,
+        &signed.signer,
+    )
+    .ok_or_else(|| error("swarm profile signer is not a pinned OperatorConfig key"))?;
     if signed.body.schema != SCHEMA
-        || chio_core::crypto::verify_wrapped(
-            &issuer.public_key(),
-            SCHEMA,
-            &signed.body,
-            &signed.signature,
-        )
-        .is_err()
+        || chio_core::crypto::verify_wrapped(&key, SCHEMA, &signed.body, &signed.signature).is_err()
     {
         return Err(error("invalid process swarm profile signature or schema"));
     }
@@ -323,9 +358,10 @@ pub(super) fn install(
     directory: &Path,
     authority: &DurableAdmissionRuntime,
     kernel: &mut ChioKernel,
+    kernel_roles: &crate::KernelRoleSeedFiles,
 ) -> Result<(), CliError> {
-    let key = authority.kernel_keypair();
-    let signed = load(directory, &key)?;
+    let swarm_key = kernel_roles.swarm_key("swarm admission")?.clone();
+    let signed = load(directory, kernel_roles)?;
     let record = super::state::read_current_record(&directory.join("host.json"))?;
     if signed.body.record_sha256 != hash(&record)? {
         return Err(error("swarm profile does not match the initialized host"));
@@ -356,7 +392,7 @@ pub(super) fn install(
     kernel.set_federation_local_kernel_id(&signed.body.admission.local_kernel_id);
     kernel.set_runtime_admission_hook(Arc::new(
         ChioRuntimeAdmissionHook::new(signed.body.admission, source, signed.body.binding)
-            .with_swarm_witness_keys(vec![key.public_key()])
+            .with_swarm_witness_keys(vec![swarm_key])
             .with_swarm_graph_source(Arc::new(chio_runtime::IssuedSwarmGraphs::new(
                 &authority_store,
             ))),
@@ -369,14 +405,14 @@ pub(super) fn host_routes(
     directory: &Path,
     record: &Record,
     kernel: &ChioKernel,
-    issuer: &Keypair,
+    kernel_roles: &crate::KernelRoleSeedFiles,
 ) -> Result<BTreeMap<String, ProcessRoute>, CliError> {
     // Ordinary hosts retain their pre-existing operation bindings. A governed
     // host requires its signed profile through the pinned policy above.
     if !directory.join(PROFILE).try_exists()? {
         return Ok(BTreeMap::new());
     }
-    let signed = load(directory, issuer)?;
+    let signed = load(directory, kernel_roles)?;
     let registry =
         chio_process::ProcessRegistry::open(directory.join("process.db"), kernel).map_err(error)?;
     if registry.runtime_id() != signed.body.runtime_id {

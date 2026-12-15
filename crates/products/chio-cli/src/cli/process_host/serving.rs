@@ -34,6 +34,20 @@ pub(super) fn worker_service(host: &Host) -> Result<WorkerService, CliError> {
     Ok(service)
 }
 
+/// The host's Manifest-role signer for its native servers (mailboxes and
+/// child lifecycle), from the operator-provisioned manifest_seed_file.
+fn manifest_signer(config: &Config) -> Result<chio_core_types::crypto::RoleSigner, CliError> {
+    let path = config
+        .manifest_seed_file
+        .as_deref()
+        .ok_or_else(|| error("native mailbox and lifecycle servers require manifest_seed_file"))?;
+    Ok(chio_control_plane::load_role_seed(
+        path,
+        chio_control_plane::SeedBinding::Role(chio_core_types::crypto::AuthorityRole::Manifest),
+    )?
+    .role_signer(chio_core_types::crypto::AuthorityRole::Manifest)?)
+}
+
 pub(super) fn connect(
     config: &Config,
     kernel: &mut ChioKernel,
@@ -126,6 +140,7 @@ pub(super) fn connect(
         let server = MailboxServer::open(
             directory.join("mailboxes.db"),
             kernel,
+            &manifest_signer(config)?,
             config.mailboxes.clone(),
         )
         .map_err(error)?
@@ -142,7 +157,9 @@ pub(super) fn connect(
         let manifest = super::lifecycle::manifest(
             &config.spawn_templates,
             config.supervised_children,
-            &kernel.public_key().to_hex(),
+            chio_core_types::crypto::Signer::public_key(&manifest_signer(config)?)
+                .map_err(error)?
+                .id(),
         );
         chio_manifest::validate_manifest(&manifest).map_err(error)?;
         manifests.push(manifest);
@@ -154,8 +171,9 @@ pub(super) fn serve(
     state: &Path,
     socket: &Path,
     receipt_trust: &chio_kernel::receipt_store::ReceiptTrustSource,
+    kernel_roles: &crate::KernelRoleSeedFiles,
 ) -> Result<(), CliError> {
-    let host = Host::open(state, true, receipt_trust)?;
+    let host = Host::open(state, true, receipt_trust, kernel_roles)?;
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(4)
         .enable_all()
@@ -168,7 +186,7 @@ pub(super) fn serve(
         host.lease.directory.validate_path_identity()?;
         println!("{}", serde_json::json!({"ready": true, "protocol": chio_process::worker::PROTOCOL,
             "socket_path": std::fs::canonicalize(socket)?, "control_socket_path": control.path(),
-            "stop": host.kernel.stop_control().status(), "kernel_key": host.kernel.public_key().to_hex()}));
+            "stop": host.kernel.stop_control().status(), "kernel_receipt_key_id": host.kernel.key_id(chio_core_types::crypto::AuthorityRole::Receipt).map(|id| id.to_hex())}));
         std::io::stdout().flush()?;
         let control = tokio::spawn(control.serve(host.kernel.stop_control().clone()));
         let served = listener.serve(async {

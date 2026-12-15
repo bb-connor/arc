@@ -1,5 +1,6 @@
 use super::*;
 use chio_core::crypto::{AuthorityRole, RoleSigner};
+use chio_kernel::admission_operation::{AdmissionOperationStoreError, AdmissionRecoveryError};
 use chio_kernel::test_support::RetainedTestOrigins;
 use chio_kernel::{ChioKernel, KernelConfig};
 
@@ -24,8 +25,9 @@ pub(super) fn kernel_with_signer(
         chio_kernel::KernelAuthoritiesSpec {
             receipt: RoleSigner::new(AuthorityRole::Receipt, Arc::new(signer)),
             dispatch: RoleSigner::new(AuthorityRole::Dispatch, Arc::new(Keypair::generate())),
-            capability: RoleSigner::new(AuthorityRole::Capability, Arc::new(Keypair::generate())),
-            checkpoint: None,
+            // A fixed issuer, so a reopened kernel verifies the same capabilities.
+            capability: RoleSigner::new(AuthorityRole::Capability, Arc::new(Keypair::from_seed(&[0x67; 32]))),
+            checkpoint: Some(RoleSigner::new(AuthorityRole::Checkpoint, Arc::new(Keypair::generate()))),
             finding_pool: None,
             exempt_dsse: None,
         },
@@ -66,7 +68,10 @@ pub(super) fn kernel_with_signer(
 }
 
 #[test]
-fn kernel_restart_releases_expired_approval_custody_from_original_history() -> AnchoredTestResult {
+/// A claim written through the store port has no retained original. Startup
+/// recovery refuses it and leaves its custody untouched.
+fn kernel_restart_refuses_expired_approval_custody_without_a_retained_original(
+) -> AnchoredTestResult {
     for phase in [
         GovernedApprovalClaimPhase::NoncePreflight,
         GovernedApprovalClaimPhase::Dispatch,
@@ -81,8 +86,12 @@ fn kernel_restart_releases_expired_approval_custody_from_original_history() -> A
         intent["phase"] = serde_json::to_value(phase)?;
         let intent = serde_json::from_value(intent)?;
         let port: &dyn AdmissionOperationStore = &fixture.store;
-        let (operation, reference) =
-            port.claim_governed_approval(&operation, &lease, &intent, now_ms())?;
+        let (operation, _) = port.claim_governed_approval(&operation, &lease, &intent, now_ms())?;
+        let claimed = port.load_governed_approval_claim_history(
+            operation.binding().operation_id(),
+            &fixture.fence,
+            now_ms(),
+        )?;
         let Fixture {
             _temp,
             database,
@@ -106,27 +115,18 @@ fn kernel_restart_releases_expired_approval_custody_from_original_history() -> A
             _clock: Some(_clock),
         };
         let kernel = kernel(&fixture)?;
-        assert_eq!(kernel.reconcile_durable_admission_startup()?, 1);
-        assert_eq!(kernel.reconcile_recoverable_admissions()?, 0);
-        let (operation, history) = fixture
-            .store
-            .load_governed_approval_claim_history(
-                operation.binding().operation_id(),
-                &fixture.fence,
-                now,
-            )?
-            .ok_or("history missing")?;
-        assert_eq!(
-            operation.state(),
-            AdmissionOperationState::CompensatedBeforeDispatch
+        let refusal = kernel.reconcile_durable_admission_startup();
+        assert!(
+            matches!(&refusal, Err(chio_kernel::KernelError::AdmissionRecovery(failure))
+                if matches!(**failure, AdmissionRecoveryError::Store(AdmissionOperationStoreError::Fenced))),
+            "{refusal:?}"
         );
-        assert_eq!(history.len(), 1);
-        assert_eq!(history[0].reference, reference);
-        assert_eq!(history[0].intent, intent);
-        assert_eq!(
-            history[0].disposition,
-            GovernedApprovalClaimDisposition::ReleasedBeforeDispatch
-        );
+        let retained = fixture.store.load_governed_approval_claim_history(
+            operation.binding().operation_id(),
+            &fixture.fence,
+            now,
+        )?;
+        assert_eq!(retained, claimed);
     }
     Ok(())
 }

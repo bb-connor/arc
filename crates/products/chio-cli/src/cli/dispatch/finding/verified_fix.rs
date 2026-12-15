@@ -14,8 +14,7 @@ use base64::Engine as _;
 use chio_control_plane::trust_control::finding_challenge_coordinator::FindingAuthorityStatusResolver;
 use chio_control_plane::trust_control::finding_operator_filing_resolver::finding_operator_bundle_artifact_indexes;
 use chio_control_plane::trust_control::finding_operator_profile::{
-    FindingOperatorBuyerClientProfile, FindingOperatorClientProfile, FindingOperatorProfile,
-    FindingOperatorSellerClientProfile, FINDING_OPERATOR_BUYER_CLIENT_SCHEMA,
+    FindingOperatorProfile, FINDING_OPERATOR_BUYER_CLIENT_SCHEMA,
     FINDING_OPERATOR_CLIENT_PROFILE_SCHEMA, FINDING_OPERATOR_PROFILE_SCHEMA,
     FINDING_OPERATOR_SELLER_CLIENT_SCHEMA,
 };
@@ -389,9 +388,11 @@ fn run_finding_admission(
     let base_url = format!("http://{}", profile.listen);
     let resolver = FindingOperatorAuthorityStatusResolver::new(
         profile.market.authority_status.clone(),
-        profile
-            .authority_status_key()
-            .map_err(CliError::cli_other_error)?,
+        super::operator_subject_signer(
+            profile
+                .authority_status_key()
+                .map_err(CliError::cli_other_error)?,
+        ),
     )
     .map_err(CliError::cli_other_error)?;
 
@@ -579,7 +580,8 @@ pub(super) fn cmd_finding_verify_bundle(
     purchase_result_path: Option<&Path>,
     json_output: bool,
 ) -> Result<(), CliError> {
-    let market = load_verification_market(profile_path)?;
+    let profile = load_verification_profile(profile_path)?;
+    let keys = profile.role_keys().map_err(CliError::cli_other_error)?;
     let bytes = if input == Path::new("-") {
         read_stdin_bounded(MAX_PROOF_BYTES)?
     } else {
@@ -600,7 +602,12 @@ pub(super) fn cmd_finding_verify_bundle(
             let result: FindingPurchaseResult =
                 read_canonical_file(result_path, FINDING_PURCHASE_MAX_RESULT_BYTES)?;
             result
-                .validate_authorized(&request, &proof.bundle.finding, &proof.bundle.admission)
+                .validate_authorized(
+                    &request,
+                    &proof.bundle.finding,
+                    &proof.bundle.admission,
+                    &keys,
+                )
                 .map_err(CliError::transport_shape_error)?;
             let terminal_time = result
                 .purchase_record
@@ -636,7 +643,7 @@ pub(super) fn cmd_finding_verify_bundle(
             .map(|(_, terminal_time)| *terminal_time),
     )?;
     proof
-        .verify(&market, verification_time)
+        .verify(&profile, verification_time)
         .map_err(CliError::cli_other_error)?;
     if let Some((result, _)) = authorized_terminal.as_ref() {
         super::verify_purchased_output(&proof.bundle.finding, result)?;
@@ -1122,9 +1129,11 @@ fn seller_authorization_status(
     draft: &FindingVerifiedFixDraft,
     observed_at: u64,
 ) -> Result<SignedExportEnvelope<FindingAuthorityStatus>, CliError> {
-    let key = profile
-        .authority_status_key()
-        .map_err(CliError::cli_other_error)?;
+    let key = super::operator_subject_signer(
+        profile
+            .authority_status_key()
+            .map_err(CliError::cli_other_error)?,
+    );
     SignedExportEnvelope::sign(
         FindingAuthorityStatus {
             schema: FINDING_AUTHORITY_STATUS_SCHEMA_V1.to_owned(),
@@ -1160,37 +1169,35 @@ fn post_bytes(
     bytes: &[u8],
 ) -> Result<serde_json::Value, CliError> {
     let endpoint = format!("{}{path}", base_url.trim_end_matches('/'));
-    // CHIO_EGRESS_LINT_ALLOW_DIRECT_UREQ: operator CLI request to the --control-url venue the
-    // operator named
-    let response = match ureq::post(&endpoint)
-        .timeout(std::time::Duration::from_secs(30))
-        .set("authorization", &format!("Bearer {token}"))
-        .set("content-type", "application/json")
-        .send_bytes(bytes)
-    {
-        Ok(response) => response,
-        Err(ureq::Error::Status(status, response)) => {
+    let response = match super::finding_http::post_json(&endpoint, token, bytes) {
+        Ok(super::finding_http::Reply::Success(response)) => response,
+        Ok(super::finding_http::Reply::Status(status, response)) => {
             let _ = response;
             return Err(CliError::transport_error(format!(
                 "operator request to {path} failed with HTTP {status}"
             )));
         }
-        Err(ureq::Error::Transport(error)) => {
+        Err(error) => {
             return Err(CliError::transport_error(format!(
                 "operator request to {path} failed: {error}"
             )));
         }
     };
-    let body = crate::input::read_stream(response.into_reader(), 1024 * 1024)?;
+    let body = crate::input::read_stream(super::finding_http::into_reader(response), 1024 * 1024)?;
     if body.is_empty() {
         return Ok(serde_json::json!({}));
     }
     crate::input::json(&body).map_err(CliError::from)
 }
 
-fn load_verification_market(
-    path: &Path,
-) -> Result<chio_control_plane::trust_control::FindingMarketConfig, CliError> {
+/// Refusal for a proof-bundle verification from a client profile.
+const FINDING_BUNDLE_VERIFY_REQUIRES_OPERATOR_PROFILE: &str =
+    "FINDING_BUNDLE_VERIFY_REQUIRES_OPERATOR_PROFILE";
+
+/// The operator profile a proof bundle re-verifies under. KNOWN GAP: the
+/// bundle verifier resolves through the operator's full role enrollment, so
+/// operator, buyer and seller client profiles cannot verify bundles yet.
+fn load_verification_profile(path: &Path) -> Result<FindingOperatorProfile, CliError> {
     let bytes = zeroize::Zeroizing::new(read_file_bounded(path, 1024 * 1024)?);
     #[derive(serde::Deserialize)]
     struct Schema {
@@ -1199,33 +1206,17 @@ fn load_verification_market(
     let schema: Schema = serde_json::from_slice(&bytes).map_err(|source| {
         CliError::with_source(&chio_errors::_generated::error_codes::CLI_JSON, source)
     })?;
-    let schema = schema.schema.as_str();
-    let market = match schema {
-        FINDING_OPERATOR_PROFILE_SCHEMA => load_profile(path)?.0.market.clone(),
-        FINDING_OPERATOR_CLIENT_PROFILE_SCHEMA => {
-            let profile: FindingOperatorClientProfile =
-                parse_canonical(&bytes, "operator client profile")?;
-            profile.validate().map_err(CliError::cli_other_error)?;
-            profile.market.clone()
-        }
-        FINDING_OPERATOR_BUYER_CLIENT_SCHEMA => {
-            let profile: FindingOperatorBuyerClientProfile = read_private_client_profile(path)?;
-            profile.market.clone()
-        }
-        FINDING_OPERATOR_SELLER_CLIENT_SCHEMA => {
-            let profile: FindingOperatorSellerClientProfile = read_private_client_profile(path)?;
-            profile.market.clone()
-        }
-        _ => {
-            return Err(CliError::cli_other_error(
-                "unsupported verification profile schema".to_owned(),
-            ));
-        }
-    };
-    market
-        .validate()
-        .map_err(|error| CliError::cli_other_error(error.to_string()))?;
-    Ok(market)
+    match schema.schema.as_str() {
+        FINDING_OPERATOR_PROFILE_SCHEMA => Ok(load_profile(path)?.0),
+        FINDING_OPERATOR_CLIENT_PROFILE_SCHEMA
+        | FINDING_OPERATOR_BUYER_CLIENT_SCHEMA
+        | FINDING_OPERATOR_SELLER_CLIENT_SCHEMA => Err(CliError::cli_other_error(format!(
+            "{FINDING_BUNDLE_VERIFY_REQUIRES_OPERATOR_PROFILE}: proof bundles verify under the operator profile's role enrollment"
+        ))),
+        _ => Err(CliError::cli_other_error(
+            "unsupported verification profile schema".to_owned(),
+        )),
+    }
 }
 
 pub(super) fn read_canonical_file<T: serde::de::DeserializeOwned + serde::Serialize>(
@@ -1467,14 +1458,4 @@ mod tests;
 
 fn unix_time() -> Result<u64, CliError> {
     crate::input::time::seconds()
-}
-
-fn read_private_client_profile<T: serde::de::DeserializeOwned + serde::Serialize>(
-    path: &Path,
-) -> Result<T, CliError> {
-    let bytes = chio_control_plane::read_private_signing_custody(path, 1024 * 1024)?;
-    Ok(
-        chio_core::canonical::UntrustedJsonText::from_wire(&bytes, 1024 * 1024)?
-            .decode_canonical()?,
-    )
 }

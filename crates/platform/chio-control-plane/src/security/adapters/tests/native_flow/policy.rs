@@ -12,7 +12,7 @@ fn native_policy_evidence_binds_exact_inputs_and_decision_without_payload() -> T
             .ok_or("manifest")?;
         let expected_manifest = serde_json::json!({
             "manifest_digest": chio_core::sha256_hex(&chio_core::canonical_json_bytes(&manifest.manifest)?),
-            "signer_key": manifest.signer_key,
+            "signer": manifest.manifest.signer,
             "signature": manifest.signature,
         });
         let resolver = Arc::new(NativeFlowResolver::new(

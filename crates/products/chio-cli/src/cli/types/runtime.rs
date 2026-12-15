@@ -61,12 +61,6 @@ pub(crate) enum ChioAttestCommands {
         command: ChioBuyerCommands,
     },
 
-    /// Verify Sigstore-backed supply-chain attestations.
-    SupplyChain {
-        #[command(subcommand)]
-        command: ChioSupplyChainCommands,
-    },
-
     /// Verify runtime quote evidence.
     RuntimeQuote {
         #[command(subcommand)]
@@ -100,6 +94,11 @@ pub(crate) enum ChioBuyerCommands {
         /// Verifier context JSON.
         #[arg(long, value_name = "PATH")]
         context: PathBuf,
+
+        /// pk1 pin file ({"signerPublicKeys":[...]}) naming the Receipt
+        /// keys the buyer trusts. Packaged receipts verify only under these.
+        #[arg(long = "trusted-receipt-keys-file", value_name = "PATH")]
+        trusted_receipt_keys_file: PathBuf,
 
         /// Output path for buyer attestation review report JSON.
         #[arg(long, value_name = "PATH")]
@@ -165,32 +164,6 @@ pub(crate) enum ChioBuyerCommands {
         /// Output path for explanation.
         #[arg(long, value_name = "PATH")]
         out: PathBuf,
-    },
-}
-
-#[derive(Subcommand)]
-pub(crate) enum ChioSupplyChainCommands {
-    /// Verify a Sigstore bundle against the artifact bytes and expected identity.
-    Verify {
-        /// Artifact bytes covered by the Sigstore bundle.
-        #[arg(long, value_name = "PATH")]
-        artifact: PathBuf,
-
-        /// Sigstore bundle JSON.
-        #[arg(long, value_name = "PATH")]
-        bundle: PathBuf,
-
-        /// Fulcio certificate identity SAN regex expected on the signing cert.
-        #[arg(long = "issuer-san-regex", value_name = "REGEX")]
-        issuer_san_regex: String,
-
-        /// Fulcio certificate OIDC issuer expected on the signing cert.
-        #[arg(long = "issuer-oidc", value_name = "URL")]
-        issuer_oidc: String,
-
-        /// Optional output path for a verification report. Defaults to stdout.
-        #[arg(long, value_name = "PATH")]
-        report: Option<PathBuf>,
     },
 }
 
@@ -470,12 +443,10 @@ pub(crate) enum GuardCommands {
         /// WIT file to publish as the first layer.
         #[arg(long, default_value = "wit/chio-guard/world.wit")]
         wit: PathBuf,
-        /// Ed25519 signer public key as ed25519:<base64>. If omitted, guard-manifest.yaml is used.
+        /// The `guard_module` role seed file that signs the module. Its key
+        /// id must be the manifest's `signer`.
         #[arg(long)]
-        signer_public_key: Option<String>,
-        /// Optional Sigstore signer subject annotation.
-        #[arg(long)]
-        signer_subject: Option<String>,
+        signing_seed_file: PathBuf,
         /// Runtime fuel limit recorded in the config blob.
         #[arg(long, default_value_t = 5_000_000)]
         fuel_limit: u64,
@@ -508,6 +479,19 @@ pub(crate) enum GuardCommands {
         /// Digest-pinned OCI source, for example oci://ghcr.io/chio/tool-gate@sha256:<digest>.
         #[arg(long = "ref")]
         reference: String,
+        /// Expected guard module name.
+        #[arg(long)]
+        name: String,
+        /// Expected guard module version.
+        #[arg(long)]
+        version: String,
+        /// Expected publisher key id (64 hex): the operator's signer pin.
+        #[arg(long)]
+        signer: String,
+        /// A trusted guard module public key in pk1. text form. Repeat for
+        /// each key; at least one is required.
+        #[arg(long = "trusted-key", required = true)]
+        trusted_keys: Vec<String>,
         /// Registry username for HTTP basic auth.
         #[arg(long)]
         username: Option<String>,
@@ -524,15 +508,6 @@ pub(crate) enum GuardCommands {
         /// Registry host allowed to use HTTP instead of HTTPS.
         #[arg(long = "allow-http-registry")]
         allow_http_registry: Vec<String>,
-        /// Optional Sigstore bundle JSON to cache alongside the pulled artifact.
-        #[arg(long = "sigstore-bundle", value_name = "PATH")]
-        sigstore_bundle: Option<PathBuf>,
-        /// Fulcio certificate identity SAN regex required for Sigstore cache admission.
-        #[arg(long = "sigstore-identity-regex", value_name = "REGEX")]
-        sigstore_identity_regex: Option<String>,
-        /// OIDC issuer expected on the Sigstore certificate.
-        #[arg(long = "sigstore-oidc-issuer", value_name = "URL")]
-        sigstore_oidc_issuer: Option<String>,
     },
 
     /// Manage the local guard digest blocklist.
@@ -554,9 +529,9 @@ pub(crate) enum GuardCommands {
     Sign {
         /// Path to the `.wasm` file to sign.
         wasm: PathBuf,
-        /// Path to a file containing a hex-encoded 32-byte Ed25519 signing seed.
+        /// A `guard_module` role seed file (`chio key generate --role guard_module`).
         #[arg(long)]
-        key: PathBuf,
+        signing_seed_file: PathBuf,
         /// Module name to embed in the signed envelope (matches `guard-manifest.yaml`).
         #[arg(long)]
         name: String,
@@ -565,10 +540,15 @@ pub(crate) enum GuardCommands {
         version: String,
     },
 
-    /// Verify the `.wasm.sig` sidecar for a .wasm guard binary (exits 0 on success).
+    /// Verify the `.wasm.sig` sidecar for a .wasm guard binary against the
+    /// adjacent guard-manifest.yaml (exits 0 on success).
     Verify {
         /// Path to the `.wasm` file to verify.
         wasm: PathBuf,
+        /// A trusted guard module public key in pk1. text form. Repeat for
+        /// each key; at least one is required.
+        #[arg(long = "trusted-key", required = true)]
+        trusted_keys: Vec<String>,
     },
 
     /// Marketplace surface: list, info, install priced guards.
@@ -600,7 +580,7 @@ pub(crate) enum GuardMarketCommands {
         #[arg(long)]
         json: bool,
     },
-    /// Show price, reputation floor, cosign status, recent settlements.
+    /// Show price, reputation floor and recent settlements.
     Info {
         /// Path to the marketplace catalog JSON file.
         #[arg(long, value_name = "PATH")]
@@ -685,6 +665,10 @@ pub(crate) enum McpCommands {
         #[command(flatten)]
         receipt_keys: crate::runtime_cli::LaunchReceiptKeys,
 
+        /// The kernel's role seed files and enrolled keys.
+        #[command(flatten)]
+        kernel_roles: crate::KernelRoleSeedFiles,
+
         /// Public key held by the agent. Required when policy requires invocation proofs.
         #[arg(long)]
         agent_public_key: Option<String>,
@@ -748,6 +732,10 @@ pub(crate) enum McpCommands {
     ServeHttp {
         #[command(flatten)]
         receipt_keys: crate::runtime_cli::LaunchReceiptKeys,
+
+        /// The hosted kernel's role seed files and enrolled keys.
+        #[command(flatten)]
+        kernel_roles: crate::KernelRoleSeedFiles,
 
         #[command(flatten)]
         transport: ServerTransportArgs,
@@ -851,7 +839,9 @@ pub(crate) enum McpCommands {
         #[arg(long)]
         auth_server_seed_file: Option<PathBuf>,
 
-        /// Persistent seed file used to derive stable Chio subjects from authenticated OAuth bearer principals.
+        /// Dedicated Subject role seed file (`chio key generate --role subject`) from which
+        /// stable Chio agent subjects are derived, public key only, for authenticated OAuth
+        /// bearer principals. Use it for nothing else: it is never loaded as a signer.
         #[arg(long)]
         identity_federation_seed_file: Option<PathBuf>,
 
@@ -872,14 +862,6 @@ pub(crate) enum McpCommands {
         /// does not leak via `ps` / `/proc/<pid>/cmdline`.
         #[arg(long, env = "CHIO_ADMIN_TOKEN", hide_env_values = true)]
         admin_token: Option<String>,
-
-        /// Dedicated trust-control bearer used only for remote capability issuance.
-        #[arg(
-            long,
-            env = "CHIO_REMOTE_AUTHORITY_WORKLOAD_TOKEN",
-            hide_env_values = true
-        )]
-        remote_authority_workload_token: Option<String>,
 
         /// Public base URL used when constructing protected-resource metadata URLs.
         #[arg(long)]
@@ -975,6 +957,10 @@ pub(crate) enum ApiCommands {
         /// development only.
         #[arg(long, default_value_t = false)]
         allow_ephemeral_receipts: bool,
+
+        /// The sidecar kernel's role seed files and enrolled keys.
+        #[command(flatten)]
+        kernel_roles: crate::KernelRoleSeedFiles,
 
         /// Wall-clock ceiling in seconds on a single upstream hop, including
         /// reading the full response. Raise it for upstreams with legitimately

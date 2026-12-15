@@ -1,20 +1,26 @@
 //! Signed IAM principal mapping loader for the Bedrock Converse adapter.
 
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::collections::BTreeMap;
+use std::io::Read;
+use std::path::Path;
 use std::sync::OnceLock;
 
-use chio_attest_verify::{AttestVerifier, ExpectedIdentity};
+use chio_core::canonical::{UntrustedJsonError, UntrustedJsonText};
+use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, KeyId, PublicKey, RoleKeyResolver};
+use chio_tool_call_fabric::bedrock_iam::SignedIamPrincipalsConfig;
 use chio_tool_call_fabric::Principal;
-use serde::Deserialize;
 use thiserror::Error;
 
-/// Default IAM principal map loaded by production adapter initialization.
-pub const DEFAULT_IAM_PRINCIPALS_CONFIG_PATH: &str = "config/iam_principals.toml";
+pub use chio_tool_call_fabric::bedrock_iam::{
+    IamPrincipalMapping, IamPrincipalsConfig, IamPrincipalsInvalid,
+};
 
-const SIGSTORE_BUNDLE_SUFFIX: &str = ".sigstore-bundle.json";
-const SUPPORTED_CONFIG_VERSION: u8 = 1;
-const DENY_ACTION: &str = "deny";
+/// Default IAM principal map loaded by production adapter initialization.
+pub const DEFAULT_IAM_PRINCIPALS_CONFIG_PATH: &str = "config/iam_principals.json";
+
+/// Largest signed IAM principal file read before parsing.
+pub const MAX_IAM_PRINCIPALS_FILE_BYTES: u64 = 1024 * 1024;
+
 const ASSUMED_ROLE_PREFIX: &str = "assumed-role/";
 
 static PROCESS_STS_IDENTITY: OnceLock<BedrockCallerIdentity> = OnceLock::new();
@@ -86,33 +92,6 @@ impl AwsStsCallerIdentityProvider {
     }
 }
 
-/// Parsed signed `config/iam_principals.toml` contents.
-#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct IamPrincipalsConfig {
-    /// Schema version. v1 is the only accepted schema.
-    pub config_version: u8,
-    /// Fail-closed default action. v1 accepts only `deny`.
-    pub default_action: String,
-    /// Ordered mapping list. First match wins.
-    #[serde(default)]
-    pub mapping: Vec<IamPrincipalMapping>,
-}
-
-/// One ordered IAM ARN mapping entry.
-#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct IamPrincipalMapping {
-    /// Exact ARN or `*` wildcard pattern.
-    #[serde(rename = "match")]
-    pub match_pattern: String,
-    /// Chio owner/team label for the matching caller.
-    pub owner: String,
-    /// Optional operator notes.
-    #[serde(default)]
-    pub notes: Option<String>,
-}
-
 /// Principal material resolved from a signed mapping.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedBedrockPrincipal {
@@ -147,33 +126,73 @@ struct NormalizedCaller {
     match_arns: Vec<String>,
 }
 
+/// Operator-configured keys trusted to sign the IAM principal mapping, each
+/// pinned under the `OperatorConfig` role. An empty set refuses every file.
+pub struct TrustedIamPrincipalsKeys {
+    keys: DisjointRoleKeys,
+    len: usize,
+}
+
+impl TrustedIamPrincipalsKeys {
+    /// Pin `keys` under `OperatorConfig`. A key listed twice is kept once.
+    /// Hosts parse each configured key from its `pk1` text form.
+    pub fn new(keys: Vec<PublicKey>) -> Result<Self, chio_core::Error> {
+        let unique: BTreeMap<KeyId, PublicKey> =
+            keys.into_iter().map(|key| (key.id(), key)).collect();
+        let len = unique.len();
+        let keys = DisjointRoleKeys::from_pins(
+            unique
+                .into_values()
+                .map(|key| (AuthorityRole::OperatorConfig, key)),
+        )?;
+        Ok(Self { keys, len })
+    }
+
+    /// True when no signer is trusted.
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    /// True when `signer` names a trusted `OperatorConfig` key.
+    pub fn contains(&self, signer: &KeyId) -> bool {
+        self.keys
+            .resolve(AuthorityRole::OperatorConfig, signer)
+            .is_some()
+    }
+}
+
 /// Errors surfaced by signed IAM principal loading and resolution.
 #[derive(Debug, Error)]
 pub enum IamPrincipalConfigError {
+    /// No trusted signer is configured, so no file can be accepted.
+    #[error(
+        "bedrock_iam_principals_trusted_signers_unconfigured: no trusted IAM principals signer is configured"
+    )]
+    TrustedSignerSetEmpty,
     /// The required config file was absent.
     #[error("iam principals config missing: {path}")]
     MissingConfig { path: String },
-    /// The required adjacent Sigstore bundle was absent.
-    #[error("iam principals config unsigned: missing Sigstore bundle {path}")]
-    Unsigned { path: String },
     /// Any non-not-found filesystem failure.
     #[error("iam principals config io error at {path}: {source}")]
     Io {
         path: String,
         source: std::io::Error,
     },
-    /// The Sigstore verifier rejected the config bytes.
-    #[error("iam principals config signature rejected: {detail}")]
-    SignatureRejected { detail: String },
-    /// The TOML bytes were not UTF-8.
-    #[error("iam principals config is not UTF-8: {source}")]
-    Utf8 { source: std::str::Utf8Error },
-    /// TOML syntax or type error.
-    #[error("iam principals config TOML parse failed in {path}: {source}")]
-    Toml {
+    /// The file exceeds the read bound.
+    #[error("iam principals config at {path} exceeds {MAX_IAM_PRINCIPALS_FILE_BYTES} bytes")]
+    TooLarge { path: String },
+    /// The bytes are not a signed IAM principals envelope.
+    #[error("iam principals config at {path} is not a signed envelope: {source}")]
+    Envelope {
         path: String,
-        source: toml::de::Error,
+        source: UntrustedJsonError,
     },
+    /// The envelope names a signer outside the trusted set.
+    #[error("bedrock_iam_principals_signer_untrusted: signer {signer_key} is not trusted")]
+    SignerNotTrusted { signer_key: String },
+    /// The signature did not verify under the trusted signer.
+    #[error("iam principals config signature rejected")]
+    SignatureRejected,
     /// Schema or semantic validation error.
     #[error("invalid iam principals config: {0}")]
     Invalid(String),
@@ -193,152 +212,109 @@ pub enum IamPrincipalConfigError {
     },
 }
 
-impl IamPrincipalsConfig {
-    /// Load and verify a signed IAM principal config from disk.
-    ///
-    /// The Sigstore bundle must live next to the TOML file as
-    /// `<filename>.sigstore-bundle.json`. Verification runs before TOML
-    /// parsing, so unsigned or rejected configs fail closed before any
-    /// mapping is trusted.
-    pub fn load_signed_from_path(
-        path: impl AsRef<Path>,
-        verifier: &dyn AttestVerifier,
-        expected_identity: &ExpectedIdentity,
-    ) -> Result<Self, IamPrincipalConfigError> {
-        let path = path.as_ref();
-        let config_bytes = read_required_file(path, MissingKind::Config)?;
-        let bundle_path = sigstore_bundle_path(path);
-        let bundle_bytes = read_required_file(&bundle_path, MissingKind::Bundle)?;
+impl From<IamPrincipalsInvalid> for IamPrincipalConfigError {
+    fn from(invalid: IamPrincipalsInvalid) -> Self {
+        Self::Invalid(invalid.0)
+    }
+}
 
-        verifier
-            .verify_bundle(&config_bytes, &bundle_bytes, expected_identity)
-            .map_err(|source| IamPrincipalConfigError::SignatureRejected {
-                detail: source.to_string(),
-            })?;
-
-        let raw = std::str::from_utf8(&config_bytes)
-            .map_err(|source| IamPrincipalConfigError::Utf8 { source })?;
-        let config: Self = toml::from_str(raw).map_err(|source| IamPrincipalConfigError::Toml {
+/// Load the signed IAM principal mapping. Stops at the first failure:
+///
+/// 1. An empty trusted set refuses before any file read.
+/// 2. Read at most [`MAX_IAM_PRINCIPALS_FILE_BYTES`].
+/// 3. Parse a [`SignedIamPrincipalsConfig`].
+/// 4. Refuse a signer outside the trusted set. No signature is evaluated
+///    under a key the operator did not configure.
+/// 5. Verify the signature under the trusted `OperatorConfig` key.
+/// 6. Validate the body.
+pub fn load_signed_from_path(
+    path: impl AsRef<Path>,
+    trusted: &TrustedIamPrincipalsKeys,
+) -> Result<IamPrincipalsConfig, IamPrincipalConfigError> {
+    if trusted.is_empty() {
+        return Err(IamPrincipalConfigError::TrustedSignerSetEmpty);
+    }
+    let path = path.as_ref();
+    let bytes = read_bounded(path)?;
+    // Original-byte reader: the signed envelope is decoded losslessly, and a
+    // member given twice is refused rather than resolved to its last value,
+    // before the signer or the signature is looked at.
+    let bound = usize::try_from(MAX_IAM_PRINCIPALS_FILE_BYTES).map_err(|_| {
+        IamPrincipalConfigError::TooLarge {
+            path: display_path(path),
+        }
+    })?;
+    let envelope: SignedIamPrincipalsConfig = UntrustedJsonText::from_wire(&bytes, bound)
+        .and_then(|input| input.decode_signed())
+        .map_err(|source| IamPrincipalConfigError::Envelope {
             path: display_path(path),
             source,
         })?;
-        config.validate()?;
-        Ok(config)
+    if !trusted.contains(&envelope.signer) {
+        return Err(IamPrincipalConfigError::SignerNotTrusted {
+            signer_key: envelope.signer.to_string(),
+        });
     }
-
-    /// Parse TOML after a caller has already performed signature
-    /// verification. Tests use this for focused validation coverage.
-    pub fn parse_verified_str(
-        path_label: impl Into<String>,
-        raw: &str,
-    ) -> Result<Self, IamPrincipalConfigError> {
-        let path = path_label.into();
-        let config: Self =
-            toml::from_str(raw).map_err(|source| IamPrincipalConfigError::Toml { path, source })?;
-        config.validate()?;
-        Ok(config)
-    }
-
-    /// Resolve a caller identity to a Bedrock fabric principal.
-    pub fn resolve(
-        &self,
-        identity: &BedrockCallerIdentity,
-    ) -> Result<ResolvedBedrockPrincipal, IamPrincipalConfigError> {
-        let caller = normalize_caller_identity(identity)?;
-
-        for mapping in &self.mapping {
-            let matched = caller
-                .match_arns
-                .iter()
-                .any(|arn| wildcard_match(&mapping.match_pattern, arn));
-            if matched {
-                return Ok(ResolvedBedrockPrincipal {
-                    owner: mapping.owner.clone(),
-                    caller_arn: caller.caller_arn,
-                    account_id: caller.account_id,
-                    assumed_role_session_arn: caller.assumed_role_session_arn,
-                    matched_pattern: mapping.match_pattern.clone(),
-                });
-            }
-        }
-
-        Err(IamPrincipalConfigError::PrincipalUnknown {
-            caller_arn: caller.caller_arn,
-            assumed_role_session_arn: caller
-                .assumed_role_session_arn
-                .unwrap_or_else(|| "None".to_string()),
-        })
-    }
-
-    fn validate(&self) -> Result<(), IamPrincipalConfigError> {
-        if self.config_version != SUPPORTED_CONFIG_VERSION {
-            return Err(IamPrincipalConfigError::Invalid(format!(
-                "config_version must be {SUPPORTED_CONFIG_VERSION}"
-            )));
-        }
-        if self.default_action != DENY_ACTION {
-            return Err(IamPrincipalConfigError::Invalid(
-                "default_action must be \"deny\"".to_string(),
-            ));
-        }
-        if self.mapping.is_empty() {
-            return Err(IamPrincipalConfigError::Invalid(
-                "at least one mapping is required".to_string(),
-            ));
-        }
-        for (index, mapping) in self.mapping.iter().enumerate() {
-            if mapping.match_pattern.trim().is_empty() {
-                return Err(IamPrincipalConfigError::Invalid(format!(
-                    "mapping {index} has an empty match pattern"
-                )));
-            }
-            if mapping.owner.trim().is_empty() {
-                return Err(IamPrincipalConfigError::Invalid(format!(
-                    "mapping {index} has an empty owner"
-                )));
-            }
-        }
-        Ok(())
-    }
+    let verified = envelope
+        .verify(&trusted.keys)
+        .map_err(|_| IamPrincipalConfigError::SignatureRejected)?;
+    let config = verified.body().clone();
+    config.validate()?;
+    Ok(config)
 }
 
-/// Return the required Sigstore bundle path for a TOML config path.
-pub fn sigstore_bundle_path(config_path: &Path) -> PathBuf {
-    let file_name = config_path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .map(|name| format!("{name}{SIGSTORE_BUNDLE_SUFFIX}"))
-        .unwrap_or_else(|| format!("iam_principals.toml{SIGSTORE_BUNDLE_SUFFIX}"));
+/// Resolve a caller identity to a Bedrock fabric principal.
+pub fn resolve(
+    config: &IamPrincipalsConfig,
+    identity: &BedrockCallerIdentity,
+) -> Result<ResolvedBedrockPrincipal, IamPrincipalConfigError> {
+    let caller = normalize_caller_identity(identity)?;
 
-    match config_path.parent() {
-        Some(parent) => parent.join(file_name),
-        None => PathBuf::from(file_name),
-    }
-}
-
-enum MissingKind {
-    Config,
-    Bundle,
-}
-
-fn read_required_file(
-    path: &Path,
-    missing: MissingKind,
-) -> Result<Vec<u8>, IamPrincipalConfigError> {
-    fs::read(path).map_err(|source| match (source.kind(), missing) {
-        (std::io::ErrorKind::NotFound, MissingKind::Config) => {
-            IamPrincipalConfigError::MissingConfig {
-                path: display_path(path),
-            }
+    for mapping in &config.mapping {
+        let matched = caller
+            .match_arns
+            .iter()
+            .any(|arn| wildcard_match(&mapping.match_pattern, arn));
+        if matched {
+            return Ok(ResolvedBedrockPrincipal {
+                owner: mapping.owner.clone(),
+                caller_arn: caller.caller_arn,
+                account_id: caller.account_id,
+                assumed_role_session_arn: caller.assumed_role_session_arn,
+                matched_pattern: mapping.match_pattern.clone(),
+            });
         }
-        (std::io::ErrorKind::NotFound, MissingKind::Bundle) => IamPrincipalConfigError::Unsigned {
+    }
+
+    Err(IamPrincipalConfigError::PrincipalUnknown {
+        caller_arn: caller.caller_arn,
+        assumed_role_session_arn: caller
+            .assumed_role_session_arn
+            .unwrap_or_else(|| "None".to_string()),
+    })
+}
+
+fn read_bounded(path: &Path) -> Result<Vec<u8>, IamPrincipalConfigError> {
+    let io = |source: std::io::Error| match source.kind() {
+        std::io::ErrorKind::NotFound => IamPrincipalConfigError::MissingConfig {
             path: display_path(path),
         },
         _ => IamPrincipalConfigError::Io {
             path: display_path(path),
             source,
         },
-    })
+    };
+    let file = std::fs::File::open(path).map_err(io)?;
+    let mut bytes = Vec::new();
+    file.take(MAX_IAM_PRINCIPALS_FILE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(io)?;
+    if u64::try_from(bytes.len()).map_or(true, |len| len > MAX_IAM_PRINCIPALS_FILE_BYTES) {
+        return Err(IamPrincipalConfigError::TooLarge {
+            path: display_path(path),
+        });
+    }
+    Ok(bytes)
 }
 
 fn normalize_caller_identity(

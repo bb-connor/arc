@@ -17,13 +17,13 @@ pub(super) fn verify_collateral_authority_lifecycle(
         return Err("finding collateral authority is not live".to_owned());
     }
     let collateral_key = config.collateral.key().map_err(|error| error.to_string())?;
-    chio_finding::verify_signed_bond_backing(backing, &collateral_key)
+    chio_finding::verify_signed_bond_backing(backing, &collateral_key.id(), config)
         .map_err(|error| error.to_string())?;
     let status_key = config
         .authority_status
         .key()
         .map_err(|error| error.to_string())?;
-    verify_signed_authority_status(authority_status, &status_key)
+    verify_signed_authority_status(authority_status, &status_key.id(), config)
         .map_err(|error| error.to_string())?;
     let status = &authority_status.body;
     if !config.authority_status.covers(status.observed_at) || !config.authority_status.covers(now) {
@@ -31,7 +31,7 @@ pub(super) fn verify_collateral_authority_lifecycle(
     }
     if status.status_ref != config.collateral.revocation_status_ref
         || status.authority_id != config.collateral.authority_id
-        || status.key != collateral_key
+        || status.key != collateral_key.id()
         || status.key_epoch != config.collateral.key_epoch
     {
         return Err("collateral authority status does not bind the deployment pin".to_owned());

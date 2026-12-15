@@ -1,26 +1,32 @@
 //! Integration coverage for `chio bind <provider> --card <path>`.
 //!
-//! Builds the `chio` binary via env!("CARGO_BIN_EXE_chio"), writes a
-//! canonical-JSON model card to a temp file, runs the subcommand, and
-//! asserts the resolved-binding summary covers `weights_hash` and
-//! `allowed_capability_set`. Includes a `--help` smoke test that locks
-//! the `--card` flag in the help output (the gate_check command also
+//! Runs the `chio` binary from env!("CARGO_BIN_EXE_chio") against model
+//! cards written to temp files. A card is accepted only as a signed
+//! `chio.weights.model-card.v1` envelope under a pinned `--publisher-key`.
+//! The `--help` smoke test locks the flags (the gate_check command also
 //! greps `bind --help` for `--card`).
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::io::Write;
-use std::process::Command;
+use std::process::{Command, Output};
+use std::sync::Arc;
 
+use chio_core_types::receipt::lineage::SignedExportEnvelope;
+use chio_core_types::{
+    canonical_json_bytes, registered_wrapper_schema_role, AuthorityRole, Keypair, RoleSigner,
+};
+use chio_weights::bundle::MODEL_CARD_SCHEMA;
 use chio_weights::card::{ModelCard, StringSet};
-use chrono::{TimeZone, Utc};
+use chrono::Utc;
 
 const BIN: &str = env!("CARGO_BIN_EXE_chio");
+const WEIGHTS_HASH: &str = "0000000000000000000000000000000000000000000000000000000000000001";
 
-fn write_card_to_temp() -> tempfile::NamedTempFile {
-    let issued = Utc.with_ymd_and_hms(2026, 4, 30, 12, 0, 0).unwrap();
-    let card = ModelCard::new(
-        "0000000000000000000000000000000000000000000000000000000000000001",
+fn live_card() -> ModelCard {
+    let issued = Utc::now() - chrono::Duration::hours(1);
+    ModelCard::new(
+        WEIGHTS_HASH,
         StringSet::new(["tool:read", "tool:write"]),
         StringSet::new(["tool:exec"]),
         "public-internet",
@@ -28,16 +34,33 @@ fn write_card_to_temp() -> tempfile::NamedTempFile {
         issued,
         issued + chrono::Duration::days(30),
     )
-    .unwrap();
-    let bytes = card.to_canonical_json().unwrap();
+    .unwrap()
+}
+
+fn write_temp(bytes: &[u8]) -> tempfile::NamedTempFile {
     let mut tmp = tempfile::NamedTempFile::new().unwrap();
-    tmp.write_all(&bytes).unwrap();
+    tmp.write_all(bytes).unwrap();
     tmp.flush().unwrap();
     tmp
 }
 
+fn bind(card: &std::path::Path, publisher_key: &str, extra: &[&str]) -> Output {
+    Command::new(BIN)
+        .args(extra)
+        .args([
+            "bind",
+            "demo-provider",
+            "--card",
+            card.to_str().unwrap(),
+            "--publisher-key",
+            publisher_key,
+        ])
+        .output()
+        .unwrap()
+}
+
 #[test]
-fn bind_help_advertises_card_flag() {
+fn bind_help_advertises_card_and_publisher_key_flags() {
     let out = Command::new(BIN).args(["bind", "--help"]).output().unwrap();
     assert!(
         out.status.success(),
@@ -45,120 +68,53 @@ fn bind_help_advertises_card_flag() {
         String::from_utf8_lossy(&out.stderr)
     );
     let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        stdout.contains("--card"),
-        "bind --help must advertise --card flag, got: {stdout}"
-    );
-    assert!(
-        stdout.contains("--bundle"),
-        "bind --help must advertise --bundle flag, got: {stdout}"
-    );
-    assert!(
-        stdout.contains("--weights-binding-mode"),
-        "bind --help must advertise --weights-binding-mode flag, got: {stdout}"
-    );
+    for flag in ["--card", "--publisher-key", "--weights-binding-mode"] {
+        assert!(
+            stdout.contains(flag),
+            "bind --help must advertise {flag}: {stdout}"
+        );
+    }
+    assert!(!stdout.contains("--bundle"), "bind --help: {stdout}");
 }
 
 #[test]
-fn bind_prints_resolved_weights_hash_and_capability_set() {
-    let card_file = write_card_to_temp();
+fn bind_requires_a_publisher_key() {
+    let card = write_temp(&live_card().to_canonical_json().unwrap());
     let out = Command::new(BIN)
         .args([
             "bind",
             "demo-provider",
             "--card",
-            card_file.path().to_str().unwrap(),
+            card.path().to_str().unwrap(),
         ])
         .output()
         .unwrap();
     assert!(
-        out.status.success(),
-        "bind must succeed for a valid card; stderr: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        stdout.contains("provider: demo-provider"),
-        "stdout must report provider: {stdout}"
-    );
-    assert!(
-        stdout.contains(
-            "weights_hash: 0000000000000000000000000000000000000000000000000000000000000001"
-        ),
-        "stdout must include resolved weights_hash: {stdout}"
-    );
-    assert!(
-        stdout.contains("allowed_capability_set:"),
-        "stdout must list allowed_capability_set: {stdout}"
-    );
-    assert!(
-        stdout.contains("- tool:read"),
-        "stdout must include tool:read scope: {stdout}"
-    );
-    assert!(
-        stdout.contains("- tool:write"),
-        "stdout must include tool:write scope: {stdout}"
-    );
-    assert!(
-        stdout.contains("banned_tools:"),
-        "stdout must list banned_tools: {stdout}"
-    );
-    assert!(
-        stdout.contains("- tool:exec"),
-        "stdout must include tool:exec banned tool: {stdout}"
-    );
-    assert!(
-        stdout.contains("cosign: skipped"),
-        "without --bundle, cosign verification must be reported as skipped: {stdout}"
+        !out.status.success(),
+        "bind without --publisher-key must fail"
     );
 }
 
 #[test]
-fn bind_emits_json_when_format_json_supplied() {
-    let card_file = write_card_to_temp();
-    let out = Command::new(BIN)
-        .args([
-            "--format",
-            "json",
-            "bind",
-            "demo-provider",
-            "--card",
-            card_file.path().to_str().unwrap(),
-        ])
-        .output()
-        .unwrap();
+fn bind_rejects_a_malformed_publisher_key() {
+    let card = write_temp(&live_card().to_canonical_json().unwrap());
+    let out = bind(card.path(), "not-a-key", &[]);
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
-        out.status.success(),
-        "bind --format json must succeed; stderr: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    let v: serde_json::Value = serde_json::from_str(&stdout)
-        .unwrap_or_else(|e| panic!("must emit JSON: {e}; got: {stdout}"));
-    assert_eq!(v["provider"].as_str(), Some("demo-provider"));
-    assert_eq!(v["card_version"].as_str(), Some("1"));
-    assert_eq!(
-        v["weights_hash"].as_str(),
-        Some("0000000000000000000000000000000000000000000000000000000000000001")
-    );
-    assert_eq!(v["cosign"].as_str(), Some("skipped"));
-    assert_eq!(
-        v["allowed_capability_set"].as_array().map(|a| a.len()),
-        Some(2)
+        stderr.contains("invalid --publisher-key"),
+        "stderr: {stderr}"
     );
 }
 
 #[test]
 fn bind_rejects_missing_card_file() {
-    let out = Command::new(BIN)
-        .args([
-            "bind",
-            "demo-provider",
-            "--card",
-            "/path/that/does/not/exist/card.json",
-        ])
-        .output()
-        .unwrap();
+    let key = Keypair::generate().public_key().to_text();
+    let out = bind(
+        std::path::Path::new("/path/that/does/not/exist/card.json"),
+        &key,
+        &[],
+    );
     assert!(
         !out.status.success(),
         "bind must fail when --card path does not exist"
@@ -166,69 +122,77 @@ fn bind_rejects_missing_card_file() {
 }
 
 #[test]
-fn bind_rejects_invalid_card_bytes() {
-    let mut tmp = tempfile::NamedTempFile::new().unwrap();
-    tmp.write_all(b"this is not a model card").unwrap();
-    tmp.flush().unwrap();
-    let out = Command::new(BIN)
-        .args([
-            "bind",
-            "demo-provider",
-            "--card",
-            tmp.path().to_str().unwrap(),
-        ])
-        .output()
-        .unwrap();
+fn bind_rejects_an_unsigned_card() {
+    let card = write_temp(&live_card().to_canonical_json().unwrap());
+    let key = Keypair::generate().public_key().to_text();
+    let out = bind(card.path(), &key, &[]);
     assert!(
         !out.status.success(),
-        "bind must fail when the card bytes do not decode"
-    );
-}
-
-#[test]
-fn bind_rejects_bundle_without_issuer_pins() {
-    let card_file = write_card_to_temp();
-    let mut bundle = tempfile::NamedTempFile::new().unwrap();
-    bundle.write_all(b"{}").unwrap();
-    bundle.flush().unwrap();
-    let out = Command::new(BIN)
-        .args([
-            "bind",
-            "demo-provider",
-            "--card",
-            card_file.path().to_str().unwrap(),
-            "--bundle",
-            bundle.path().to_str().unwrap(),
-        ])
-        .output()
-        .unwrap();
-    assert!(
-        !out.status.success(),
-        "bind --bundle without --issuer-san-regex / --issuer-oidc must fail"
-    );
-}
-
-#[test]
-fn bind_rejects_required_mode_without_cosign_bundle() {
-    let card_file = write_card_to_temp();
-    let out = Command::new(BIN)
-        .args([
-            "bind",
-            "demo-provider",
-            "--card",
-            card_file.path().to_str().unwrap(),
-            "--weights-binding-mode",
-            "required",
-        ])
-        .output()
-        .unwrap();
-    assert!(
-        !out.status.success(),
-        "bind --weights-binding-mode required must fail without --bundle"
+        "an unsigned model card must be refused"
     );
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
-        stderr.contains("--weights-binding-mode required requires --bundle"),
-        "unexpected stderr: {stderr}"
+        stderr.contains("model card verification failed"),
+        "stderr: {stderr}"
+    );
+}
+
+#[test]
+fn bind_verifies_a_signed_card_under_a_pinned_publisher_only() {
+    let publisher = Keypair::generate();
+    let pin = publisher.public_key();
+    let signer = RoleSigner::new(AuthorityRole::OperatorConfig, Arc::new(publisher));
+    let Some(role) = registered_wrapper_schema_role(MODEL_CARD_SCHEMA) else {
+        // Before the body freeze registers the schema nothing can sign or
+        // verify a card, and the command fails closed.
+        assert!(SignedExportEnvelope::sign(live_card(), &signer).is_err());
+        let card = write_temp(b"{}");
+        let out = bind(card.path(), &pin.to_text(), &[]);
+        assert!(!out.status.success());
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains("schema is unavailable"), "stderr: {stderr}");
+        return;
+    };
+    assert_eq!(role, AuthorityRole::OperatorConfig);
+    let envelope = SignedExportEnvelope::sign(live_card(), &signer).unwrap();
+    let card = write_temp(&canonical_json_bytes(&envelope).unwrap());
+
+    let out = bind(card.path(), &pin.to_text(), &[]);
+    assert!(
+        out.status.success(),
+        "a pinned publisher's card must verify; stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    for line in [
+        "provider: demo-provider".to_owned(),
+        format!("signer: {}", pin.id().to_hex()),
+        format!("weights_hash: {WEIGHTS_HASH}"),
+        "  - tool:read".to_owned(),
+        "  - tool:write".to_owned(),
+        "  - tool:exec".to_owned(),
+    ] {
+        assert!(
+            stdout.contains(&line),
+            "stdout must contain {line:?}: {stdout}"
+        );
+    }
+
+    let out = bind(card.path(), &pin.to_text(), &["--format", "json"]);
+    assert!(out.status.success());
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["provider"].as_str(), Some("demo-provider"));
+    assert_eq!(v["signer"].as_str(), Some(pin.id().to_hex().as_str()));
+    assert_eq!(v["weights_hash"].as_str(), Some(WEIGHTS_HASH));
+    assert_eq!(
+        v["allowed_capability_set"].as_array().map(Vec::len),
+        Some(2)
+    );
+
+    let other = Keypair::generate().public_key().to_text();
+    let out = bind(card.path(), &other, &[]);
+    assert!(
+        !out.status.success(),
+        "a card from an unpinned publisher must be refused"
     );
 }

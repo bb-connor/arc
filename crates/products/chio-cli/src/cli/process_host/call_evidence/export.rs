@@ -12,11 +12,12 @@ pub(crate) fn export(
     response: &Path,
     output: &Path,
     receipt_trust: &chio_kernel::receipt_store::ReceiptTrustSource,
+    kernel_roles: &crate::KernelRoleSeedFiles,
 ) -> Result<(), CliError> {
     let request: Value = crate::process_response_verify::read_document(request)?;
     let context: Value = crate::process_response_verify::read_document(context)?;
     let response: Value = crate::process_response_verify::read_document(response)?;
-    let host = Host::open(state, false, receipt_trust)?;
+    let host = Host::open(state, false, receipt_trust, kernel_roles)?;
     let signer = host.receipt_signer()?;
     host.checkpoint_receipts()?;
     let now = host
@@ -324,13 +325,15 @@ pub(super) fn observe(
         "attest_retained_call",
         parameters,
     )?;
+    let snapshot = host.kernel.authority_snapshot();
     verify_with_broker_config(
         &signed,
         &evidence,
-        key,
+        &host.evidence_keys()?,
+        super::super::nonce_evidence::NonceTrust::Live(&snapshot),
         host.runtime.runtime_id(),
         Some(&host.record.config),
-        host.keyring.as_ref().map(|keyring| &keyring.verifier),
+        None,
     )?;
     source.signer.require_current()?;
     Ok(signed)

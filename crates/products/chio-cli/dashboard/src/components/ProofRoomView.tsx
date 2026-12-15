@@ -20,16 +20,11 @@ import {
   readProofRoomArtifactSourceText,
 } from '../proofRoomArtifactEvidence'
 import type {
-  ProofRoomAgentWebProjection,
-  ProofRoomAgentWebProjectionManifest,
   ProofRoomArtifactRef,
   ProofRoomBundleManifest,
   ProofRoomCanonicalVerifierReport,
-  ProofRoomCommerceEvidence,
-  ProofRoomCommerceEventLog,
   ProofRoomCryptoContextEvidence,
   ProofRoomDisclosureEvidence,
-  ProofRoomEnterpriseEvidence,
   ProofRoomAvailableFixture,
   ProofRoomFixtureCatalog,
   ProofRoomManifestClaim,
@@ -46,7 +41,6 @@ import type {
   ProofRoomSettlementAmount,
   ProofRoomStaticBundle,
   ProofRoomSwarmEvidence,
-  ProofRoomTrustMarketEvidence,
   ProofRoomWorkflowPreflightEvidence,
 } from '../types'
 
@@ -1103,86 +1097,6 @@ function CryptoContext({ evidence }: { evidence?: ProofRoomCryptoContextEvidence
   )
 }
 
-function CommerceEventRows({ eventLog }: { eventLog?: ProofRoomCommerceEventLog }) {
-  const rows = eventLog?.events ?? []
-  if (rows.length === 0) {
-    return <p className="proof-room-muted">No commerce replay events in this fixture.</p>
-  }
-
-  return (
-    <div className="proof-room-table-wrap">
-      <table className="receipt-table proof-room-table">
-        <thead>
-          <tr>
-            <th>Transition</th>
-            <th>State</th>
-            <th>Authority</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((row) => (
-            <tr key={row.event_id ?? `${row.transition}:${row.next_state}`}>
-              <td>{row.transition}</td>
-              <td>
-                {row.prior_state ? <span>{row.prior_state}</span> : null}
-                {row.next_state ? <span>{row.next_state}</span> : null}
-              </td>
-              <td>{row.authority_receipt_ref}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  )
-}
-
-function CommerceOrder({ evidence }: { evidence?: ProofRoomCommerceEvidence }) {
-  if (!evidence) {
-    return null
-  }
-
-  const { orderContext, paymentLifecycle, eventLog } = evidence
-  return (
-    <section className="proof-room-section">
-      <h3>Commerce Order</h3>
-      <div className="proof-room-grid">
-        {orderContext ? (
-          <div className="proof-room-panel">
-            <span className="operator-card-label">Order Context</span>
-            <strong>{orderContext.order_id}</strong>
-            <span>{orderContext.current_state}</span>
-            <span>{orderContext.merchant_subject}</span>
-            <span>{orderContext.buyer_subject}</span>
-            <code>
-              {valueText(orderContext.quote_amount_minor)} {orderContext.quote_currency}
-            </code>
-          </div>
-        ) : null}
-        {paymentLifecycle ? (
-          <div className="proof-room-panel">
-            <span className="operator-card-label">Payment Lifecycle</span>
-            <strong>{paymentLifecycle.payment_status}</strong>
-            <span>{paymentLifecycle.psp}</span>
-            <span>{paymentLifecycle.payment_intent_id}</span>
-            <code>
-              {valueText(paymentLifecycle.amount_minor)} {paymentLifecycle.currency}
-            </code>
-          </div>
-        ) : null}
-        {eventLog ? (
-          <div className="proof-room-panel">
-            <span className="operator-card-label">Replay Log</span>
-            <strong>{eventLog.id}</strong>
-            <span>{eventLog.order_id}</span>
-            <code>{valueText(eventLog.events?.length)} transitions</code>
-          </div>
-        ) : null}
-      </div>
-      <CommerceEventRows eventLog={eventLog} />
-    </section>
-  )
-}
-
 function DisclosureLineage({ evidence }: { evidence?: ProofRoomDisclosureEvidence }) {
   if (!evidence) {
     return null
@@ -1707,405 +1621,6 @@ function WorkflowPreflight({ evidence }: { evidence?: ProofRoomWorkflowPreflight
   )
 }
 
-function EnterpriseExport({ evidence }: { evidence?: ProofRoomEnterpriseEvidence }) {
-  if (!evidence) {
-    return null
-  }
-
-  const {
-    exportBundle,
-    dataGovernanceReport,
-    telemetryProjection,
-    approvalCase,
-    controlEvidenceMap,
-  } = evidence
-  const exportArtifacts = exportBundle?.artifacts ?? []
-  const fieldClassifications = dataGovernanceReport?.field_classifications ?? []
-  const telemetryEvents = telemetryProjection?.events ?? []
-  const controls = controlEvidenceMap?.controls ?? []
-
-  return (
-    <section className="proof-room-section">
-      <h3>Enterprise Export</h3>
-      <div className="proof-room-grid">
-        {exportBundle ? (
-          <div className="proof-room-panel">
-            <span className="operator-card-label">Export Bundle</span>
-            <strong>{exportBundle.id}</strong>
-            <span>{exportBundle.passport_id}</span>
-            <span>{exportBundle.risk_comptroller_report_ref}</span>
-            <span>{exportBundle.approval_case_ref}</span>
-            <code>{exportBundle.bundle_digest}</code>
-          </div>
-        ) : null}
-        {dataGovernanceReport ? (
-          <div className="proof-room-panel">
-            <span className="operator-card-label">Data Governance</span>
-            <strong>{dataGovernanceReport.id}</strong>
-            <span>{dataGovernanceReport.observed_region}</span>
-            <span>{listText(dataGovernanceReport.allowed_regions)}</span>
-            <code>{dataGovernanceReport.retention_class}</code>
-            <code>{dataGovernanceReport.legal_hold_status}</code>
-            <span>{dataGovernanceReport.redaction_profile_ref}</span>
-          </div>
-        ) : null}
-        {approvalCase ? (
-          <div className="proof-room-panel">
-            <span className="operator-card-label">Approval Case</span>
-            <strong>{approvalCase.id}</strong>
-            <span>{approvalCase.decision}</span>
-            <span>{approvalCase.decision_subject}</span>
-            <code>quorum {valueText(approvalCase.required_quorum)}</code>
-            <code>{approvalCase.expires_at}</code>
-          </div>
-        ) : null}
-        {telemetryProjection ? (
-          <div className="proof-room-panel">
-            <span className="operator-card-label">Telemetry Projection</span>
-            <strong>{telemetryProjection.id}</strong>
-            <span>{telemetryProjection.passport_id}</span>
-            <code>{valueText(telemetryEvents.length)} events</code>
-          </div>
-        ) : null}
-        {controlEvidenceMap ? (
-          <div className="proof-room-panel">
-            <span className="operator-card-label">Control Map</span>
-            <strong>{controlEvidenceMap.id}</strong>
-            <span>{controlEvidenceMap.passport_id}</span>
-            <code>{valueText(controls.length)} controls</code>
-          </div>
-        ) : null}
-      </div>
-      {approvalCase?.approvers?.length ? (
-        <div className="proof-room-artifacts">
-          {approvalCase.approvers.map((approver) => (
-            <code key={approver}>{approver}</code>
-          ))}
-        </div>
-      ) : null}
-      {exportArtifacts.length > 0 ? (
-        <div className="proof-room-table-wrap">
-          <table className="receipt-table proof-room-table">
-            <thead>
-              <tr>
-                <th>Role</th>
-                <th>Path</th>
-                <th>Digest</th>
-              </tr>
-            </thead>
-            <tbody>
-              {exportArtifacts.map((artifact) => (
-                <tr key={`${artifact.role}:${artifact.path}`}>
-                  <td>{artifact.role}</td>
-                  <td>{artifact.path}</td>
-                  <td>{artifact.sha256}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      ) : null}
-      {fieldClassifications.length > 0 ? (
-        <div className="proof-room-table-wrap">
-          <table className="receipt-table proof-room-table">
-            <thead>
-              <tr>
-                <th>Field</th>
-                <th>Class</th>
-                <th>Export Action</th>
-              </tr>
-            </thead>
-            <tbody>
-              {fieldClassifications.map((field) => (
-                <tr key={`${field.field}:${field.export_action}`}>
-                  <td>{field.field}</td>
-                  <td>{field.classification}</td>
-                  <td>{field.export_action}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      ) : null}
-      {telemetryEvents.length > 0 ? (
-        <div className="proof-room-table-wrap">
-          <table className="receipt-table proof-room-table">
-            <thead>
-              <tr>
-                <th>Event</th>
-                <th>Kind</th>
-                <th>Artifact</th>
-                <th>Digest</th>
-              </tr>
-            </thead>
-            <tbody>
-              {telemetryEvents.map((event) => (
-                <tr key={event.event_id ?? `${event.event_kind}:${event.artifact_ref}`}>
-                  <td>{event.event_id}</td>
-                  <td>{event.event_kind}</td>
-                  <td>{event.artifact_ref}</td>
-                  <td>{event.artifact_sha256}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      ) : null}
-      {controls.length > 0 ? (
-        <div className="proof-room-table-wrap">
-          <table className="receipt-table proof-room-table">
-            <thead>
-              <tr>
-                <th>Control</th>
-                <th>Family</th>
-                <th>Claim</th>
-                <th>Gate</th>
-              </tr>
-            </thead>
-            <tbody>
-              {controls.map((control) => (
-                <tr key={control.control_id ?? control.claim_ref}>
-                  <td>{control.control_id}</td>
-                  <td>{control.control_family}</td>
-                  <td>{control.claim_ref}</td>
-                  <td>{control.gate_ref}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      ) : null}
-    </section>
-  )
-}
-
-function metricText(value: number | undefined, unit: string | undefined): string {
-  return `${valueText(value)} ${unit ?? ''}`.trim()
-}
-
-function TrustMarketContext({ evidence }: { evidence?: ProofRoomTrustMarketEvidence }) {
-  if (!evidence) {
-    return null
-  }
-
-  const {
-    discoverySnapshot,
-    providerSelection,
-    scorecard,
-    reputationImport,
-    slaCommitment,
-    slaPerformance,
-    collateralPosition,
-    guaranteeDecision,
-    jurisdictionReceipt,
-  } = evidence
-  const candidates = discoverySnapshot?.provider_candidates ?? []
-  const rankings = providerSelection?.ranking_results ?? []
-  const scoreComponents = scorecard?.component_scores ?? []
-  const slaMetrics = slaCommitment?.metric_definitions ?? []
-  const performanceMetrics = slaPerformance?.computed_metric_results ?? []
-
-  return (
-    <section className="proof-room-section">
-      <h3>Trust Market Context</h3>
-      <div className="proof-room-grid">
-        {discoverySnapshot ? (
-          <div className="proof-room-panel">
-            <span className="operator-card-label">Provider Discovery</span>
-            <strong>{discoverySnapshot.id}</strong>
-            <span>{discoverySnapshot.market_scope}</span>
-            <span>{discoverySnapshot.discovery_authority_ref}</span>
-            <code>{valueText(candidates.length)} candidates</code>
-          </div>
-        ) : null}
-        {providerSelection ? (
-          <div className="proof-room-panel">
-            <span className="operator-card-label">Provider Selection</span>
-            <strong>{providerSelection.selected_provider_subject}</strong>
-            <span>{providerSelection.id}</span>
-            <span>{providerSelection.discovery_snapshot_ref}</span>
-            <code>{listText(providerSelection.selection_reason_codes)}</code>
-          </div>
-        ) : null}
-        {scorecard ? (
-          <div className="proof-room-panel">
-            <span className="operator-card-label">Local Scorecard</span>
-            <strong>{valueText(scorecard.computed_score)}</strong>
-            <span>{scorecard.subject}</span>
-            <span>{scorecard.scope}</span>
-            <code>{listText(scorecard.downgrade_reasons)}</code>
-          </div>
-        ) : null}
-        {reputationImport ? (
-          <div className="proof-room-panel">
-            <span className="operator-card-label">Reputation Import</span>
-            <strong>{reputationImport.id}</strong>
-            <span>{reputationImport.source_network}</span>
-            <span>{reputationImport.issuer}</span>
-            <code>{reputationImport.import_verdict}</code>
-          </div>
-        ) : null}
-        {slaCommitment ? (
-          <div className="proof-room-panel">
-            <span className="operator-card-label">SLA Commitment</span>
-            <strong>{slaCommitment.id}</strong>
-            <span>{slaCommitment.service_scope}</span>
-            <span>{slaCommitment.collateral_position_ref}</span>
-            <span>{slaCommitment.guarantee_decision_ref}</span>
-          </div>
-        ) : null}
-        {slaPerformance ? (
-          <div className="proof-room-panel">
-            <span className="operator-card-label">SLA Performance</span>
-            <strong>{slaPerformance.id}</strong>
-            <span>{slaPerformance.breach_verdict}</span>
-            <span>{slaPerformance.sla_ref}</span>
-          </div>
-        ) : null}
-        {collateralPosition ? (
-          <div className="proof-room-panel">
-            <span className="operator-card-label">Collateral</span>
-            <strong>{collateralPosition.id}</strong>
-            <span>{collateralPosition.source_type}</span>
-            <code>
-              {valueText(collateralPosition.available_amount)} {collateralPosition.currency_or_asset}
-            </code>
-          </div>
-        ) : null}
-        {guaranteeDecision ? (
-          <div className="proof-room-panel">
-            <span className="operator-card-label">Guarantee</span>
-            <strong>{guaranteeDecision.id}</strong>
-            <span>{guaranteeDecision.verdict}</span>
-            <span>{guaranteeDecision.guarantee_type}</span>
-            <code>
-              {valueText(guaranteeDecision.maximum_remedy)} {guaranteeDecision.currency}
-            </code>
-          </div>
-        ) : null}
-        {jurisdictionReceipt ? (
-          <div className="proof-room-panel">
-            <span className="operator-card-label">Jurisdiction</span>
-            <strong>{jurisdictionReceipt.jurisdiction_id}</strong>
-            <span>{jurisdictionReceipt.policy_ref}</span>
-            <code>{listText(jurisdictionReceipt.covered_dispute_types)}</code>
-          </div>
-        ) : null}
-      </div>
-      {candidates.length > 0 ? (
-        <div className="proof-room-table-wrap">
-          <table className="receipt-table proof-room-table">
-            <thead>
-              <tr>
-                <th>Candidate</th>
-                <th>Jurisdiction</th>
-                <th>Status</th>
-              </tr>
-            </thead>
-            <tbody>
-              {candidates.map((candidate) => (
-                <tr key={candidate.subject ?? candidate.jurisdiction_ref}>
-                  <td>{candidate.subject}</td>
-                  <td>{candidate.jurisdiction_ref}</td>
-                  <td>{candidate.excluded ? 'excluded' : 'available'}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      ) : null}
-      {rankings.length > 0 ? (
-        <div className="proof-room-table-wrap">
-          <table className="receipt-table proof-room-table">
-            <thead>
-              <tr>
-                <th>Provider</th>
-                <th>Rank</th>
-                <th>Score</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rankings.map((ranking) => (
-                <tr key={ranking.provider_subject ?? valueText(ranking.rank)}>
-                  <td>{ranking.provider_subject}</td>
-                  <td>{valueText(ranking.rank)}</td>
-                  <td>{valueText(ranking.total_score)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      ) : null}
-      {scoreComponents.length > 0 ? (
-        <div className="proof-room-table-wrap">
-          <table className="receipt-table proof-room-table">
-            <thead>
-              <tr>
-                <th>Score Component</th>
-                <th>Score</th>
-                <th>Weight</th>
-                <th>Evidence</th>
-              </tr>
-            </thead>
-            <tbody>
-              {scoreComponents.map((component) => (
-                <tr key={component.component ?? component.evidence_ref}>
-                  <td>{component.component}</td>
-                  <td>{valueText(component.score)}</td>
-                  <td>{valueText(component.weight)}</td>
-                  <td>{component.evidence_ref}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      ) : null}
-      {slaMetrics.length > 0 || performanceMetrics.length > 0 ? (
-        <div className="proof-room-table-wrap">
-          <table className="receipt-table proof-room-table">
-            <thead>
-              <tr>
-                <th>Metric</th>
-                <th>Target</th>
-                <th>Observed</th>
-                <th>Result</th>
-              </tr>
-            </thead>
-            <tbody>
-              {slaMetrics.map((metric) => {
-                const observed = performanceMetrics.find(
-                  (result) => result.metric === metric.metric,
-                )
-                return (
-                  <tr key={metric.metric}>
-                    <td>{metric.metric}</td>
-                    <td>{metricText(metric.target, metric.unit)}</td>
-                    <td>{metricText(observed?.value, observed?.unit)}</td>
-                    <td>{observed?.passed ? 'passed' : ''}</td>
-                  </tr>
-                )
-              })}
-            </tbody>
-          </table>
-        </div>
-      ) : null}
-      {guaranteeDecision?.backing_refs?.length || jurisdictionReceipt?.adjudicator_subjects?.length ? (
-        <div className="proof-room-artifacts">
-          {guaranteeDecision?.backing_refs?.map((ref) => (
-            <code key={`backing:${ref}`}>{ref}</code>
-          ))}
-          {jurisdictionReceipt?.adjudicator_subjects?.map((subject) => (
-            <code key={`adjudicator:${subject}`}>{subject}</code>
-          ))}
-          {jurisdictionReceipt?.slash_authority_refs?.map((subject) => (
-            <code key={`slash:${subject}`}>{subject}</code>
-          ))}
-        </div>
-      ) : null}
-    </section>
-  )
-}
-
 function amountText(amount: ProofRoomSettlementAmount | undefined): string {
   if (!amount) {
     return ''
@@ -2128,12 +1643,10 @@ function settlementFinalityText(
 function settlementChainText(
   chainId: string | undefined,
   blockNumber: number | undefined,
-  registryRoot: string | undefined,
 ): string {
   return [
     chainId,
     blockNumber === undefined ? undefined : `block ${blockNumber}`,
-    registryRoot,
   ].filter(hasNonEmptyString).join(' ')
 }
 
@@ -2174,12 +1687,10 @@ function PublicSettlement({
       verified: settlementChainText(
         verifiedChain?.chain_id,
         verifiedChain?.observed_block_number,
-        verifiedChain?.registry_root,
       ),
       supplied: settlementChainText(
         proof?.chain_id,
         chain?.observed_block_number,
-        chain?.registry_root,
       ),
       suppliedLabel: 'Supplied chain',
     },
@@ -2259,7 +1770,6 @@ function PublicSettlement({
           <div className="proof-room-panel">
             <span className="operator-card-label">Proof Bundle</span>
             <strong>{proof.bundle_id}</strong>
-            <span>{proof.commerce_order_id}</span>
             <span>{proof.chain_id}</span>
             <code>
               {valueText(proof.observed_confirmations)} of {valueText(proof.required_confirmations)} confirmations
@@ -2293,7 +1803,6 @@ function PublicSettlement({
             <span className="operator-card-label">Chain Snapshot</span>
             <strong>{valueText(chain.observed_block_number)}</strong>
             <span>{valueText(chain.latest_block_number)}</span>
-            <code>{chain.registry_root}</code>
           </div>
         ) : null}
         {bond ? (
@@ -2431,64 +1940,6 @@ function RiskComptroller({ report }: { report?: ProofRoomRiskComptrollerReport }
       </div>
       <RiskLedgerRows rows={ledger} />
       <RiskSanctionLedgerRows rows={sanctionLedger} />
-    </section>
-  )
-}
-
-function AgentWebClaimList({ claims }: { claims: string[] }) {
-  if (claims.length === 0) {
-    return <p className="proof-room-muted">No unsupported external authority claims listed.</p>
-  }
-
-  return (
-    <div className="proof-room-artifacts">
-      {claims.map((claim) => (
-        <code key={claim}>{claim}</code>
-      ))}
-    </div>
-  )
-}
-
-function agentWebUnsupportedClaims(
-  projectionManifest: ProofRoomAgentWebProjectionManifest | undefined,
-): string[] {
-  return projectionManifest?.unsupported_claims ?? []
-}
-
-function AgentWebProjections({ projections }: { projections: ProofRoomAgentWebProjection[] }) {
-  if (projections.length === 0) {
-    return null
-  }
-
-  return (
-    <section className="proof-room-section">
-      <h3>Agent Web</h3>
-      <div className="proof-room-list">
-        {projections.map(({ envelope, projectionManifest }) => (
-          <div
-            className="proof-room-row"
-            key={envelope.envelope_id ?? `${envelope.source_protocol}:${envelope.external_subject}`}
-          >
-            <div>
-              <strong>{envelope.envelope_id}</strong>
-              <span>{envelope.source_protocol} {envelope.source_protocol_version}</span>
-              <span>{envelope.external_subject}</span>
-              <span>{envelope.external_subject_path}</span>
-              <code>{envelope.external_subject_digest}</code>
-              {envelope.receipt_refs?.map((receiptRef) => (
-                <span key={receiptRef}>{receiptRef}</span>
-              ))}
-              {envelope.limitations?.map((limitation) => (
-                <span key={limitation}>{limitation}</span>
-              ))}
-              {projectionManifest?.copy_limitations?.map((limitation) => (
-                <span key={limitation}>{limitation}</span>
-              ))}
-            </div>
-            <AgentWebClaimList claims={agentWebUnsupportedClaims(projectionManifest)} />
-          </div>
-        ))}
-      </div>
     </section>
   )
 }
@@ -2633,8 +2084,6 @@ export function ProofRoomView() {
 
       <RuntimeEnforcement evidence={state.bundle.runtimeEvidence} />
 
-      <CommerceOrder evidence={state.bundle.commerceEvidence} />
-
       <DisclosureLineage evidence={state.bundle.disclosureEvidence} />
 
       <CryptoContext evidence={state.bundle.cryptoContextEvidence} />
@@ -2642,10 +2091,6 @@ export function ProofRoomView() {
       <SwarmAuthority evidence={state.bundle.swarmEvidence} />
 
       <WorkflowPreflight evidence={state.bundle.workflowPreflightEvidence} />
-
-      <EnterpriseExport evidence={state.bundle.enterpriseEvidence} />
-
-      <TrustMarketContext evidence={state.bundle.trustMarketEvidence} />
 
       <PublicSettlement
         proof={state.bundle.publicSettlementProof}
@@ -2699,8 +2144,6 @@ export function ProofRoomView() {
       </section>
 
       <RiskComptroller report={state.bundle.riskReport} />
-
-      <AgentWebProjections projections={state.bundle.agentWebProjections ?? []} />
 
       <section className="proof-room-section">
         <h3>Rendered Claims</h3>

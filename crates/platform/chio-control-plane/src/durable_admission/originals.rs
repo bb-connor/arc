@@ -1,7 +1,6 @@
 //! A remote store cannot supply its own original caller authority.
 use super::*;
 use chio_core_types::crypto::{AuthorityRole, KeyId, PUBLIC_KEY_TEXT_LEN};
-use chio_keyring::seed_file::SeedBinding;
 use chio_store_sqlite::tool_outcome_store::SqliteToolOutcomeStore;
 
 #[cfg(test)]
@@ -13,32 +12,22 @@ fn invalid_identity() -> CliError {
 }
 
 fn verify_file_receipt_identity(
-    receipt: &PublicKey,
     installed: &PublicKey,
     installed_id: Option<KeyId>,
     binding: &[u8],
 ) -> Result<(), CliError> {
-    if installed_id != Some(receipt.id())
-        || installed.id() != receipt.id()
-        || installed.as_bytes() != receipt.as_bytes()
-        || binding != receipt.to_text().as_bytes()
-    {
+    if installed_id != Some(installed.id()) || binding != installed.to_text().as_bytes() {
         return Err(invalid_identity());
     }
     Ok(())
 }
 
-/// The two files corroborate a separately authenticated slot. Neither file
+/// The binding file corroborates a separately authenticated slot. It never
 /// selects a signer, provisions the installation or authorizes a replacement.
 pub(super) fn require_file_receipt_identity(
     path: &Path,
     slots: &chio_kernel::KernelAuthorities,
 ) -> Result<(), CliError> {
-    let receipt = crate::signing_custody::load_role_seed(
-        &durable_admission_kernel_seed_path(path)?,
-        SeedBinding::Role(AuthorityRole::Receipt),
-    )?
-    .public_key();
     let binding = crate::read_private_signing_custody(
         &durable_admission_kernel_identity_path(path)?,
         PUBLIC_KEY_TEXT_LEN,
@@ -49,7 +38,6 @@ pub(super) fn require_file_receipt_identity(
         .public_key()
         .map_err(|_| invalid_identity())?;
     verify_file_receipt_identity(
-        &receipt,
         &installed,
         slots.key_id(AuthorityRole::Receipt),
         binding.as_slice(),
@@ -57,19 +45,19 @@ pub(super) fn require_file_receipt_identity(
 }
 
 // A historical reader must never bootstrap an identity from a remote row
-// or provision one on a missing path. Both files must already be bound.
-fn load_bound_identity(identity_path: &Path) -> Result<Keypair, CliError> {
-    let seed = durable_admission_kernel_seed_path(identity_path)?;
-    let key = crate::load_existing_authority_keypair(&seed)?;
+// or provision one on a missing path. The binding must already name `receipt`.
+fn require_bound_identity(identity_path: &Path, receipt: &PublicKey) -> Result<(), CliError> {
     let binding = durable_admission_kernel_identity_path(identity_path)?;
-    let expected = format!("{}\n", key.public_key().to_hex());
+    let expected = receipt.to_text();
     let actual = crate::read_private_signing_custody(&binding, expected.len())?;
     if actual.as_slice() != expected.as_bytes() {
-        return Err(CliError::cli_other_error(
-            "original caller history requires the bound durable identity",
-        ));
+        return Err(unbound_identity());
     }
-    Ok(key)
+    Ok(())
+}
+
+fn unbound_identity() -> CliError {
+    CliError::cli_other_error("original caller history requires the bound durable identity")
 }
 
 impl DurableAdmissionRuntime {
@@ -80,12 +68,14 @@ impl DurableAdmissionRuntime {
     /// Returns an error if the identity or authority cannot be opened.
     pub fn open_remote(
         identity_path: &Path,
+        receipt: &PublicKey,
         control_url: &str,
         control_internal_url: &str,
         control_token: &str,
     ) -> Result<Self, CliError> {
         Self::open_remote_configured(
             identity_path,
+            receipt,
             control_url,
             control_internal_url,
             control_token,
@@ -101,6 +91,7 @@ impl DurableAdmissionRuntime {
     /// Returns an error if the identity or authority cannot be opened.
     pub fn open_remote_with_caller_history(
         identity_path: &Path,
+        receipt: &PublicKey,
         control_url: &str,
         control_internal_url: &str,
         control_token: &str,
@@ -108,6 +99,7 @@ impl DurableAdmissionRuntime {
     ) -> Result<Self, CliError> {
         Self::open_remote_configured(
             identity_path,
+            receipt,
             control_url,
             control_internal_url,
             control_token,
@@ -117,6 +109,7 @@ impl DurableAdmissionRuntime {
 
     fn open_remote_configured(
         identity_path: &Path,
+        receipt: &PublicKey,
         control_url: &str,
         control_internal_url: &str,
         control_token: &str,
@@ -131,20 +124,16 @@ impl DurableAdmissionRuntime {
                     .to_owned(),
             ));
         }
-        let kernel_keypair = if original_returns.is_some() {
-            load_bound_identity(identity_path)?
+        if original_returns.is_some() {
+            require_bound_identity(identity_path, receipt)?;
         } else {
-            let key = load_or_create_authority_keypair(&durable_admission_kernel_seed_path(
-                identity_path,
-            )?)?;
-            bind_durable_admission_kernel_identity(identity_path, &key.public_key())?;
-            key
-        };
+            bind_durable_admission_kernel_identity(identity_path, receipt)?;
+        }
         Self::from_remote(
             control_url,
             control_internal_url,
             control_token,
-            kernel_keypair,
+            receipt.clone(),
             None,
             original_returns,
         )
@@ -202,29 +191,23 @@ mod tests {
     ) -> Result<(), Box<dyn std::error::Error>> {
         let temp = private_tempdir()?;
         let path = temp.path().join("remote.db");
-        let seed = durable_admission_kernel_seed_path(&path)?;
         let binding = durable_admission_kernel_identity_path(&path)?;
-        assert!(load_bound_identity(&path).is_err());
-        assert!(!seed.try_exists()? && !binding.try_exists()?);
-
-        let original = Keypair::generate();
-        crate::write_authority_seed_file(&seed, &original)?;
-        assert!(load_bound_identity(&path).is_err());
+        let original = crate::test_keys::public_key(61);
+        let missing = |result: Result<(), CliError>| matches!(result, Err(CliError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound);
+        let unbound = |result: Result<(), CliError>| matches!(result, Err(error) if error.to_string() == unbound_identity().to_string());
+        assert!(missing(require_bound_identity(&path, &original)));
         assert!(!binding.try_exists()?);
-        let other = Keypair::generate().public_key().to_hex();
-        write_durable_admission_kernel_identity(&binding, &other)?;
-        assert!(load_bound_identity(&path).is_err());
-        assert_eq!(fs::read_to_string(&binding)?, format!("{other}\n"));
 
-        write_durable_admission_kernel_identity(&binding, &original.public_key().to_hex())?;
-        let loaded = load_bound_identity(&path)?;
-        assert_eq!(
-            loaded.public_key().as_bytes(),
-            original.public_key().as_bytes()
-        );
-        fs::remove_file(&seed)?;
-        assert!(load_bound_identity(&path).is_err());
-        assert!(!seed.try_exists()?);
+        let other = crate::test_keys::public_key(62).to_text();
+        write_durable_admission_kernel_identity(&binding, &other)?;
+        assert!(unbound(require_bound_identity(&path, &original)));
+        assert_eq!(fs::read_to_string(&binding)?, other);
+
+        write_durable_admission_kernel_identity(&binding, &original.to_text())?;
+        require_bound_identity(&path, &original)?;
+        fs::remove_file(&binding)?;
+        assert!(missing(require_bound_identity(&path, &original)));
+        assert!(!binding.try_exists()?);
         Ok(())
     }
 }

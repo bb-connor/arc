@@ -29,9 +29,11 @@ mod did;
 mod doctor;
 mod guard;
 mod guards;
+mod kernel_role_seed_files;
 mod lineage;
 mod market;
 mod passport;
+mod pinned_keys;
 mod policies;
 mod scaffold;
 mod settle;
@@ -44,14 +46,13 @@ mod supervise;
 // control-plane modules reachable from the standalone `src/*.rs` command
 // modules.
 pub use chio_control_plane::{
-    authority_public_key_from_seed_file, build_kernel, certify, configure_budget_store,
-    configure_capability_authority, configure_receipt_store, configure_revocation_store,
-    durable_admission_sidecar_path, enterprise_federation, evidence_export, federation_policy,
-    issuance, issue_default_capabilities, load_existing_authority_keypair,
-    load_or_create_authority_keypair, open_durable_admission_runtime, passport_verifier, policy,
-    reputation, require_control_token, rotate_authority_keypair, scim_lifecycle, trust_control,
-    validate_distinct_database_paths, validate_durable_admission_participant_paths, CliError,
-    DurableAdmissionRuntime,
+    build_kernel, certify, configure_budget_store, configure_receipt_store,
+    configure_revocation_store, durable_admission_sidecar_path, enterprise_federation,
+    evidence_export, federation_policy, issuance, issuance::configure_capability_issuance_policy,
+    issue_default_capabilities, load_existing_authority_keypair, load_schema_role_signer,
+    open_durable_admission_runtime, passport_verifier, policy, reputation, require_control_token,
+    scim_lifecycle, trust_control, validate_distinct_database_paths,
+    validate_durable_admission_participant_paths, CliError, DurableAdmissionRuntime,
 };
 pub use chio_mcp_remote as remote_mcp;
 
@@ -94,29 +95,32 @@ use crate::policy::load_policy;
 
 #[path = "cli/types.rs"]
 mod types_cli;
+pub(crate) use kernel_role_seed_files::KernelRoleSeedFiles;
 pub(crate) use types_cli::{
-    ApiCommands, ArenaCommands, CertCommands, CertifyCommands, CertifyRegistryCommands, CheckMode,
-    ChioAttestCommands, ChioBuyerCommands, ChioFederationCommands, ChioRuntimeQuoteCommands,
-    ChioSupplyChainCommands, Cli, Commands, CommerceCommands, ConformanceCommands, DidCommands,
-    EvidenceCommands, EvidenceFederationPolicyCommands, GuardBlocklistCommands, GuardCommands,
-    GuardMarketCommands, LineageCommands, McpCommands, OutputFormat, PassportChallengeCommands,
-    PassportCommands, PassportIssuanceCommands, PassportOid4vpCommands, PassportPolicyCommands,
-    PassportStatusCommands, PolicyAnalysisFailOn, PolicyCommands, ProfileWhenAbsent,
-    ProofCollectKind, ProofCommands, ProofDoctorScenario, ProofExportRedactProfile,
-    ProofFixtureCommands, ProofVerifyRequirement, ReceiptCheckpointCommands, ReceiptCommands,
-    ReceiptRetentionCommands, ReplayArgs, ReplaySubcommand, ReputationCommands, SecurityCommands,
-    SettleCommands, TrafficArgs, TrustAuthorizationContextCommands, TrustBehavioralFeedCommands,
-    TrustCapitalAllocationCommands, TrustCapitalBookCommands, TrustCapitalInstructionCommands,
-    TrustCommands, TrustConfigCommands, TrustCreditBacktestCommands, TrustCreditBondCommands,
-    TrustCreditFacilityCommands, TrustCreditLossLifecycleCommands, TrustCreditScorecardCommands,
-    TrustEmergencyCommands, TrustEvidenceShareCommands, TrustExposureLedgerCommands,
-    TrustFederationPolicyCommands, TrustLiabilityMarketCommands, TrustLiabilityProviderCommands,
-    TrustProviderCommands, TrustProviderRiskPackageCommands,
-    TrustRuntimeAttestationAppraisalCommands, TrustUnderwritingAppealCommands,
-    TrustUnderwritingDecisionCommands, TrustUnderwritingInputCommands, WorkflowCommands,
+    ApiCommands, ArenaCommands, CertCommands, CertifierPinsFile, CertifyCommands,
+    CertifyRegistryCommands, CheckMode, ChioAttestCommands, ChioBuyerCommands,
+    ChioFederationCommands, ChioRuntimeQuoteCommands, Cli, Commands, ConformanceCommands,
+    DidCommands, EvidenceCommands, EvidenceFederationPolicyCommands, GuardBlocklistCommands,
+    GuardCommands, GuardMarketCommands, LineageCommands, McpCommands, OutputFormat,
+    PassportChallengeCommands, PassportCommands, PassportIssuanceCommands, PassportOid4vpCommands,
+    PassportPolicyCommands, PassportStatusCommands, PkiCommands, PkiLeafUsage,
+    PolicyAnalysisFailOn, PolicyCommands, ProfileWhenAbsent, ProofCollectKind, ProofCommands,
+    ProofDoctorScenario, ProofExportRedactProfile, ProofFixtureCommands, ProofVerifyRequirement,
+    ReceiptCheckpointCommands, ReceiptCommands, ReceiptRetentionCommands, ReplayArgs,
+    ReplaySubcommand, ReputationCommands, SecurityCommands, SettleCommands, TrafficArgs,
+    TrustAuthorizationContextCommands, TrustBehavioralFeedCommands, TrustCapitalAllocationCommands,
+    TrustCapitalBookCommands, TrustCapitalInstructionCommands, TrustCommands, TrustConfigCommands,
+    TrustCreditBacktestCommands, TrustCreditBondCommands, TrustCreditFacilityCommands,
+    TrustCreditLossLifecycleCommands, TrustCreditScorecardCommands, TrustEmergencyCommands,
+    TrustEvidenceShareCommands, TrustExposureLedgerCommands, TrustFederationPolicyCommands,
+    TrustLiabilityMarketCommands, TrustLiabilityProviderCommands, TrustProviderCommands,
+    TrustProviderRiskPackageCommands, TrustRuntimeAttestationAppraisalCommands,
+    TrustServicePinFiles, TrustUnderwritingAppealCommands, TrustUnderwritingDecisionCommands,
+    TrustUnderwritingInputCommands, WorkflowCommands,
 };
 pub(crate) use types_cli::{
     FindingChallengeClassArg, FindingCommands, FindingOperatorCommands, FindingPackageCommands,
+    KeyCommands,
 };
 #[path = "cli/chio/types.rs"]
 mod chio_types;
@@ -213,8 +217,8 @@ mod process_host;
 mod runtime_cli;
 pub(crate) use runtime_cli::{
     cmd_api_protect, cmd_check, cmd_mcp_serve, cmd_mcp_serve_http, cmd_run, cmd_start,
-    cmd_trust_revoke, cmd_trust_serve, cmd_trust_status, load_roster_policy,
-    parse_capital_authority_keys, require_local_capital_authority, require_receipt_db_path,
+    cmd_trust_revoke, cmd_trust_serve, cmd_trust_status, require_federation_identity_keys,
+    require_receipt_db_path,
 };
 #[path = "cli/runtime/trust_reports.rs"]
 mod runtime_trust_reports;
@@ -244,7 +248,8 @@ pub(crate) use trust_commands_cli::{
     cmd_trust_underwriting_appeal_resolve, cmd_trust_underwriting_decision_evaluate,
     cmd_trust_underwriting_decision_issue, cmd_trust_underwriting_decision_list,
     cmd_trust_underwriting_decision_simulate, cmd_trust_underwriting_input_export,
-    load_credit_bonded_execution_control_policy, load_json_or_yaml, parse_credit_bond_disposition,
+    load_credit_bonded_execution_control_policy, load_json_or_yaml,
+    local_export_requires_trust_service, parse_credit_bond_disposition,
     parse_credit_bond_lifecycle_state, parse_credit_facility_disposition,
     parse_credit_facility_lifecycle_state, parse_credit_loss_lifecycle_event_kind,
     parse_governed_autonomy_tier, parse_runtime_assurance_tier, BudgetQueryBackend,
@@ -272,7 +277,7 @@ mod mcp_cli;
 pub(crate) use mcp_cli::{cmd_mcp_governed_sim, cmd_mcp_wrap, GovernedSimArgs, McpWrapArgs};
 #[path = "cli/replay.rs"]
 mod replay_cli;
-pub(crate) use replay_cli::{cmd_replay, load_trusted_kernel_pubkey};
+pub(crate) use replay_cli::{cmd_replay, load_trusted_receipt_key};
 
 #[path = "cli/arena.rs"]
 mod arena_cli;

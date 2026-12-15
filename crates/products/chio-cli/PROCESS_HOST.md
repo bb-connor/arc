@@ -70,51 +70,96 @@ information-flow runtime are refused by this process-host profile.
     }
   ],
   "limits": {"max_processes": 4, "max_depth": 2, "max_calls": 100},
+  "root_subject_seed_file": "/private/operator/root.subject.seed",
   "children": [
     {
       "id": "researcher",
       "parent": "root",
+      "subject_seed_file": "/private/operator/researcher.subject.seed",
       "tools": [{"server_id": "reports", "tool_name": "read"}],
       "budget_share_bps": 3000
     },
     {
       "id": "editor",
       "parent": "root",
+      "subject_seed_file": "/private/operator/editor.subject.seed",
       "tools": [
         {"server_id": "reports", "tool_name": "read"},
         {"server_id": "reports", "tool_name": "publish"}
       ],
       "budget_share_bps": 3000
-    },
-    {
-      "id": "publisher",
-      "parent": "editor",
-      "tools": [{"server_id": "reports", "tool_name": "publish"}],
-      "budget_share_bps": 1000
     }
   ]
 }
 ```
 
 Parents precede children. The automatically created `root` has the policy's
-default scope. Child and grandchild capabilities carry the original signed
-ancestor evidence and are checked by the process runtime and kernel. Budget
-shares are basis points of the root allocation; a child's share cannot exceed
-its parent's, and sibling shares cannot overallocate their parent. Cancelled
-processes retain their shares and consume their process slots.
+default scope. Child capabilities carry the original signed ancestor evidence
+and are checked by the process runtime and kernel. Budget shares are basis
+points of the root allocation; a child's share cannot exceed its parent's, and
+sibling shares cannot overallocate their parent. A child that omits
+`budget_share_bps` takes its parent's whole budget. Cancelled processes retain
+their shares and consume their process slots.
+
+Only a child of `root` may narrow its parent's tools or set a budget share.
+Below that depth a child must be a plain delegation: its tools equal its
+parent's scope, it sets no budget share, and its parent is itself plain and
+outside an aggregate invocation family. Anything else is refused at
+initialization or spawn with `PROCESS_ATTENUATED_CHILD_TOO_DEEP`, which names
+the reason. Spawned children always carry a share, so only children of `root`
+can spawn. A narrowing hop below `root` needs per-hop scope witnesses that the
+capability format does not carry yet.
+
+Each process identity is an operator-provisioned `subject` role seed file
+named in the host config. The kernel signs with three role seed files:
+Receipt, Dispatch and Capability. The host never creates a key; a missing
+identity file refuses with `PROCESS_SUBJECT_SEED_MISSING`. Provision every
+file once, with owner-only permissions, before initialization:
 
 ```bash
-target/debug/chio process init --config host-config.json --state ./host-state
+mkdir -m 700 /private/operator
+for id in root researcher editor publisher; do
+  target/debug/chio key generate --role subject --out /private/operator/$id.subject.seed
+done
+for role in receipt dispatch capability; do
+  target/debug/chio key generate --role $role --out /private/operator/kernel-$role.seed
+done
+target/debug/chio key show --seed-file /private/operator/kernel-receipt.seed
+```
+
+`chio key show` prints each file's pk1 public key. Pass each role file with
+its enrolled key to `init` and `serve`. `--trusted-receipt-key` names the
+Receipt keys stored receipts verify under:
+
+```bash
+KERNEL_ROLES=(
+  --kernel-receipt-seed-file /private/operator/kernel-receipt.seed
+  --kernel-receipt-key "$RECEIPT_PK1"
+  --kernel-dispatch-seed-file /private/operator/kernel-dispatch.seed
+  --kernel-dispatch-key "$DISPATCH_PK1"
+  --kernel-capability-seed-file /private/operator/kernel-capability.seed
+  --kernel-capability-key "$CAPABILITY_PK1"
+)
+target/debug/chio process init "${KERNEL_ROLES[@]}" --trusted-receipt-key "$RECEIPT_PK1" \
+  --config host-config.json --state ./host-state
 mkdir -m 700 worker-sockets worker-connections
 target/debug/chio process credential --state ./host-state --process publisher \
   --socket ./worker-sockets/host.sock --out ./worker-connections/publisher.json
-target/debug/chio process serve --state ./host-state --socket ./worker-sockets/host.sock
+target/debug/chio process serve "${KERNEL_ROLES[@]}" --trusted-receipt-key "$RECEIPT_PK1" \
+  --state ./host-state --socket ./worker-sockets/host.sock
 ```
 
-Initialization requires an empty private directory. It creates random signing
-keys, qualified durable admission state, receipts and process identities. It
-queries MCP tool definitions and binds those definitions and the policy hashes
-to the host record. An interrupted or failed initialization does not produce
+A host that writes checkpoints also takes `--kernel-checkpoint-seed-file`
+and `--kernel-checkpoint-key`; without them a checkpointing host refuses with
+`KERNEL_CHECKPOINT_ROLE_REQUIRED`. Offline `stop`, `resume` and `stop-status`
+take only `--kernel-receipt-key`, which binds the authority database they
+open.
+
+Initialization requires an empty private directory. It creates qualified
+durable admission state and receipts, and signs each process capability with
+the identities above. The process journal stores key ids only, never seeds.
+It queries MCP tool definitions and binds those definitions and the policy
+hashes to the host record. An interrupted or failed initialization does not produce
 a serving host; preserve any partial state for diagnosis and initialize a new
 empty directory. Existing state is never overwritten by `init`.
 
@@ -151,53 +196,12 @@ private tool results. Signed receipts still need independent verification.
 
 ## Move or restore host state
 
-The state directory path must contain no symlinked components; relocation refuses directory nesting deeper than 64 levels below that root.
-
 The authority store binds itself to its path and to the inodes of its
 database and serving lock, so a copied or restored state directory refuses
-to serve. Relocation is the supported way to move that binding. With the host
-stopped:
-
-```bash
-chio process export --state /private/host
-cp -a /private/host /new/private/host
-chio process import --state /new/private/host
-```
-
-`export` folds every application database's write-ahead log into its main
-file, retires the authority where it is, and writes `relocation.json`: the
-sealed commit chain heads and a SHA-256 digest of every file that must travel.
-From that moment the original directory refuses to serve or run until it is
-imported in place. Repeating export verifies and returns the same seal, so a
-failed manifest write can be resumed without retiring a second lineage.
-Export rejects an unsupported host ABI and unreadable files before retirement.
-Copy the directory with any tool that preserves
-regular files and their modes; the host lock and live sockets are excluded.
-`import` verifies the application and authority files against the manifest,
-proves the copied authority reproduces the sealed heads exactly, replaces the lock artifacts
-with fresh ones bound to the new location, records the import, and removes
-the manifest. `serve`, `run`, `status` and the offline commands then work at
-the new path, and interrupted workers resume their original operations with
-their original receipts.
-
-Copied lock artifacts are replaced before the database commit and may be
-partially replaced when an import fails. They do not authenticate the new
-location; the verified authority database and seal do. Repeating import
-rebuilds them while that database still matches the export.
-
-If import stops after its database commit, repeating it with the retained
-manifest finishes the anchor, path marker and manifest removal at that same
-location. Application files are verified on every attempt. A retry cannot
-re-anchor an imported copy elsewhere or reuse a seal after the host has served.
-
-Keep the policy file, worker programs and application directories reachable
-at the paths recorded in the host and its run plan; the plan binding is
-unchanged by relocation. A copy taken before the export, or one that drifted
-from the manifest, is refused. Importing the same copy twice creates two
-lineages that share history only up to the seal; destroy the source copy
-after a successful import. Relocation moves state within one process ABI
-only: `export` records the ABI and `import` refuses another, and the schema
-version checks still apply at the new location.
+to serve. `chio process export` and `chio process import` currently refuse
+with `PROCESS_HOST_RELOCATION_UNAVAILABLE`: moving that binding needs
+production durable-admission custody, which is a known gap. Keep a host at
+the path where it was initialized.
 
 ## Process ABI
 
@@ -205,10 +209,10 @@ Every surface an application or operator depends on is covered by one
 declared compatibility contract, `chio.process.abi.v1`, exported by the
 `chio-process` crate as `PROCESS_ABI`: the process journal schema with its
 checkpoint and blob bounds, the worker protocol `chio.process.v1` with its
-bootstrap and connection descriptors, the host configuration, the run plan,
-the status, log and report documents, and the relocation manifest. `init`
+bootstrap and connection descriptors, the host configuration, the run plan
+and the status, log and report documents. `init`
 records the ABI and the build that wrote the state in `host.json`; `serve`,
-`run`, `credential`, `revoke`, `cancel`, `export` and `import` refuse state
+`run`, `credential`, `revoke` and `cancel` refuse state
 recorded under another ABI, `status` reports the recorded and the serving
 ABI, and every connection descriptor names the ABI its worker is speaking.
 An incompatible change to any covered surface is a new ABI; state never
@@ -279,7 +283,7 @@ the consumer's responsibility.
 The [repository review application](../../../examples/repository-review/README.md)
 runs concurrent readers and a publisher through this host. It also exports
 original receipts for `chio receipt verify --input receipts.ndjson
---trusted-kernel-pubkey kernel.pub`, which checks signatures and action hashes
+--trusted-receipt-key kernel.pub`, which checks signatures and action hashes
 without requiring a live service or claiming policy replay.
 
 ## Recovery and administration

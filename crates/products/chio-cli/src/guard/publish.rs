@@ -1,15 +1,14 @@
 use std::fs;
 use std::path::Path;
 
-use base64::Engine;
 use chio_guard_registry::{
-    ExpectedIdentity, GuardArtifactConfig, GuardCache, GuardOciRef, GuardPublishArtifact,
-    GuardPublishArtifactInput, GuardPublishRef, GuardPullRequest, GuardPullSigstoreBundleSource,
-    GuardRegistryClient, GuardRegistryConfig, RegistryCredentials, SigstoreVerifier,
-    GUARD_ARTIFACT_MEDIA_TYPE, GUARD_CONFIG_MEDIA_TYPE, GUARD_WIT_WORLD,
+    GuardArtifactConfig, GuardCache, GuardModuleExpectation, GuardOciRef, GuardPublishArtifact,
+    GuardPublishArtifactInput, GuardPublishRef, GuardPullRequest, GuardRegistryClient,
+    GuardRegistryConfig, RegistryCredentials, GUARD_ARTIFACT_MEDIA_TYPE, GUARD_CONFIG_MEDIA_TYPE,
+    GUARD_WIT_WORLD,
 };
 use chio_wasm_guards::blocklist::{GuardDigestBlocklist, E_GUARD_DIGEST_BLOCKLISTED};
-use chio_wasm_guards::manifest::GuardManifest;
+use chio_wasm_guards::manifest::{sign_module, GuardManifest};
 use sha2::{Digest, Sha256};
 
 use crate::CliError;
@@ -20,8 +19,7 @@ pub(crate) struct GuardPublishCommand<'a> {
     pub project_dir: &'a Path,
     pub reference: &'a str,
     pub wit_path: &'a Path,
-    pub signer_public_key: Option<&'a str>,
-    pub signer_subject: Option<&'a str>,
+    pub signing_seed_file: &'a Path,
     pub fuel_limit: u64,
     pub memory_limit_bytes: u64,
     pub epoch_id_seed: &'a str,
@@ -39,10 +37,23 @@ pub(crate) fn cmd_guard_publish(command: GuardPublishCommand<'_>) -> Result<(), 
         ))
     })?;
 
-    let signer_public_key =
-        resolve_signer_public_key(command.signer_public_key, &preflight.manifest)?;
+    let signer = crate::guards::sign::load_guard_module_signer(command.signing_seed_file)?;
+    let module_signature = sign_module(
+        &signer,
+        &preflight.wasm_bytes,
+        &preflight.manifest.name,
+        &preflight.manifest.version,
+    )
+    .map_err(|e| CliError::guard_error(format!("failed to sign guard module: {e}")))?;
+    if module_signature.signer != preflight.manifest.signer {
+        return Err(CliError::guard_error(format!(
+            "guard publish refused: signing key {} is not the manifest signer {}",
+            module_signature.signer.to_hex(),
+            preflight.manifest.signer.to_hex()
+        )));
+    }
     let artifact_config = GuardArtifactConfig::new(
-        signer_public_key,
+        module_signature,
         command.fuel_limit,
         command.memory_limit_bytes,
         command.epoch_id_seed,
@@ -52,7 +63,6 @@ pub(crate) fn cmd_guard_publish(command: GuardPublishCommand<'_>) -> Result<(), 
         module: preflight.wasm_bytes,
         manifest: preflight.manifest_content.into_bytes(),
         config: artifact_config,
-        signer_subject: command.signer_subject.map(str::to_owned),
     })
     .map_err(|e| CliError::guard_error(e.to_string()))?;
 
@@ -154,12 +164,13 @@ fn wasm_sha256_hex(wasm_bytes: &[u8]) -> String {
 
 pub(crate) struct GuardPullCommand<'a> {
     pub reference: &'a str,
+    pub name: &'a str,
+    pub version: &'a str,
+    pub signer: &'a str,
+    pub trusted_keys: &'a [String],
     pub username: Option<&'a str>,
     pub password: Option<&'a str>,
     pub allow_http_registry: Vec<String>,
-    pub sigstore_bundle: Option<&'a Path>,
-    pub sigstore_identity_regex: Option<&'a str>,
-    pub sigstore_oidc_issuer: Option<&'a str>,
 }
 
 pub(crate) fn cmd_guard_pull(command: GuardPullCommand<'_>) -> Result<(), CliError> {
@@ -178,40 +189,11 @@ pub(crate) fn cmd_guard_pull(command: GuardPullCommand<'_>) -> Result<(), CliErr
             reference.digest()
         )));
     }
+    let signer = chio_core::crypto::KeyId::from_hex(command.signer)
+        .map_err(|e| CliError::guard_error(format!("--signer must be a 64 hex key id: {e}")))?;
+    let trusted = crate::guards::sign::trusted_guard_module_keys(command.trusted_keys)?;
     let credentials = registry_credentials(command.username, command.password);
     let cache = GuardCache::from_environment().map_err(|e| CliError::guard_error(e.to_string()))?;
-    let sigstore_bundle = match command.sigstore_bundle {
-        Some(path) => Some(std::fs::read(path).map_err(|e| {
-            CliError::cli_io_error(format!(
-                "failed to read Sigstore bundle {}: {e}",
-                path.display()
-            ))
-        })?),
-        None => None,
-    };
-    let sigstore_policy = match (
-        command.sigstore_identity_regex,
-        command.sigstore_oidc_issuer,
-    ) {
-        (None, None) => None,
-        (Some(identity), Some(issuer)) => Some(ExpectedIdentity {
-            certificate_identity_regexp: identity.to_string(),
-            certificate_oidc_issuer: issuer.to_string(),
-        }),
-        _ => {
-            return Err(CliError::guard_error(
-                "--sigstore-identity-regex and --sigstore-oidc-issuer must be supplied together"
-                    .to_string(),
-            ));
-        }
-    };
-    let sigstore_verifier = if sigstore_policy.is_some() {
-        Some(SigstoreVerifier::with_embedded_root().map_err(|e| {
-            CliError::guard_error(format!("failed to load Sigstore trust root: {e}"))
-        })?)
-    } else {
-        None
-    };
     let client = GuardRegistryClient::try_new(GuardRegistryConfig {
         allow_http_registries: command.allow_http_registry,
         ..GuardRegistryConfig::default()
@@ -223,18 +205,17 @@ pub(crate) fn cmd_guard_pull(command: GuardPullCommand<'_>) -> Result<(), CliErr
         .build()
         .map_err(|e| CliError::cli_other_error(format!("failed to create pull runtime: {e}")))?;
     let response = runtime
-        .block_on(
-            client.pull_guard_to_cache(GuardPullRequest {
-                reference: &reference,
-                credentials: &credentials,
-                cache: &cache,
-                sigstore_bundle_json: sigstore_bundle.as_deref(),
-                sigstore_verifier: sigstore_verifier
-                    .as_ref()
-                    .map(|verifier| verifier as &dyn chio_guard_registry::AttestVerifier),
-                sigstore_expected_identity: sigstore_policy.as_ref(),
-            }),
-        )
+        .block_on(client.pull_guard_to_cache(GuardPullRequest {
+            reference: &reference,
+            credentials: &credentials,
+            cache: &cache,
+            expected: GuardModuleExpectation {
+                name: command.name,
+                version: command.version,
+                signer: &signer,
+                trusted: &trusted,
+            },
+        }))
         .map_err(|e| CliError::guard_error(e.to_string()))?;
 
     println!("pulled guard artifact");
@@ -265,63 +246,8 @@ pub(crate) fn cmd_guard_pull(command: GuardPullCommand<'_>) -> Result<(), CliErr
         "guard_manifest:   {}",
         response.cached.layout.guard_manifest_json_path().display()
     );
-    let sigstore_bundle_path = response.cached.layout.sigstore_bundle_json_path();
-    if sigstore_bundle_path.exists() {
-        println!("sigstore_bundle:  {}", sigstore_bundle_path.display());
-        match response.sigstore_bundle_source {
-            Some(GuardPullSigstoreBundleSource::CallerProvided) => {
-                if response.sigstore_verified {
-                    println!(
-                        "sigstore_status:  verified caller-provided bundle before cache admission"
-                    );
-                } else {
-                    println!("sigstore_status:  cached caller-provided bundle bytes without verification policy");
-                }
-            }
-            Some(GuardPullSigstoreBundleSource::OciReferrer) => {
-                if response.sigstore_verified {
-                    println!(
-                        "sigstore_status:  verified OCI referrer bundle before cache admission"
-                    );
-                } else {
-                    println!("sigstore_status:  cached OCI referrer bundle bytes without verification policy");
-                }
-            }
-            None => {
-                println!("sigstore_status:  cached bundle bytes without source metadata");
-            }
-        }
-    } else {
-        println!(
-            "sigstore_bundle:  not cached (no local bundle supplied and no OCI Sigstore referrer found)"
-        );
-    }
 
     Ok(())
-}
-
-fn resolve_signer_public_key(
-    explicit: Option<&str>,
-    manifest: &GuardManifest,
-) -> Result<String, CliError> {
-    let Some(value) = explicit.or(manifest.signer_public_key.as_deref()) else {
-        return Err(CliError::guard_error(
-            "guard publish requires --signer-public-key or signer_public_key in guard-manifest.yaml"
-                .to_string(),
-        ));
-    };
-
-    if value.starts_with("ed25519:") {
-        return Ok(value.to_owned());
-    }
-
-    let decoded = hex::decode(value).map_err(|e| {
-        CliError::guard_error(format!(
-            "signer public key must be ed25519:<base64> or hex-encoded Ed25519 bytes: {e}"
-        ))
-    })?;
-    let encoded = base64::engine::general_purpose::STANDARD.encode(decoded);
-    Ok(format!("ed25519:{encoded}"))
 }
 
 fn registry_credentials(username: Option<&str>, password: Option<&str>) -> RegistryCredentials {

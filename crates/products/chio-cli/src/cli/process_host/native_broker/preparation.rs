@@ -181,13 +181,13 @@ impl Route {
     fn issue(
         &self,
         parent: &chio_core_types::capability::token::CapabilityToken,
-        subject: &chio_core_types::Keypair,
+        subject: &RoleSigner,
         binding: &str,
         invocation_id: String,
         body: Vec<u8>,
     ) -> Result<Value, ProcessError> {
         use chio_core_types::capability::scope::Operation;
-        let caller = subject.public_key();
+        let caller = subject.public_key()?;
         require_issuer(&self.signer, &self.quota.issuer, &caller, parent.subject)?;
         let now = self
             .clock
@@ -238,7 +238,7 @@ impl Route {
                 issuer: self.quota.issuer.clone(),
                 capability_id: format!("prepared-{binding}"),
                 parent_capability_id: parent.id.clone(),
-                subject: caller.clone(),
+                subject: caller.id(),
                 audience: self.quota.audience.clone(),
                 issued_at_unix_seconds: now,
                 not_before_unix_seconds: now,
@@ -264,7 +264,6 @@ impl Route {
                 revocation_id: format!("prepared-revocation-{binding}"),
                 proof: ProofBinding {
                     mode: ProofMode::PublicKey,
-                    caller_public_key: caller,
                     nonce_ttl_seconds: self.config.lifetime_seconds,
                 },
             },
@@ -282,6 +281,8 @@ impl Route {
         .map_err(failed)?;
         Ok(serde_json::to_value(BrokerExecuteRequest {
             schema: BROKER_EXECUTE_SCHEMA.into(),
+            keys: chio_secret_broker::protocol::SubjectKey::new(caller.id(), caller)
+                .map_err(failed)?,
             invocation_id,
             capability,
             proof,

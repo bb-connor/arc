@@ -1,9 +1,8 @@
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use chio_test_support::prelude::*;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use chio_core::crypto::{AuthorityRole, RoleSigner};
-use chio_core::Keypair;
 use chio_kernel::IndexedSecurityEvidenceStore;
 use chio_security_types::clock::FixedClock;
 use chio_security_types::ports::PortError;
@@ -22,7 +21,7 @@ use crate::security::orchestration::{
 use crate::security::{
     ActiveDefenseServiceRegistry, ActiveDefenseServices, ProductionResponseWorker,
     ProductionResponseWorkerLoopConfig, ResponseWorkerHealth, ResponseWorkerPort,
-    ResponseWorkerTick, ResponseWorkerTickError, SecurityReceiptAuthority,
+    ResponseWorkerTick, ResponseWorkerTickError,
 };
 
 const PROGRESS_TIMEOUT: Duration = Duration::from_secs(10);
@@ -118,20 +117,17 @@ async fn reserved_cleanup(shutdown_released: bool, start_worker: bool) -> Reserv
         store_clock,
     )
     .unwrap_or_else(|error| panic!("security state authority: {error}"));
+    const RECEIPT_SEED: u8 = 98;
     let receipts: Arc<dyn IndexedSecurityEvidenceStore> = Arc::new(
-        SqliteReceiptStore::open(directory.path().join("receipts.sqlite"))
-            .unwrap_or_else(|error| panic!("receipt store: {error}")),
+        SqliteReceiptStore::open(
+            directory.path().join("receipts.sqlite"),
+            crate::test_keys::receipt_trust(&[crate::test_keys::public_key(RECEIPT_SEED)])
+                .test_expect("test key fixture"),
+        )
+        .unwrap_or_else(|error| panic!("receipt store: {error}")),
     );
-    const RECEIPT_SEED: &[u8; 32] = b"chio.cp7.cleanup.receipt.test.v1";
-    let pinned = Keypair::from_seed(RECEIPT_SEED).public_key();
-    let receipt_backend = Arc::new(RoleSigner::new(
-        AuthorityRole::Receipt,
-        Arc::new(Keypair::from_seed(RECEIPT_SEED)),
-    ));
-    let signer = Arc::new(
-        SecurityReceiptAuthority::new(receipt_backend, pinned)
-            .unwrap_or_else(|error| panic!("enroll cleanup receipt signer: {error}")),
-    );
+    let signer =
+        crate::test_keys::security_receipt_authority(RECEIPT_SEED).test_expect("test key fixture");
     let lifecycle =
         ProductionDeclassificationReceiptLifecycle::new(authority, receipts, signer, clock.clone())
             .unwrap_or_else(|error| panic!("declassification lifecycle: {error}"));

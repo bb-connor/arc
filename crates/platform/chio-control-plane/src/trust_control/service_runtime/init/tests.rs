@@ -4,8 +4,8 @@ use super::cluster_join_budget;
 use super::{
     await_receipt_writer, await_receipt_writer_seed, open_configured_joint_authority_store,
     open_service_receipt_store, validate_finding_purchase_runtime_dependencies,
-    validate_injected_joint_authority_store, ReceiptWriterStartup, SqliteAuthorityStore,
-    SqliteReceiptStore, TrustServiceConfig,
+    validate_injected_joint_authority_store, ReceiptWriterStartup, ServiceReceiptStoreKeys,
+    SqliteAuthorityStore, SqliteReceiptStore, TrustServiceConfig,
 };
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -30,11 +30,11 @@ async fn trust_transport_denies_public_plaintext_before_store_creation(
 async fn trust_transport_serves_authenticated_requests_over_tls(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let directory = chio_test_support::private_tempdir()?;
-    let identity = rcgen::generate_simple_self_signed(vec!["localhost".into()])?;
+    let identity = chio_pki::fixtures::chio_fixture(&["localhost"])?;
     let cert = directory.path().join("cert.pem");
     let key = directory.path().join("key.pem");
-    std::fs::write(&cert, identity.cert.pem())?;
-    std::fs::write(&key, identity.key_pair.serialize_pem())?;
+    std::fs::write(&cert, &identity.leaf_pem)?;
+    std::fs::write(&key, &identity.leaf_key_pem)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -51,15 +51,15 @@ async fn trust_transport_serves_authenticated_requests_over_tls(
         tls_cert: Some(cert),
         tls_key: Some(key),
         allow_plaintext: false,
+        tls_profile: chio_http_serve::ListenerProfile::Chio,
     };
     let server = tokio::spawn(super::serve_async(
         config, None, None, None, None, None, None,
     ));
+    let trust = chio_tls::ChioTrust::from_roots(vec![identity.root_der.clone()])?;
     let client = reqwest::Client::builder()
         .no_proxy()
-        .add_root_certificate(reqwest::Certificate::from_pem(
-            identity.cert.pem().as_bytes(),
-        )?)
+        .tls_backend_preconfigured(chio_tls::chio_client(&trust, None, &[b"http/1.1"])?)
         .build()?;
     let response = tokio::time::timeout(Duration::from_secs(5), async {
         loop {
@@ -108,11 +108,18 @@ fn test_config(joint_authority_db_path: PathBuf) -> TrustServiceConfig {
         fiscal_runtime: None,
         enterprise_providers_file: None,
         federation_policies_file: None,
+        federation_identity: None,
+        runtime_attestation_import_signers_file: None,
+        trust_service_attestation_seed_path: None,
         scim_lifecycle_file: None,
         verifier_policies_file: None,
         verifier_challenge_db_path: None,
         passport_statuses_file: None,
         revocation_partners_file: None,
+        trusted_partner_issuers_file: None,
+        trusted_passport_verifier_policy_keys_file: None,
+        trusted_certifier_keys_file: None,
+        trusted_checkpoint_keys_file: None,
         passport_issuance_offers_file: None,
         certification_registry_file: None,
         certification_discovery_file: None,
@@ -229,8 +236,12 @@ fn configured_joint_authority_hardens_an_existing_lock_root(
     Ok(())
 }
 
+/// The `Receipt` key `TrustServiceConfig::test_receipt_trust` enrolls.
+const RECEIPT_SEED: u8 = 71;
+/// The `Checkpoint` key of the startup history; never a `Receipt` key.
+const CHECKPOINT_SEED: u8 = 72;
+
 fn signed_receipt(
-    keypair: &chio_core::crypto::Keypair,
     index: usize,
 ) -> Result<chio_core::receipt::body::ChioReceipt, Box<dyn std::error::Error>> {
     use chio_core::receipt::body::{ChioReceipt, ChioReceiptBody};
@@ -256,24 +267,53 @@ fn signed_receipt(
             metadata: None,
             trust_level: chio_core::receipt::kinds::TrustLevel::default(),
             tenant_id: None,
-            kernel_key: keypair.public_key(),
-            bbs_projection_version: None,
+            signer: crate::test_keys::key_id(RECEIPT_SEED),
+            subject: None,
         },
-        keypair,
+        &crate::test_keys::role_signer(
+            RECEIPT_SEED,
+            chio_core::crypto::AuthorityRole::Receipt,
+        ),
     )?)
+}
+
+/// The `Checkpoint` pins of the startup history.
+fn checkpoint_pins() -> std::sync::Arc<dyn chio_core::crypto::RoleKeyResolver + Send + Sync> {
+    std::sync::Arc::new(crate::test_keys::pins(&[(
+        chio_core::crypto::AuthorityRole::Checkpoint,
+        CHECKPOINT_SEED,
+    )]))
+}
+
+/// A service config whose checkpoint keys file pins `CHECKPOINT_SEED`.
+fn checkpoint_pinned_config(directory: &Path) -> TrustServiceConfig {
+    let pins = directory.join("trusted-checkpoint-keys.json");
+    crate::test_keys::write_pinned_key_file(&pins, &[CHECKPOINT_SEED]);
+    let mut config = test_config(directory.join("unused-joint.sqlite3"));
+    config.joint_authority_db_path = None;
+    config.trusted_checkpoint_keys_file = Some(pins);
+    config
+}
+
+/// The startup history's background checkpoint signer.
+fn checkpoint_signer() -> chio_store_sqlite::BackgroundCheckpointSigner {
+    chio_store_sqlite::BackgroundCheckpointSigner {
+        signer: crate::test_keys::shared_role_signer(
+            CHECKPOINT_SEED,
+            chio_core::crypto::AuthorityRole::Checkpoint,
+        ),
+        max_batch: 10,
+    }
 }
 
 /// Persist `receipts` signed receipts under checkpoints of ten.
 fn checkpointed_history(path: &Path, receipts: usize) -> Result<(), Box<dyn std::error::Error>> {
     use chio_kernel::ReceiptStore;
-    let keypair = std::sync::Arc::new(chio_core::crypto::Keypair::generate());
-    let store = SqliteReceiptStore::open(path)?;
-    store.enable_background_checkpoints(chio_store_sqlite::BackgroundCheckpointSigner {
-        keypair: std::sync::Arc::clone(&keypair),
-        max_batch: 10,
-    })?;
+    let store = SqliteReceiptStore::open(path, TrustServiceConfig::test_receipt_trust())?
+        .with_checkpoint_signer_keys(checkpoint_pins());
+    store.enable_background_checkpoints(checkpoint_signer())?;
     for index in 0..receipts {
-        store.append_chio_receipt(&signed_receipt(&keypair, index)?)?;
+        store.append_chio_receipt(&signed_receipt(index)?)?;
     }
     store.flush_receipt_writes()?;
     Ok(())
@@ -314,7 +354,8 @@ fn startup_refuses_a_receipt_history_that_fails_verification(
     }
     drop(tamper);
 
-    let error = match open_service_receipt_store(Some(&database), receipt_trust, &selected) {
+    let keys = ServiceReceiptStoreKeys::load(&checkpoint_pinned_config(temp.path()))?;
+    let error = match open_service_receipt_store(Some(&database), receipt_trust, &selected, &keys) {
         Ok(_) => panic!("a receipt history that fails verification must refuse startup"),
         Err(error) => error.to_string(),
     };
@@ -331,14 +372,16 @@ fn startup_serves_while_its_one_writer_still_verifies_a_healthy_history(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let receipt_trust = TrustServiceConfig::test_receipt_trust();
     let selected = receipt_trust.snapshot()?;
-    assert!(open_service_receipt_store(None, receipt_trust.clone(), &selected)?.is_none());
     let temp = chio_test_support::private_tempdir()?;
+    let keys = ServiceReceiptStoreKeys::load(&checkpoint_pinned_config(temp.path()))?;
+    assert!(open_service_receipt_store(None, receipt_trust.clone(), &selected, &keys)?.is_none());
     let database = temp.path().join("receipts.sqlite3");
     checkpointed_history(&database, 200)?;
 
     // A writer probed before its seed finishes is never a startup failure; the
     // store crate holds a seed to prove the Seeding state deterministically.
-    let store = SqliteReceiptStore::open(&database, receipt_trust.clone())?;
+    let store = SqliteReceiptStore::open(&database, receipt_trust.clone())?
+        .with_checkpoint_signer_keys(checkpoint_pins());
     store.require_current_receipt_trust(&selected)?;
     assert!(matches!(
         await_receipt_writer(&store, Duration::ZERO)?,
@@ -352,10 +395,126 @@ fn startup_serves_while_its_one_writer_still_verifies_a_healthy_history(
         ReceiptWriterStartup::Ready
     );
 
-    let shared = open_service_receipt_store(Some(&database), receipt_trust, &selected)?
+    let shared = open_service_receipt_store(Some(&database), receipt_trust, &selected, &keys)?
         .ok_or("store was not opened")?;
     shared.require_current_receipt_trust(&selected)?;
     assert!(shared.writer_joins_on_reaper());
+    Ok(())
+}
+
+/// `kernel_inputs`' Capability slot; never a `Receipt` or `Checkpoint` key.
+const CAPABILITY_SEED: u8 = 43;
+
+/// A service pinning the Checkpoint key its history signs with accepts that
+/// checkpoint, and serves a signed lineage read under the runtime authority.
+#[test]
+fn pinned_checkpoint_keys_and_runtime_authority_serve_the_service_store(
+) -> Result<(), Box<dyn std::error::Error>> {
+    use chio_kernel::ReceiptStore;
+    let temp = chio_test_support::private_tempdir()?;
+    let kernel = crate::build_kernel_with_clock(
+        crate::kernel_builder::tests::policy_fixture(),
+        crate::kernel_builder::tests::inputs(crate::test_keys::keypair(41))?,
+        std::sync::Arc::new(chio_security_types::clock::SystemClock),
+    )?;
+    let mut config = checkpoint_pinned_config(temp.path());
+    config.capability_issuance = Some(std::sync::Arc::new(
+        crate::issuance::CapabilityIssuanceSource::new(&kernel, || {
+            Err(chio_kernel::KernelError::UntrustedIssuer)
+        }),
+    ));
+    let keys = ServiceReceiptStoreKeys::load(&config)?;
+    keys.bind_attestation(
+        crate::trust_control::attestation_import_signers::test_fixture::attestation().public_key(),
+    )?;
+    let selected = config.receipt_trust.snapshot()?;
+    let store = open_service_receipt_store(
+        Some(&temp.path().join("receipts.sqlite3")),
+        config.receipt_trust.clone(),
+        &selected,
+        &keys,
+    )?
+    .ok_or("store was not opened")?;
+
+    store.enable_background_checkpoints(checkpoint_signer())?;
+    for index in 0..10 {
+        store.append_chio_receipt(&signed_receipt(index)?)?;
+    }
+    store.flush_receipt_writes()?;
+    assert_ne!(store.latest_checkpointed_entry_seq()?, 0);
+
+    let capability = chio_core::capability::token::CapabilityToken::sign(
+        chio_core::capability::token::CapabilityTokenBody {
+            id: "startup-lineage".to_string(),
+            issuer: crate::test_keys::key_id(CAPABILITY_SEED),
+            subject: crate::test_keys::key_id(74),
+            scope: chio_core::capability::scope::ChioScope::default(),
+            issued_at: 1_000,
+            expires_at: 9_000,
+            delegation_chain: vec![],
+            aggregate_invocation_budget: None,
+        },
+        &crate::test_keys::capability_signer(CAPABILITY_SEED),
+    )?;
+    store.record_capability_snapshot(&capability, None)?;
+    let lineage = store
+        .get_lineage(&capability.id)?
+        .ok_or("the service store did not serve the recorded lineage")?;
+    assert_eq!(lineage.capability_id, capability.id);
+    Ok(())
+}
+
+/// Without a checkpoint keys file the store refuses every checkpoint, and the
+/// HTTP layer names that refusal as a 503.
+#[test]
+fn unpinned_checkpoint_keys_refuse_checkpoints_with_the_named_503(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let temp = chio_test_support::private_tempdir()?;
+    let mut config = test_config(temp.path().join("unused-joint.sqlite3"));
+    config.joint_authority_db_path = None;
+    let keys = ServiceReceiptStoreKeys::load(&config)?;
+    let selected = config.receipt_trust.snapshot()?;
+    let store = open_service_receipt_store(
+        Some(&temp.path().join("receipts.sqlite3")),
+        config.receipt_trust.clone(),
+        &selected,
+        &keys,
+    )?
+    .ok_or("store was not opened")?;
+    let Err(error) = store.enable_background_checkpoints(checkpoint_signer()) else {
+        return Err("a store without pinned Checkpoint keys accepted a checkpoint signer".into());
+    };
+    let refused = crate::trust_control::trust_http_error_from_receipt_store(error);
+    assert_eq!(refused.status, axum::http::StatusCode::SERVICE_UNAVAILABLE);
+    assert!(
+        refused
+            .message
+            .starts_with(crate::trust_control::CHECKPOINT_KEYS_UNCONFIGURED),
+        "{}",
+        refused.message
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_malformed_checkpoint_keys_file_refuses_startup() -> Result<(), Box<dyn std::error::Error>>
+{
+    let directory = chio_test_support::private_tempdir()?;
+    let database = directory.path().join("must-not-exist.db");
+    let pins = directory.path().join("trusted-checkpoint-keys.json");
+    std::fs::write(&pins, br#"{"signerPublicKeys":["not-a-pk1-key"]}"#)?;
+    let mut config = test_config(database.clone());
+    config.trusted_checkpoint_keys_file = Some(pins.clone());
+    let error = super::serve_async(config, None, None, None, None, None, None)
+        .await
+        .err()
+        .ok_or("a malformed checkpoint keys file started the service")?;
+    let message = error.to_string();
+    assert!(
+        message.contains("pinned key file") && message.contains(&pins.display().to_string()),
+        "{message}"
+    );
+    assert!(!database.exists());
     Ok(())
 }
 
@@ -449,7 +608,12 @@ mod snapshot_recovery {
         assert!(!std::sync::Arc::ptr_eq(&selected, &current));
 
         for path in [None, Some(fixture.database.as_path())] {
-            let Err(error) = open_service_receipt_store(path, source.clone(), &selected) else {
+            let Err(error) = open_service_receipt_store(
+                path,
+                source.clone(),
+                &selected,
+                &ServiceReceiptStoreKeys::default(),
+            ) else {
                 return Err("startup accepted a superseded Receipt selection".into());
             };
             assert_eq!(
@@ -460,7 +624,13 @@ mod snapshot_recovery {
                 Some(&ReceiptTrustError::InvalidKernelEnrollment)
             );
         }
-        assert!(open_service_receipt_store(None, source, &current)?.is_none());
+        assert!(open_service_receipt_store(
+            None,
+            source,
+            &current,
+            &ServiceReceiptStoreKeys::default()
+        )?
+        .is_none());
         assert_eq!(fs::read(&fixture.database)?, fixture.original_database);
         assert_eq!(fs::read(snapshot)?, original_snapshot);
         Ok(())
@@ -471,11 +641,15 @@ mod snapshot_recovery {
         let fixture = Fixture::new("foreign.sqlite3")?;
         let receipt_trust = TrustServiceConfig::test_receipt_trust();
         let selected = receipt_trust.snapshot()?;
-        let error =
-            match open_service_receipt_store(Some(&fixture.database), receipt_trust, &selected) {
-                Ok(_) => return Err("a foreign receipt database was admitted".into()),
-                Err(error) => error,
-            };
+        let error = match open_service_receipt_store(
+            Some(&fixture.database),
+            receipt_trust,
+            &selected,
+            &ServiceReceiptStoreKeys::default(),
+        ) {
+            Ok(_) => return Err("a foreign receipt database was admitted".into()),
+            Err(error) => error,
+        };
         assert!(error.to_string().contains("is not a Chio store"), "{error}");
         fixture.assert_reclaimed_before_open_refusal()
     }

@@ -421,7 +421,7 @@ impl FindingSellerSubmissionExecutor for OperatorSellerSubmissionExecutor {
         let bundle: chio_control_plane::trust_control::finding_operator_bundle::FindingOperatorBundle =
             crate::input::json(&bundle.bundle_json)
                 .map_err(|error| FindingSellerSubmissionError::Internal(error.to_string()))?;
-        if bundle.finding.issuer != seller_key.public_key() {
+        if bundle.finding.issuer != seller_key.public_key().id() {
             return Err(FindingSellerSubmissionError::Authentication);
         }
         if create_job {
@@ -438,6 +438,7 @@ impl FindingSellerSubmissionExecutor for OperatorSellerSubmissionExecutor {
             .authoring_keys()
             .map_err(FindingSellerSubmissionError::Internal)?
             .status_feed_operator;
+        let status_signer = super::operator_subject_signer(status_key);
         let intent = if let Some(encoded) = job.intent_b64.as_ref() {
             let bytes = STANDARD.decode(encoded).map_err(|_| {
                 FindingSellerSubmissionError::Internal(
@@ -456,8 +457,8 @@ impl FindingSellerSubmissionExecutor for OperatorSellerSubmissionExecutor {
                 .map_err(|error| FindingSellerSubmissionError::Internal(error.to_string()))?;
             let bytes = chio_control_plane::trust_control::build_operator_voluntary_retraction(
                 &self.profile.market,
-                &seller_key,
-                &status_key,
+                &super::operator_subject_signer(seller_key.clone()),
+                &status_signer,
                 &request.finding_id,
                 now,
             )
@@ -542,7 +543,7 @@ impl FindingSellerSubmissionExecutor for OperatorSellerSubmissionExecutor {
             self.authority.finding_status_store(),
             self.profile.market.status_feed_operator.clone(),
             self.profile.market.status_feed_service_bond.clone(),
-            status_key,
+            status_signer,
             self.profile.market.status_max_epoch_age_secs,
         )
         .map_err(FindingSellerSubmissionError::Internal)?;
@@ -598,30 +599,24 @@ fn post_operator_bytes(
     bytes: &[u8],
 ) -> Result<serde_json::Value, FindingSellerSubmissionError> {
     let endpoint = format!("{}{path}", base_url.trim_end_matches('/'));
-    // CHIO_EGRESS_LINT_ALLOW_DIRECT_UREQ: operator CLI request to the --control-url venue the
-    // operator named
-    let response = match ureq::post(&endpoint)
-        .timeout(std::time::Duration::from_secs(30))
-        .set("authorization", &format!("Bearer {token}"))
-        .set("content-type", "application/json")
-        .send_bytes(bytes)
-    {
-        Ok(response) => response,
-        Err(ureq::Error::Status(status, response)) => {
+    let response = match super::finding_http::post_json(&endpoint, token, bytes) {
+        Ok(super::finding_http::Reply::Success(response)) => response,
+        Ok(super::finding_http::Reply::Status(status, response)) => {
             let _ = response;
             return Err(operator_status_error(status, ""));
         }
-        Err(ureq::Error::Transport(error)) => {
+        Err(error) => {
             return Err(FindingSellerSubmissionError::Pending(format!(
                 "operator status request failed: {error}"
             )));
         }
     };
-    let bytes = crate::input::read_stream(response.into_reader(), 1024 * 1024).map_err(|_| {
-        FindingSellerSubmissionError::Internal(
-            "operator status response exceeds its input boundary".to_owned(),
-        )
-    })?;
+    let bytes = crate::input::read_stream(super::finding_http::into_reader(response), 1024 * 1024)
+        .map_err(|_| {
+            FindingSellerSubmissionError::Internal(
+                "operator status response exceeds its input boundary".to_owned(),
+            )
+        })?;
     crate::input::json(&bytes).map_err(|_| {
         FindingSellerSubmissionError::Internal(
             "operator status response was not valid JSON".to_owned(),
@@ -707,10 +702,13 @@ struct GeneratedRoles {
     venue: Keypair,
     listing: Keypair,
     governance_root: Keypair,
+    governance_authority: Keypair,
     authority_status: Keypair,
     verifier_report: Keypair,
     collateral: Keypair,
     purchase: Keypair,
+    reservation_authority: Keypair,
+    seller_capability_issuer: Keypair,
     failed_delivery: Keypair,
     challenge_evaluator: Keypair,
     venue_finalization: Keypair,
@@ -722,6 +720,8 @@ struct GeneratedRoles {
     status_feed_operator: Keypair,
     fee_schedule_operator: Keypair,
     kernel: Keypair,
+    dispatch: Keypair,
+    checkpoint: Keypair,
 }
 
 impl GeneratedRoles {
@@ -730,10 +730,13 @@ impl GeneratedRoles {
             venue: Keypair::generate(),
             listing: Keypair::generate(),
             governance_root: Keypair::generate(),
+            governance_authority: Keypair::generate(),
             authority_status: Keypair::generate(),
             verifier_report: Keypair::generate(),
             collateral: Keypair::generate(),
             purchase: Keypair::generate(),
+            reservation_authority: Keypair::generate(),
+            seller_capability_issuer: Keypair::generate(),
             failed_delivery: Keypair::generate(),
             challenge_evaluator: Keypair::generate(),
             venue_finalization: Keypair::generate(),
@@ -745,6 +748,8 @@ impl GeneratedRoles {
             status_feed_operator: Keypair::generate(),
             fee_schedule_operator: Keypair::generate(),
             kernel: Keypair::generate(),
+            dispatch: Keypair::generate(),
+            checkpoint: Keypair::generate(),
         }
     }
 
@@ -753,10 +758,13 @@ impl GeneratedRoles {
             venue: self.venue.seed_hex(),
             listing: self.listing.seed_hex(),
             governance_root: self.governance_root.seed_hex(),
+            governance_authority: self.governance_authority.seed_hex(),
             authority_status: self.authority_status.seed_hex(),
             verifier_report: self.verifier_report.seed_hex(),
             collateral: self.collateral.seed_hex(),
             purchase: self.purchase.seed_hex(),
+            reservation_authority: self.reservation_authority.seed_hex(),
+            seller_capability_issuer: self.seller_capability_issuer.seed_hex(),
             failed_delivery: self.failed_delivery.seed_hex(),
             challenge_evaluator: self.challenge_evaluator.seed_hex(),
             venue_finalization: self.venue_finalization.seed_hex(),
@@ -768,6 +776,8 @@ impl GeneratedRoles {
             status_feed_operator: self.status_feed_operator.seed_hex(),
             fee_schedule_operator: self.fee_schedule_operator.seed_hex(),
             kernel: self.kernel.seed_hex(),
+            dispatch: self.dispatch.seed_hex(),
+            checkpoint: self.checkpoint.seed_hex(),
         }
     }
 }
@@ -785,8 +795,8 @@ pub(super) fn cmd_finding_operator_init(
 ) -> Result<(), CliError> {
     set_operator_umask();
     let (_receipt_controller, receipt_trust) = operator_receipt_trust(
-        &receipt_keys.trusted_kernel_keys,
-        receipt_keys.trusted_kernel_keys_file.as_deref(),
+        &receipt_keys.trusted_receipt_keys,
+        receipt_keys.trusted_receipt_keys_file.as_deref(),
     )?;
     let repository_root = fs::canonicalize(repository_root)?;
     if !repository_root.is_dir() {
@@ -822,9 +832,10 @@ pub(super) fn cmd_finding_operator_init(
             CliError::cli_other_error("operator role window overflowed".to_owned())
         })?;
         let roles = GeneratedRoles::generate();
+        let buyer_key = Keypair::generate();
         let pin = |label: &str, keypair: &Keypair| FindingAuthorityPin {
             authority_id: format!("local-{label}"),
-            key_hex: keypair.public_key().to_hex(),
+            public_key: keypair.public_key().to_text(),
             key_epoch: 1,
             valid_from,
             valid_until,
@@ -837,16 +848,30 @@ pub(super) fn cmd_finding_operator_init(
             venue: pin("venue", &roles.venue),
             listing: pin("listing", &roles.listing),
             governance_root: pin("governance-root", &roles.governance_root),
+            governance_authority: pin("governance-authority", &roles.governance_authority),
             authority_status: pin("authority-status", &roles.authority_status),
             verifier_report: pin("verifier-report", &roles.verifier_report),
             collateral: pin("collateral", &roles.collateral),
             purchase: pin("purchase", &roles.purchase),
+            reservation_authority: pin("reservation-authority", &roles.reservation_authority),
+            seller_capability_issuer: pin(
+                "seller-capability-issuer",
+                &roles.seller_capability_issuer,
+            ),
             failed_delivery: pin("failed-delivery", &roles.failed_delivery),
             challenge_evaluator: pin("challenge-evaluator", &roles.challenge_evaluator),
             venue_finalization: pin("venue-finalization", &roles.venue_finalization),
             market_penalty: pin("market-penalty", &roles.market_penalty),
             settlement_observer: pin("settlement-observer", &roles.settlement_observer),
             anchor_publisher: pin("anchor-publisher", &roles.anchor_publisher),
+            // The local market names an anchor operator and a bond operator
+            // it does not run; settlement against them stays unavailable.
+            bond_operator_key_id: Keypair::generate().public_key().id(),
+            anchor_operator: chio_control_plane::trust_control::FindingAnchorOperatorPin {
+                subject: Keypair::generate().public_key().to_text(),
+                receipt: Keypair::generate().public_key().to_text(),
+                checkpoint: Keypair::generate().public_key().to_text(),
+            },
             max_snapshot_age_secs: 3_600,
             settlement_finality_requirement:
                 chio_settle::FindingFinalityRequirement::Confirmations { min_depth: 1 },
@@ -891,9 +916,12 @@ pub(super) fn cmd_finding_operator_init(
                 evidence_sha256: sha256_hex(b"local-cognition-market-status-bond-v1"),
             },
             status_max_epoch_age_secs: 300,
-            fee_schedule_operator_keys: vec![roles.fee_schedule_operator.public_key().to_hex()],
+            fee_schedule_operator_keys: vec![roles.fee_schedule_operator.public_key().to_text()],
+            receipt_signer_keys: vec![roles.kernel.public_key().to_text()],
+            dispatch_key: roles.dispatch.public_key().to_text(),
+            checkpoint_signer_keys: vec![roles.checkpoint.public_key().to_text()],
+            party_keys: vec![buyer_key.public_key().to_text()],
         };
-        let buyer_key = Keypair::generate();
         let profile = FindingOperatorProfile {
             schema: FINDING_OPERATOR_PROFILE_SCHEMA.to_owned(),
             listen,
@@ -1026,8 +1054,8 @@ pub(super) fn cmd_finding_operator_serve(
     set_operator_umask();
     // The purchase executor and trust service must observe one live publication.
     let (_receipt_controller, receipt_trust) = operator_receipt_trust(
-        &receipt_keys.trusted_kernel_keys,
-        receipt_keys.trusted_kernel_keys_file.as_deref(),
+        &receipt_keys.trusted_receipt_keys,
+        receipt_keys.trusted_receipt_keys_file.as_deref(),
     )?;
     let (profile, root) = load_profile(profile_path)?;
     let paths = ResolvedOperatorPaths::new(&root, &profile.paths);
@@ -1055,9 +1083,11 @@ pub(super) fn cmd_finding_operator_serve(
     let resolver = Arc::new(
         FindingOperatorAuthorityStatusResolver::new(
             profile.market.authority_status.clone(),
-            profile
-                .authority_status_key()
-                .map_err(CliError::cli_other_error)?,
+            super::operator_subject_signer(
+                profile
+                    .authority_status_key()
+                    .map_err(CliError::cli_other_error)?,
+            ),
         )
         .map_err(CliError::cli_other_error)?,
     );
@@ -1075,6 +1105,9 @@ pub(super) fn cmd_finding_operator_serve(
                         .payload_key_bytes()
                         .map_err(CliError::cli_other_error)?,
                 ),
+                // KNOWN GAP: no production tool-custody host; every purchase
+                // refuses with FINDING_PURCHASE_CUSTODY_UNAVAILABLE.
+                tool_custody: None,
             },
             profile.market.clone(),
             resolver.clone(),
@@ -1216,6 +1249,7 @@ fn trust_config(
         receipt_trust,
         // The finding operator's joint ledger provides no Capability issuer.
         capability_issuance: None,
+        sqlite_authority: None,
         receipt_query_snapshot_quota_bytes: 2_147_483_648,
         revocation_db_path: None,
         authority_seed_path: None,
@@ -1228,11 +1262,18 @@ fn trust_config(
         fiscal_runtime: None,
         enterprise_providers_file: None,
         federation_policies_file: None,
+        federation_identity: None,
+        runtime_attestation_import_signers_file: None,
+        trust_service_attestation_seed_path: None,
         scim_lifecycle_file: None,
         verifier_policies_file: None,
+        trusted_passport_verifier_policy_keys_file: None,
         verifier_challenge_db_path: None,
         passport_statuses_file: None,
         revocation_partners_file: None,
+        trusted_partner_issuers_file: None,
+        trusted_certifier_keys_file: None,
+        trusted_checkpoint_keys_file: None,
         passport_issuance_offers_file: None,
         certification_registry_file: None,
         certification_discovery_file: None,

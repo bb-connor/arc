@@ -44,7 +44,7 @@ fn runtime_policy_hushspec_hash_pins_approval_material_without_circular_hash() {
         60,
     )
     .test_unwrap();
-    let key_hex = key.to_hex();
+    let key_hex = key.to_text();
     let eligible_digest = &approval.eligible_set_digest;
     let bytes = format!("{{\"auxiliary_assets\":[],\"default_capabilities\":[],\"default_guard_profile\":\"{profile}\",\"format\":\"hushspec\",\"issuance_policy\":null,\"kernel\":{KERNEL},\"resolved_policy\":{{\"hushspec\":\"0.1.0\"}},\"runtime_assurance_policy\":null,\"schema\":\"chio.runtime-policy.v1\",\"threshold_approval\":{{\"directory_version\":\"directory-7\",\"eligible_approvers\":[{{\"identifier\":\"operator-a\",\"public_key\":\"{key_hex}\"}}],\"eligible_set_digest\":\"{eligible_digest}\",\"threshold\":1,\"timeout_seconds\":60}}}}").into_bytes();
     let value: serde_json::Value = serde_json::from_slice(&bytes).test_unwrap();

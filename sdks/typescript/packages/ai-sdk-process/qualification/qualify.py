@@ -230,7 +230,7 @@ def verify(binary, directory, events):
             "verify",
             "--input",
             directory / "receipts.ndjson",
-            "--trusted-kernel-pubkey",
+            "--trusted-receipt-key",
             directory / "kernel.pub",
         ],
         directory,

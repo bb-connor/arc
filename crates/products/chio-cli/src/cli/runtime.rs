@@ -61,6 +61,7 @@ fn open_cli_durable_admission_runtime(
     control_url: Option<&str>,
     control_internal_url: Option<&str>,
     control_token: Option<&str>,
+    receipt: &chio_core::PublicKey,
 ) -> Result<Option<DurableAdmissionRuntime>, CliError> {
     let maintenance = chio_control_plane::TerminalPayloadMaintenanceConfig::from_env()?;
     if maintenance.is_some() {
@@ -101,9 +102,10 @@ fn open_cli_durable_admission_runtime(
         (_, Some(identity_path), Some(url)) => {
             let token = require_control_token(control_token)?;
             let internal_url = require_control_internal_url(control_internal_url)?;
-            DurableAdmissionRuntime::open_remote(identity_path, url, internal_url, token).map(Some)
+            DurableAdmissionRuntime::open_remote(identity_path, receipt, url, internal_url, token)
+                .map(Some)
         }
-        _ => open_durable_admission_runtime(mode, admission_db_path),
+        _ => open_durable_admission_runtime(mode, admission_db_path, receipt),
     }?;
     if let Some(runtime) = runtime.as_ref() {
         if let Some(config) = maintenance {
@@ -135,15 +137,15 @@ fn open_cli_durable_admission_runtime(
 pub(crate) struct LaunchReceiptKeys {
     /// Canonical pk1. Receipt public key. Repeat for each signer. Required with --receipt-db unless a file is supplied.
     #[arg(
-        long = "trusted-kernel-key",
+        long = "trusted-receipt-key",
         value_name = "PK1_PUBLIC_KEY",
-        conflicts_with = "trusted_kernel_keys_file"
+        conflicts_with = "trusted_receipt_keys_file"
     )]
-    trusted_kernel_keys: Vec<String>,
+    trusted_receipt_keys: Vec<String>,
 
-    /// JSON list of distinct canonical pk1. Receipt public keys for local storage or issuance.
-    #[arg(long = "trusted-kernel-keys-file", value_name = "FILE")]
-    trusted_kernel_keys_file: Option<std::path::PathBuf>,
+    /// pk1 pin file (`{"signerPublicKeys":[...]}`) of the Receipt keys, read at startup.
+    #[arg(long = "trusted-receipt-keys-file", value_name = "FILE")]
+    trusted_receipt_keys_file: Option<std::path::PathBuf>,
 }
 
 /// The launch owns publication authority for the lifetime of the command.
@@ -157,7 +159,7 @@ impl LaunchReceiptKeys {
         control_url: Option<&str>,
     ) -> Result<LaunchReceiptTrust, CliError> {
         let supplied =
-            !self.trusted_kernel_keys.is_empty() || self.trusted_kernel_keys_file.is_some();
+            !self.trusted_receipt_keys.is_empty() || self.trusted_receipt_keys_file.is_some();
         if control_url.is_some() {
             if receipt_db_path.is_some() {
                 return Err(CliError::cli_other_error(
@@ -174,8 +176,8 @@ impl LaunchReceiptKeys {
             return Ok(LaunchReceiptTrust(None));
         }
         receipt_trust::operator_receipt_trust(
-            &self.trusted_kernel_keys,
-            self.trusted_kernel_keys_file.as_deref(),
+            &self.trusted_receipt_keys,
+            self.trusted_receipt_keys_file.as_deref(),
         )
         .map(|enrollment| LaunchReceiptTrust(Some(enrollment)))
     }
@@ -190,7 +192,7 @@ impl LaunchReceiptTrust {
         let source = self.0.as_ref().map(|(_, source)| source);
         if control_url.is_none() && policy.issuance_policy.is_some() && source.is_none() {
             return Err(CliError::policy_error(
-                "local reputation issuance requires --trusted-kernel-key or --trusted-kernel-keys-file",
+                "local reputation issuance requires --trusted-receipt-key or --trusted-receipt-keys-file",
             ));
         }
         Ok(source)
@@ -205,7 +207,7 @@ pub(crate) fn cmd_run(
     receipt_db_path: Option<&Path>,
     receipt_keys: LaunchReceiptKeys,
     revocation_db_path: Option<&Path>,
-    authority_seed_path: Option<&Path>,
+    kernel_roles: &crate::KernelRoleSeedFiles,
     authority_db_path: Option<&Path>,
     budget_db_path: Option<&Path>,
     session_db_path: Option<&Path>,
@@ -232,6 +234,7 @@ pub(crate) fn cmd_run(
         control_url,
         control_internal_url,
         control_token,
+        kernel_roles.receipt_key("chio run")?,
     )?;
 
     info!(
@@ -242,11 +245,7 @@ pub(crate) fn cmd_run(
         "loaded policy"
     );
 
-    let kernel_kp = durable_admission
-        .as_ref()
-        .map(DurableAdmissionRuntime::kernel_keypair)
-        .unwrap_or_else(Keypair::generate);
-    let mut kernel = build_kernel(loaded_policy, &kernel_kp);
+    let mut kernel = kernel_roles.build_kernel("chio run", loaded_policy)?;
     configure_receipt_store(
         &mut kernel,
         receipt_db_path,
@@ -263,24 +262,21 @@ pub(crate) fn cmd_run(
         durable_admission.as_ref(),
         dpop_authority.as_ref(),
     )?;
-    configure_capability_authority(
+    // The kernel's Capability role file is its only issuer; the issuance
+    // gates read local reputation and runtime assurance.
+    configure_capability_issuance_policy(
         &mut kernel,
-        &kernel_kp,
-        authority_seed_path,
-        authority_db_path,
+        issuance_policy,
+        runtime_assurance_policy,
         receipt_db_path,
         receipt_trust,
         budget_db_path,
-        control_url,
-        control_token,
-        issuance_policy,
-        runtime_assurance_policy,
     )?;
     if durable_admission.is_none() {
         configure_budget_store(&mut kernel, budget_db_path, control_url, control_token)?;
     }
 
-    let session_agent_id = agent_pk.to_hex();
+    let session_agent_id = agent_pk.id().to_hex();
     let initial_caps = issue_default_capabilities(&kernel, &agent_pk, &default_capabilities)?;
     let session_id = kernel.open_session(session_agent_id.clone(), initial_caps.clone())?;
 
@@ -396,7 +392,6 @@ fn is_in_memory_sqlite_path(path: &Path) -> bool {
 fn require_durable_or_ephemeral_optin(
     receipt_store: Option<&Path>,
     allow_ephemeral_receipts: bool,
-    authority_seed_path: Option<&Path>,
 ) -> Result<(), CliError> {
     // A durable receipt store is a real filesystem path. A missing path and
     // SQLite's in-memory sentinels are equally ephemeral (both lose the audit
@@ -415,20 +410,6 @@ fn require_durable_or_ephemeral_optin(
         tracing::warn!(
             target: "chio::sidecar",
             "running with in-memory receipts (--allow-ephemeral-receipts): audit evidence is lost on every restart"
-        );
-    }
-    if !ephemeral_receipts && authority_seed_path.is_none() {
-        return Err(CliError::cli_other_error(
-            "durable receipts require existing private signing custody: pass --authority-seed-file",
-        ));
-    }
-    if let Some(path) = authority_seed_path {
-        chio_control_plane::load_existing_authority_keypair(path)?;
-    }
-    if authority_seed_path.is_none() {
-        tracing::warn!(
-            target: "chio::sidecar",
-            "no --authority-seed-file: a fresh signer is generated per boot, so receipts signed before a restart are unverifiable"
         );
     }
     Ok(())
@@ -465,8 +446,6 @@ pub(crate) struct McpEdgeStores<'a> {
     pub receipt_db_path: Option<&'a Path>,
     pub receipt_trust: Option<&'a ReceiptTrustSource>,
     pub revocation_db_path: Option<&'a Path>,
-    pub authority_seed_path: Option<&'a Path>,
-    pub authority_db_path: Option<&'a Path>,
     pub budget_db_path: Option<&'a Path>,
     pub durable_admission: Option<&'a DurableAdmissionRuntime>,
     pub control_url: Option<&'a str>,
@@ -486,7 +465,7 @@ pub(crate) struct McpEdgeStores<'a> {
 /// it had already revoked before a restart.
 pub(crate) fn build_mcp_edge_kernel(
     loaded_policy: policy::LoadedPolicy,
-    kernel_kp: &Keypair,
+    kernel_roles: &crate::KernelRoleSeedFiles,
     stores: &McpEdgeStores<'_>,
 ) -> Result<ChioKernel, CliError> {
     if stores.receipt_trust.is_none()
@@ -500,7 +479,7 @@ pub(crate) fn build_mcp_edge_kernel(
     let issuance_policy = loaded_policy.issuance_policy.clone();
     let runtime_assurance_policy = loaded_policy.runtime_assurance_policy.clone();
     let dpop_authority = policy_dpop_replay_authority(&loaded_policy)?;
-    let mut kernel = build_kernel(loaded_policy, kernel_kp);
+    let mut kernel = kernel_roles.build_kernel("chio mcp serve", loaded_policy)?;
     configure_receipt_store(
         &mut kernel,
         stores.receipt_db_path,
@@ -521,18 +500,13 @@ pub(crate) fn build_mcp_edge_kernel(
         stores.durable_admission,
         dpop_authority.as_ref(),
     )?;
-    configure_capability_authority(
+    configure_capability_issuance_policy(
         &mut kernel,
-        kernel_kp,
-        stores.authority_seed_path,
-        stores.authority_db_path,
+        issuance_policy,
+        runtime_assurance_policy,
         stores.receipt_db_path,
         stores.receipt_trust,
         stores.budget_db_path,
-        stores.control_url,
-        stores.control_token,
-        issuance_policy,
-        runtime_assurance_policy,
     )?;
     if stores.durable_admission.is_none() {
         configure_budget_store(
@@ -565,7 +539,7 @@ pub(crate) fn cmd_api_protect(
     listen_addr: &str,
     receipt_store: Option<&Path>,
     receipt_retention: Option<chio_api_protect::ProtectRetentionConfig>,
-    authority_seed_path: Option<&Path>,
+    kernel_roles: &crate::KernelRoleSeedFiles,
     budget_db: Option<&Path>,
     revocation_db: Option<&Path>,
     control_url: Option<&str>,
@@ -581,11 +555,10 @@ pub(crate) fn cmd_api_protect(
             .parse::<SocketAddr>()
             .map_err(std::io::Error::other)?,
     )?;
-    require_durable_or_ephemeral_optin(
-        receipt_store,
-        allow_ephemeral_receipts,
-        authority_seed_path,
-    )?;
+    require_durable_or_ephemeral_optin(receipt_store, allow_ephemeral_receipts)?;
+    // The sidecar is a kernel: it signs with its own role files, checked
+    // against the enrolled keys. Startup refuses without them.
+    let role_custody = kernel_roles.protect_custody("the sidecar")?;
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -620,8 +593,7 @@ pub(crate) fn cmd_api_protect(
             allow_ephemeral_receipts,
             sidecar_control_token,
             receipt_retention,
-            signer_seed_file: authority_seed_path.map(Path::to_path_buf),
-            signer_seed_hex: None,
+            role_custody: Some(role_custody),
             trusted_capability_issuers,
             approval: load_sidecar_approval_config()?,
             dpop_replay_authority: configured_dpop_replay_authority()?,
@@ -666,7 +638,7 @@ pub(crate) fn cmd_start(
     listen_addr: &str,
     receipt_store: Option<&Path>,
     receipt_retention: Option<chio_api_protect::ProtectRetentionConfig>,
-    authority_seed_path: Option<&Path>,
+    kernel_roles: &crate::KernelRoleSeedFiles,
     budget_db: Option<&Path>,
     revocation_db: Option<&Path>,
     control_url: Option<&str>,
@@ -686,11 +658,10 @@ pub(crate) fn cmd_start(
     } else {
         "http"
     };
-    require_durable_or_ephemeral_optin(
-        receipt_store,
-        allow_ephemeral_receipts,
-        authority_seed_path,
-    )?;
+    require_durable_or_ephemeral_optin(receipt_store, allow_ephemeral_receipts)?;
+    // The sidecar is a kernel: it signs with its own role files, checked
+    // against the enrolled keys. Startup refuses without them.
+    let role_custody = kernel_roles.protect_custody("the sidecar")?;
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -730,8 +701,7 @@ pub(crate) fn cmd_start(
             allow_ephemeral_receipts,
             sidecar_control_token,
             receipt_retention,
-            signer_seed_file: authority_seed_path.map(Path::to_path_buf),
-            signer_seed_hex: None,
+            role_custody: Some(role_custody),
             trusted_capability_issuers,
             approval: load_sidecar_approval_config()?,
             dpop_replay_authority: configured_dpop_replay_authority()?,
@@ -797,39 +767,32 @@ fn load_sidecar_approval_config(
 
 pub(crate) fn parse_trusted_capability_issuers_from_env(
 ) -> Result<Vec<chio_core::PublicKey>, CliError> {
-    let mut issuers = Vec::new();
-
+    // CHIO_TRUSTED_ISSUER_KEY names one key and CHIO_TRUSTED_ISSUER_KEYS a
+    // comma-separated list; together they are one pk1 key list.
+    let mut entries = Vec::new();
     if let Ok(single_issuer) = std::env::var("CHIO_TRUSTED_ISSUER_KEY") {
         let single_issuer = single_issuer.trim();
         if !single_issuer.is_empty() {
-            issuers.push(
-                chio_core::PublicKey::from_hex(single_issuer).map_err(|error| {
-                    CliError::transport_error(format!(
-                        "failed to parse CHIO_TRUSTED_ISSUER_KEY as a public key: {error}"
-                    ))
-                })?,
-            );
+            entries.push(single_issuer.to_string());
         }
     }
-
     if let Ok(multiple_issuers) = std::env::var("CHIO_TRUSTED_ISSUER_KEYS") {
-        for issuer in multiple_issuers
-            .split(',')
-            .map(str::trim)
-            .filter(|issuer| !issuer.is_empty())
-        {
-            let parsed = chio_core::PublicKey::from_hex(issuer).map_err(|error| {
-                CliError::transport_error(format!(
-                    "failed to parse CHIO_TRUSTED_ISSUER_KEYS entry as a public key: {error}"
-                ))
-            })?;
-            if !issuers.contains(&parsed) {
-                issuers.push(parsed);
-            }
-        }
+        entries.extend(
+            multiple_issuers
+                .split(',')
+                .map(str::trim)
+                .filter(|issuer| !issuer.is_empty())
+                .map(str::to_string),
+        );
     }
-
-    Ok(issuers)
+    if entries.is_empty() {
+        return Ok(Vec::new());
+    }
+    chio_core::crypto::parse_pk1_key_list(&entries).map_err(|error| {
+        CliError::transport_error(format!(
+            "CHIO_TRUSTED_ISSUER_KEY and CHIO_TRUSTED_ISSUER_KEYS must be distinct pk1. public keys: {error}"
+        ))
+    })
 }
 
 pub(crate) fn cmd_check(
@@ -843,7 +806,7 @@ pub(crate) fn cmd_check(
     receipt_db_path: Option<&Path>,
     receipt_keys: LaunchReceiptKeys,
     revocation_db_path: Option<&Path>,
-    authority_seed_path: Option<&Path>,
+    kernel_roles: &crate::KernelRoleSeedFiles,
     authority_db_path: Option<&Path>,
     budget_db_path: Option<&Path>,
     session_db_path: Option<&Path>,
@@ -870,13 +833,10 @@ pub(crate) fn cmd_check(
         control_url,
         control_internal_url,
         control_token,
+        kernel_roles.receipt_key("chio check")?,
     )?;
 
-    let kernel_kp = durable_admission
-        .as_ref()
-        .map(DurableAdmissionRuntime::kernel_keypair)
-        .unwrap_or_else(Keypair::generate);
-    let mut kernel = build_kernel(loaded_policy, &kernel_kp);
+    let mut kernel = kernel_roles.build_kernel("chio check", loaded_policy)?;
     configure_receipt_store(
         &mut kernel,
         receipt_db_path,
@@ -893,18 +853,15 @@ pub(crate) fn cmd_check(
         durable_admission.as_ref(),
         dpop_authority.as_ref(),
     )?;
-    configure_capability_authority(
+    // The kernel's Capability role file is its only issuer; the issuance
+    // gates read local reputation and runtime assurance.
+    configure_capability_issuance_policy(
         &mut kernel,
-        &kernel_kp,
-        authority_seed_path,
-        authority_db_path,
+        issuance_policy,
+        runtime_assurance_policy,
         receipt_db_path,
         receipt_trust,
         budget_db_path,
-        control_url,
-        control_token,
-        issuance_policy,
-        runtime_assurance_policy,
     )?;
     if durable_admission.is_none() {
         configure_budget_store(&mut kernel, budget_db_path, control_url, control_token)?;
@@ -1154,7 +1111,7 @@ pub(crate) fn cmd_mcp_serve(
     receipt_db_path: Option<&Path>,
     receipt_keys: LaunchReceiptKeys,
     revocation_db_path: Option<&Path>,
-    authority_seed_path: Option<&Path>,
+    kernel_roles: &crate::KernelRoleSeedFiles,
     authority_db_path: Option<&Path>,
     budget_db_path: Option<&Path>,
     session_db_path: Option<&Path>,
@@ -1245,6 +1202,7 @@ pub(crate) fn cmd_mcp_serve(
         control_url,
         control_internal_url,
         control_token,
+        kernel_roles.receipt_key("chio mcp serve")?,
     )?;
 
     info!(
@@ -1257,19 +1215,13 @@ pub(crate) fn cmd_mcp_serve(
         "loaded policy for MCP edge"
     );
 
-    let kernel_kp = durable_admission
-        .as_ref()
-        .map(DurableAdmissionRuntime::kernel_keypair)
-        .unwrap_or_else(Keypair::generate);
     let mut kernel = build_mcp_edge_kernel(
         loaded_policy,
-        &kernel_kp,
+        kernel_roles,
         &McpEdgeStores {
             receipt_db_path,
             receipt_trust,
             revocation_db_path,
-            authority_seed_path,
-            authority_db_path,
             budget_db_path,
             durable_admission: durable_admission.as_ref(),
             control_url,
@@ -1318,7 +1270,7 @@ pub(crate) fn cmd_mcp_serve(
     }
     kernel.register_tool_server(Box::new(adapted_server));
 
-    let agent_id = agent_pk.to_hex();
+    let agent_id = agent_pk.id().to_hex();
     let capabilities = issue_default_capabilities(&kernel, &agent_pk, &default_capabilities)?;
 
     info!(
@@ -1383,7 +1335,6 @@ pub(crate) fn cmd_mcp_serve_http(
     auth_jwt_issuer: Option<&str>,
     auth_jwt_audience: Option<&str>,
     admin_token: Option<&str>,
-    remote_authority_workload_token: Option<&str>,
     public_base_url: Option<&str>,
     auth_servers: &[String],
     auth_authorization_endpoint: Option<&str>,
@@ -1399,6 +1350,7 @@ pub(crate) fn cmd_mcp_serve_http(
     receipt_db_path: Option<&Path>,
     receipt_keys: LaunchReceiptKeys,
     revocation_db_path: Option<&Path>,
+    kernel_roles: &crate::KernelRoleSeedFiles,
     authority_seed_path: Option<&Path>,
     authority_db_path: Option<&Path>,
     budget_db_path: Option<&Path>,
@@ -1407,8 +1359,6 @@ pub(crate) fn cmd_mcp_serve_http(
     control_url: Option<&str>,
     control_internal_url: Option<&str>,
     control_token: Option<&str>,
-    control_authority_public_key: Option<&chio_core::PublicKey>,
-    control_authority_trusted_public_keys: &[chio_core::PublicKey],
 ) -> Result<(), CliError> {
     let enrollment = receipt_keys.enroll(receipt_db_path, control_url)?;
     // Validate identity before CLI-side key creation or policy/store work.
@@ -1473,9 +1423,6 @@ pub(crate) fn cmd_mcp_serve_http(
         control_url: control_url.map(ToOwned::to_owned),
         control_internal_url: control_internal_url.map(ToOwned::to_owned),
         control_token: control_token.map(ToOwned::to_owned),
-        remote_authority_workload_token: remote_authority_workload_token.map(ToOwned::to_owned),
-        control_authority_public_key: control_authority_public_key.cloned(),
-        control_authority_trusted_public_keys: control_authority_trusted_public_keys.to_vec(),
         public_base_url: public_base_url.map(ToOwned::to_owned),
         auth_servers: auth_servers.to_vec(),
         auth_authorization_endpoint: auth_authorization_endpoint.map(ToOwned::to_owned),
@@ -1490,6 +1437,12 @@ pub(crate) fn cmd_mcp_serve_http(
         receipt_db_path: receipt_db_path.map(std::path::Path::to_path_buf),
         receipt_trust: receipt_trust.cloned(),
         revocation_db_path: revocation_db_path.map(std::path::Path::to_path_buf),
+        kernel_receipt_seed_file: kernel_roles.receipt_seed_file.clone(),
+        kernel_receipt_key: kernel_roles.receipt_key.clone(),
+        kernel_dispatch_seed_file: kernel_roles.dispatch_seed_file.clone(),
+        kernel_dispatch_key: kernel_roles.dispatch_key.clone(),
+        kernel_capability_seed_file: kernel_roles.capability_seed_file.clone(),
+        kernel_capability_key: kernel_roles.capability_key.clone(),
         authority_seed_path: authority_seed_path.map(std::path::Path::to_path_buf),
         authority_db_path: authority_db_path.map(std::path::Path::to_path_buf),
         budget_db_path: budget_db_path.map(std::path::Path::to_path_buf),
@@ -1544,7 +1497,7 @@ pub(crate) fn require_receipt_db_path(receipt_db_path: Option<&Path>) -> Result<
     })
 }
 
-pub(crate) fn load_roster_policy(path: &Path) -> Result<trust_control::RosterPolicy, CliError> {
+fn load_roster_policy(path: &Path) -> Result<trust_control::RosterPolicy, CliError> {
     let bytes = crate::input::read(path).map_err(|error| {
         CliError::cli_other_error(format!(
             "failed to read roster policy file `{}`: {error}",
@@ -1559,9 +1512,32 @@ pub(crate) fn load_roster_policy(path: &Path) -> Result<trust_control::RosterPol
     })
 }
 
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct FiscalEnrollmentFile {
+    schema_keys: crate::pinned_keys::SchemaKeyPins,
+    charter_refs: Vec<chio_core::receipt::lineage::SignedBodyRef>,
+}
+
+/// The fiscal enrollment: every fiscal signer resolves under the role the
+/// registry assigns its schema, and only the listed charters are admitted.
+fn load_fiscal_enrollment(path: &Path) -> Result<trust_control::FiscalEnrollment, CliError> {
+    let text = crate::input::read_text_bounded(path, 256 * 1024)?;
+    let file: FiscalEnrollmentFile = serde_json::from_str(&text).map_err(|error| {
+        CliError::cli_other_error(format!("--fiscal-enrollment-file is invalid: {error}"))
+    })?;
+    let keys =
+        crate::pinned_keys::schema_role_keys(&file.schema_keys, &[], "--fiscal-enrollment-file")
+            .map_err(CliError::cli_other_error)?;
+    Ok(trust_control::FiscalEnrollment::new(
+        std::sync::Arc::new(keys),
+        file.charter_refs,
+    ))
+}
+
 /// Parses `--capital-authority-key` values. No keys yields `None`, which
 /// the service treats as unconfigured and refuses capital issuance.
-pub(crate) fn parse_capital_authority_keys(
+fn parse_capital_authority_keys(
     keys: &[String],
 ) -> Result<Option<chio_kernel::TrustedCapitalAuthority>, CliError> {
     if keys.is_empty() {
@@ -1570,7 +1546,7 @@ pub(crate) fn parse_capital_authority_keys(
     let parsed = keys
         .iter()
         .map(|key| {
-            chio_core::crypto::PublicKey::from_hex(key).map_err(|error| {
+            chio_core::crypto::PublicKey::from_text(key).map_err(|error| {
                 CliError::cli_other_error(format!(
                     "invalid --capital-authority-key `{key}`: {error}"
                 ))
@@ -1582,12 +1558,41 @@ pub(crate) fn parse_capital_authority_keys(
         .map_err(|error| CliError::cli_other_error(error.to_string()))
 }
 
-/// Local capital issuance requires at least one `--capital-authority-key`.
-pub(crate) fn require_local_capital_authority(
+/// Parses `--federation-identity-key` values (`pk1.` text) into the
+/// enrolled own-organization FederationIdentity keys. No keys yields `None`,
+/// which refuses every federation admission policy.
+pub(crate) fn parse_federation_identity_keys(
     keys: &[String],
-) -> Result<chio_kernel::TrustedCapitalAuthority, CliError> {
-    parse_capital_authority_keys(keys)?.ok_or_else(|| {
-        CliError::cli_other_error(chio_kernel::CapitalAuthorityTrustError::Unconfigured.to_string())
+) -> Result<Option<chio_core::crypto::DisjointRoleKeys>, CliError> {
+    if keys.is_empty() {
+        return Ok(None);
+    }
+    let pins = keys
+        .iter()
+        .map(|key| {
+            chio_core::crypto::PublicKey::from_text(key)
+                .map(|key| (chio_core::crypto::AuthorityRole::FederationIdentity, key))
+                .map_err(|error| {
+                    CliError::cli_other_error(format!(
+                        "invalid --federation-identity-key `{key}`: {error}"
+                    ))
+                })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    chio_core::crypto::DisjointRoleKeys::from_pins(pins)
+        .map(Some)
+        .map_err(|error| CliError::cli_other_error(error.to_string()))
+}
+
+/// Local federation policy registries require at least one
+/// `--federation-identity-key`.
+pub(crate) fn require_federation_identity_keys(
+    keys: &[String],
+) -> Result<chio_core::crypto::DisjointRoleKeys, CliError> {
+    parse_federation_identity_keys(keys)?.ok_or_else(|| {
+        CliError::cli_other_error(
+            "local federation policy registries require --federation-identity-key".to_string(),
+        )
     })
 }
 
@@ -1595,13 +1600,15 @@ pub(crate) fn cmd_trust_serve(
     transport: chio_http_serve::ServerTransportConfig,
     listen: SocketAddr,
     access_config: &Path,
-    trusted_kernel_keys: &[String],
-    trusted_kernel_keys_file: Option<&Path>,
+    trusted_receipt_keys: &[String],
+    trusted_receipt_keys_file: Option<&Path>,
     authority_keyring_config_path: Option<&Path>,
     authority_keyring_receipt_anchor_root: Option<&Path>,
     policy_path: Option<&Path>,
     enterprise_providers_file: Option<&Path>,
     federation_policies_file: Option<&Path>,
+    federation_identity_keys: &[String],
+    pin_files: TrustServicePinFiles,
     scim_lifecycle_file: Option<&Path>,
     verifier_policies_file: Option<&Path>,
     verifier_challenge_db: Option<&Path>,
@@ -1611,6 +1618,7 @@ pub(crate) fn cmd_trust_serve(
     certification_registry_file: Option<&Path>,
     certification_discovery_file: Option<&Path>,
     fiscal_genesis_policy: Option<&Path>,
+    fiscal_enrollment_file: Option<&Path>,
     fiscal_anchor_url: Option<&str>,
     fiscal_anchor_token: Option<&str>,
     fiscal_admission_authority_id: &str,
@@ -1637,7 +1645,7 @@ pub(crate) fn cmd_trust_serve(
     chio_control_plane::server_transport::prepare(&transport, listen)?;
     // The host retains publication authority for the lifetime of the blocking service.
     let (_receipt_controller, receipt_trust) =
-        receipt_trust::operator_receipt_trust(trusted_kernel_keys, trusted_kernel_keys_file)?;
+        receipt_trust::operator_receipt_trust(trusted_receipt_keys, trusted_receipt_keys_file)?;
     let access = std::sync::Arc::new(trust_control::caller_credentials::TrustAccess::load(
         access_config,
     )?);
@@ -1648,6 +1656,8 @@ pub(crate) fn cmd_trust_serve(
         .unwrap_or((None, None));
     let roster_policy = roster_policy_file.map(load_roster_policy).transpose()?;
     let capital_authority = parse_capital_authority_keys(capital_authority_keys)?;
+    let federation_identity =
+        parse_federation_identity_keys(federation_identity_keys)?.map(std::sync::Arc::new);
     // This CLI has no independent Capability enrollment. A seed or existing
     // authority database supports status reads without authorizing issuance.
     if authority_keyring_config_path.is_some() {
@@ -1664,6 +1674,11 @@ pub(crate) fn cmd_trust_serve(
         (Some(policy), Some(anchor_url), Some(anchor_token), Some(admission_seed)) => {
             Some(trust_control::TrustFiscalRuntimeConfig::from_policy_file(
                 policy,
+                load_fiscal_enrollment(fiscal_enrollment_file.ok_or_else(|| {
+                    CliError::cli_other_error(
+                        "the fiscal runtime requires --fiscal-enrollment-file".to_owned(),
+                    )
+                })?)?,
                 anchor_url.to_owned(),
                 anchor_token.to_owned(),
                 std::time::Duration::from_secs(fiscal_anchor_timeout_seconds),
@@ -1686,6 +1701,7 @@ pub(crate) fn cmd_trust_serve(
         access,
         receipt_trust,
         capability_issuance: None,
+        sqlite_authority: None,
         receipt_db_path: receipt_db_path.map(Path::to_path_buf),
         receipt_query_snapshot_quota_bytes,
         revocation_db_path: revocation_db_path.map(Path::to_path_buf),
@@ -1700,11 +1716,18 @@ pub(crate) fn cmd_trust_serve(
         fiscal_runtime,
         enterprise_providers_file: enterprise_providers_file.map(Path::to_path_buf),
         federation_policies_file: federation_policies_file.map(Path::to_path_buf),
+        federation_identity,
+        runtime_attestation_import_signers_file: pin_files.runtime_attestation_import_signers,
+        trust_service_attestation_seed_path: pin_files.trust_service_attestation_seed,
         scim_lifecycle_file: scim_lifecycle_file.map(Path::to_path_buf),
         verifier_policies_file: verifier_policies_file.map(Path::to_path_buf),
+        trusted_passport_verifier_policy_keys_file: pin_files.trusted_passport_verifier_policy_keys,
         verifier_challenge_db_path: verifier_challenge_db.map(Path::to_path_buf),
         passport_statuses_file: passport_statuses_file.map(Path::to_path_buf),
         revocation_partners_file: revocation_partners_file.map(Path::to_path_buf),
+        trusted_partner_issuers_file: pin_files.trusted_partner_issuers,
+        trusted_certifier_keys_file: pin_files.certifier_pins.trusted_certifier_keys_file,
+        trusted_checkpoint_keys_file: None,
         passport_issuance_offers_file: passport_issuance_offers_file.map(Path::to_path_buf),
         certification_registry_file: certification_registry_file.map(Path::to_path_buf),
         certification_discovery_file: certification_discovery_file.map(Path::to_path_buf),

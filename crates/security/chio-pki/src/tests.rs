@@ -686,6 +686,9 @@ fn certificate_sha256_equals_the_chio_tls_pin() -> TestResult<()> {
         );
         assert_eq!(leaf.certificate_sha256(), expected);
     }
+    let expected: [u8; 32] = Sha256::digest(root.certificate_der().as_ref()).into();
+    assert_eq!(root.certificate_sha256(), expected);
+    assert_eq!(root.certificate_sha256(), leaf_sha256(root.certificate_der()));
     Ok(())
 }
 

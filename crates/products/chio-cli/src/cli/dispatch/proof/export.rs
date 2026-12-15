@@ -1,19 +1,36 @@
+use super::bundle_signers::{ProofBundleSeedFiles, ProofBundleSigners};
 use super::*;
 use std::collections::BTreeSet;
 
 const PROOF_ROOM_DSSE_PAYLOAD_TYPE: &str = "application/vnd.chio.proof-room.bundle.v1+json";
-const PROOF_ROOM_GUARD_REPORT_PATH: &str = "artifacts/authority/guard-report.json";
 const PROOF_ROOM_TRUST_ROOTS_PATH: &str = "artifacts/authority/trust-roots.json";
-const PROOF_EXPORT_BUNDLE_SIGNER_SEED_HEX_ENV: &str = "CHIO_PROOF_EXPORT_BUNDLE_SIGNER_SEED_HEX";
+
+/// The seed files `chio proof export` re-signs a redacted bundle with.
+pub(super) struct ExportSeedFiles<'a> {
+    pub(super) issuer: Option<&'a Path>,
+    pub(super) dsse: Option<&'a Path>,
+}
+
+impl ExportSeedFiles<'_> {
+    fn signers(&self) -> Result<ProofBundleSigners, CliError> {
+        let (Some(issuer), Some(dsse)) = (self.issuer, self.dsse) else {
+            return Err(CliError::cli_other_error(
+                "public proof export requires --bundle-issuer-seed-file and --bundle-dsse-seed-file to re-sign the redacted bundle",
+            ));
+        };
+        ProofBundleSigners::from_seed_files(&ProofBundleSeedFiles { issuer, dsse })
+    }
+}
 
 pub(super) fn export_proof_bundle(
     bundle: &Path,
     out: &Path,
     redaction_profile: Option<ProofExportRedactProfile>,
+    seed_files: ExportSeedFiles<'_>,
     json_output: bool,
 ) -> Result<(), CliError> {
     let archive_format = proof_export_archive_format(out)?;
-    let entries = collect_proof_archive_entries(bundle, redaction_profile)?;
+    let entries = collect_proof_archive_entries(bundle, redaction_profile, &seed_files)?;
     if let Some(parent) = out.parent() {
         if !parent.as_os_str().is_empty() {
             fs::create_dir_all(parent)?;
@@ -108,6 +125,7 @@ fn proof_export_archive_format(path: &Path) -> Result<ProofExportArchiveFormat, 
 fn collect_proof_archive_entries(
     bundle: &Path,
     redaction_profile: Option<ProofExportRedactProfile>,
+    seed_files: &ExportSeedFiles<'_>,
 ) -> Result<Vec<ProofArchiveEntry>, CliError> {
     let snapshot = crate::input::snapshot::Snapshot::capture(bundle)?;
     let root = snapshot.path();
@@ -115,7 +133,7 @@ fn collect_proof_archive_entries(
     let mut entries = Vec::new();
     collect_proof_archive_entries_from(root, root, &mut entries)?;
     if matches!(redaction_profile, Some(ProofExportRedactProfile::Public)) {
-        entries = redact_public_proof_archive_entries(root, entries)?;
+        entries = redact_public_proof_archive_entries(root, entries, seed_files)?;
         let redacted = crate::input::snapshot::Snapshot::from_entries(
             entries
                 .iter()
@@ -131,21 +149,28 @@ fn collect_proof_archive_entries(
 fn redact_public_proof_archive_entries(
     root: &Path,
     mut entries: Vec<ProofArchiveEntry>,
+    seed_files: &ExportSeedFiles<'_>,
 ) -> Result<Vec<ProofArchiveEntry>, CliError> {
     let manifest_path = root.join("manifest.json");
     let mut manifest: serde_json::Value = crate::input::json(&crate::input::read(&manifest_path)?)?;
     let signature_path = proof_room_signature_ref_path(&manifest)?;
     let redacted_paths = redact_public_manifest_artifacts(&mut manifest)?;
-    let export_signer = prepare_public_bundle_export_signer(
+    let export_signers = prepare_public_bundle_export_signer(
         &mut entries,
         &mut manifest,
         signature_path.as_deref(),
+        seed_files,
     )?;
     let manifest_bytes = pretty_json_line(&manifest)?;
-    let signature_bytes = signature_path
-        .as_deref()
-        .map(|path| redact_public_bundle_signature(&entries, path, &manifest_bytes, export_signer))
-        .transpose()?;
+    let signature_bytes = match (signature_path.as_deref(), export_signers.as_ref()) {
+        (Some(path), Some(signers)) => Some(redact_public_bundle_signature(
+            &entries,
+            path,
+            &manifest_bytes,
+            signers,
+        )?),
+        _ => None,
+    };
     let allowed = public_proof_archive_member_allowlist(root, &manifest)?;
     Ok(entries
         .into_iter()
@@ -335,44 +360,34 @@ fn prepare_public_bundle_export_signer(
     entries: &mut [ProofArchiveEntry],
     manifest: &mut serde_json::Value,
     signature_path: Option<&str>,
-) -> Result<Option<chio_core::Keypair>, CliError> {
+    seed_files: &ExportSeedFiles<'_>,
+) -> Result<Option<ProofBundleSigners>, CliError> {
     let Some(signature_path) = signature_path else {
         return Ok(None);
     };
     archive_entry_bytes(entries, signature_path)?;
 
-    let keypair = proof_export_bundle_signer_from_env()?;
+    let signers = seed_files.signers()?;
     if !manifest_artifact_path_exists(manifest, PROOF_ROOM_TRUST_ROOTS_PATH) {
-        return Ok(Some(keypair));
+        return Ok(Some(signers));
     }
 
     let evidence_graph_path = manifest_ref_path(manifest, "evidence_graph_ref")?;
     let transaction_passport_path = manifest_ref_path(manifest, "transaction_passport_ref")?;
     let verifier_report_path = manifest_ref_path(manifest, "verifier_report_ref")?;
     let ui_report_path = manifest_ref_path(manifest, "proof_room_verifier_report_ref")?;
-    let trust_roots_sha256 = update_export_trust_roots(entries, &keypair)?;
-    let guard_report_sha256 =
-        update_export_signed_json_artifact(entries, PROOF_ROOM_GUARD_REPORT_PATH, &keypair)?;
+    let trust_roots_sha256 = update_export_trust_roots(entries, &signers)?;
     let evidence_graph_sha256 = update_export_evidence_graph_optional_node(
         entries,
         &evidence_graph_path,
         PROOF_ROOM_TRUST_ROOTS_PATH,
         &trust_roots_sha256,
     )?;
-    let evidence_graph_sha256 = match guard_report_sha256.as_deref() {
-        Some(guard_report_sha256) => update_export_evidence_graph_optional_node(
-            entries,
-            &evidence_graph_path,
-            PROOF_ROOM_GUARD_REPORT_PATH,
-            guard_report_sha256,
-        )?,
-        None => evidence_graph_sha256,
-    };
     let transaction_passport_sha256 = update_export_transaction_passport(
         entries,
         &transaction_passport_path,
         &evidence_graph_sha256,
-        &keypair,
+        signers.issuer(),
     )?;
     let verifier_report_sha256 =
         update_export_verifier_report(entries, &verifier_report_path, &evidence_graph_sha256)?;
@@ -406,11 +421,8 @@ fn prepare_public_bundle_export_signer(
     ] {
         set_manifest_artifact_sha256(manifest, path, sha256)?;
     }
-    if let Some(guard_report_sha256) = guard_report_sha256.as_deref() {
-        set_manifest_artifact_sha256(manifest, PROOF_ROOM_GUARD_REPORT_PATH, guard_report_sha256)?;
-    }
 
-    Ok(Some(keypair))
+    Ok(Some(signers))
 }
 
 fn manifest_ref_path(manifest: &serde_json::Value, field: &str) -> Result<String, CliError> {
@@ -431,30 +443,6 @@ fn proof_room_signature_ref_path(manifest: &serde_json::Value) -> Result<Option<
         .transpose()
 }
 
-fn proof_export_bundle_signer_from_env() -> Result<chio_core::Keypair, CliError> {
-    match std::env::var(PROOF_EXPORT_BUNDLE_SIGNER_SEED_HEX_ENV) {
-        Ok(seed_hex) => {
-            let seed_hex = seed_hex.trim();
-            if seed_hex.is_empty() {
-                return Err(CliError::cli_other_error(format!(
-                    "{PROOF_EXPORT_BUNDLE_SIGNER_SEED_HEX_ENV} must contain a 32-byte hex seed"
-                )));
-            }
-            chio_core::Keypair::from_seed_hex(seed_hex).map_err(|error| {
-                CliError::cli_other_error(format!(
-                    "{PROOF_EXPORT_BUNDLE_SIGNER_SEED_HEX_ENV} is invalid: {error}"
-                ))
-            })
-        }
-        Err(std::env::VarError::NotPresent) => Err(CliError::cli_other_error(format!(
-            "public proof export requires {PROOF_EXPORT_BUNDLE_SIGNER_SEED_HEX_ENV} to sign the redacted bundle manifest"
-        ))),
-        Err(std::env::VarError::NotUnicode(_)) => Err(CliError::cli_other_error(format!(
-            "{PROOF_EXPORT_BUNDLE_SIGNER_SEED_HEX_ENV} must be valid UTF-8"
-        ))),
-    }
-}
-
 fn manifest_artifact_path_exists(manifest: &serde_json::Value, path: &str) -> bool {
     manifest
         .get("artifacts")
@@ -466,73 +454,19 @@ fn manifest_artifact_path_exists(manifest: &serde_json::Value, path: &str) -> bo
         })
 }
 
+/// Re-sign the trust roots under the export signers, keeping their id and
+/// trust domain.
 fn update_export_trust_roots(
     entries: &mut [ProofArchiveEntry],
-    keypair: &chio_core::Keypair,
+    signers: &ProofBundleSigners,
 ) -> Result<String, CliError> {
     let bytes = archive_entry_bytes_mut(entries, PROOF_ROOM_TRUST_ROOTS_PATH)?;
-    let mut trust_roots: serde_json::Value = crate::input::json(bytes)?;
-    let public_key = keypair.public_key().to_hex();
-    let roots = trust_roots
-        .get_mut("roots")
-        .and_then(serde_json::Value::as_array_mut)
-        .ok_or_else(|| CliError::cli_other_error("proof room trust roots missing".to_string()))?;
-    if roots.is_empty() {
-        return Err(CliError::cli_other_error(
-            "proof room trust roots missing".to_string(),
-        ));
-    }
-    roots[0]["key_id"] = serde_json::Value::String(public_key.clone());
-    roots[0]["key_digest"] =
-        serde_json::Value::String(chio_core::sha256_hex(public_key.as_bytes()));
-    if !roots.iter().any(|root| {
-        root.get("subject").and_then(serde_json::Value::as_str) == Some(public_key.as_str())
-    }) {
-        roots.push(serde_json::json!({
-            "subject": public_key.clone(),
-            "key_id": public_key.clone(),
-            "key_digest": chio_core::sha256_hex(public_key.as_bytes())
-        }));
-    }
-    sign_export_json_artifact(&mut trust_roots, keypair)?;
+    let existing: chio_control_plane::transaction_passport::FirstRunTrustRoots =
+        crate::input::json(bytes)?;
+    let trust_roots =
+        super::collect::signed_trust_roots(existing.id, existing.trust_domain, signers)?;
     *bytes = pretty_json_line(&trust_roots)?;
     Ok(chio_core::sha256_hex(bytes))
-}
-
-fn update_export_signed_json_artifact(
-    entries: &mut [ProofArchiveEntry],
-    artifact_path: &str,
-    keypair: &chio_core::Keypair,
-) -> Result<Option<String>, CliError> {
-    let Some(bytes) = archive_entry_bytes_mut_optional(entries, artifact_path) else {
-        return Ok(None);
-    };
-    let mut artifact: serde_json::Value = crate::input::json(bytes)?;
-    sign_export_json_artifact(&mut artifact, keypair)?;
-    *bytes = pretty_json_line(&artifact)?;
-    Ok(Some(chio_core::sha256_hex(bytes)))
-}
-
-fn sign_export_json_artifact(
-    value: &mut serde_json::Value,
-    keypair: &chio_core::Keypair,
-) -> Result<(), CliError> {
-    let object = value
-        .as_object_mut()
-        .ok_or_else(|| CliError::cli_other_error("proof archive artifact must be a JSON object"))?;
-    object.remove("signature");
-    let schema_id = object
-        .get("schema")
-        .and_then(serde_json::Value::as_str)
-        .ok_or_else(|| CliError::cli_other_error("proof archive artifact must carry a schema"))?
-        .to_owned();
-    let signature = chio_core::canonical::CanonicalBytes::from_serializable(value)
-        .and_then(|canonical| keypair.sign_wrapped(&schema_id, &canonical))
-        .map_err(|error| {
-            CliError::cli_other_error(format!("failed to sign proof archive artifact: {error}"))
-        })?;
-    value["signature"] = serde_json::Value::String(signature.to_hex());
-    Ok(())
 }
 
 fn update_export_evidence_graph_optional_node(
@@ -587,24 +521,13 @@ fn update_export_transaction_passport(
     entries: &mut [ProofArchiveEntry],
     transaction_passport_path: &str,
     evidence_graph_sha256: &str,
-    keypair: &chio_core::Keypair,
+    issuer: &chio_core::crypto::RoleSigner,
 ) -> Result<String, CliError> {
     let bytes = archive_entry_bytes_mut(entries, transaction_passport_path)?;
     let mut passport: serde_json::Value = crate::input::json(bytes)?;
     passport["evidence_graph_sha256"] =
         serde_json::Value::String(evidence_graph_sha256.to_string());
-    passport["issuer"] =
-        serde_json::Value::String(format!("did:chio:{}", keypair.public_key().to_hex()));
-    passport["signature"] = serde_json::Value::String(String::new());
-    let typed_passport: chio_control_plane::transaction_passport::TransactionPassport =
-        crate::input::project(passport.clone())?;
-    passport["signature"] = serde_json::Value::String(
-        chio_control_plane::transaction_passport::sign_transaction_passport(
-            &typed_passport,
-            keypair,
-        )
-        .map_err(map_proof_error)?,
-    );
+    sign_transaction_passport_value(&mut passport, issuer)?;
     *bytes = pretty_json_line(&passport)?;
     Ok(chio_core::sha256_hex(bytes))
 }
@@ -698,7 +621,7 @@ fn redact_public_bundle_signature(
     entries: &[ProofArchiveEntry],
     signature_path: &str,
     manifest_bytes: &[u8],
-    signer: Option<chio_core::Keypair>,
+    signers: &ProofBundleSigners,
 ) -> Result<Vec<u8>, CliError> {
     let mut signature: serde_json::Value =
         crate::input::json(archive_entry_bytes(entries, signature_path)?)?;
@@ -708,7 +631,6 @@ fn redact_public_bundle_signature(
         .and_then(serde_json::Value::as_str)
         == Some("manifest.json")
     {
-        let keypair = signer.unwrap_or_else(chio_core::Keypair::generate);
         let signed_payload = dsse_pre_auth_encoding(PROOF_ROOM_DSSE_PAYLOAD_TYPE, manifest_bytes);
         signature["payloadType"] =
             serde_json::Value::String(PROOF_ROOM_DSSE_PAYLOAD_TYPE.to_string());
@@ -723,11 +645,10 @@ fn redact_public_bundle_signature(
                 )
             })?;
         signatures.clear();
+        let sig = signers.sign_dsse_pae(&signed_payload)?;
         signatures.push(serde_json::json!({
-            "keyid": keypair.public_key().to_hex(),
-            "sig": keypair
-                .sign_exempt(chio_core::crypto::ExemptFormat::DssePae, &signed_payload)
-                .to_hex()
+            "keyid": signers.dsse_id().to_hex(),
+            "sig": sig.to_text()
         }));
     }
     pretty_json_line(&signature)
@@ -747,7 +668,7 @@ fn dsse_pre_auth_encoding(payload_type: &str, payload: &[u8]) -> Vec<u8> {
     encoded
 }
 
-fn pretty_json_line(value: &serde_json::Value) -> Result<Vec<u8>, CliError> {
+fn pretty_json_line<T: serde::Serialize>(value: &T) -> Result<Vec<u8>, CliError> {
     let mut bytes = serde_json::to_vec_pretty(value)?;
     bytes.push(b'\n');
     Ok(bytes)

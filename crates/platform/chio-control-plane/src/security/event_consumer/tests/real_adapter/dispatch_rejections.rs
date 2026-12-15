@@ -5,17 +5,14 @@ use chio_security_types::ports::ResponseDispatchLease;
 fn response_dispatch_refusal_lease_code_survives_kernel_operator_outbox_and_evidence() {
     use std::error::Error;
     let fixture = real_adapter_fixture();
-    *fixture
+    fixture
         .runtime
         .executor
-        .preparation_lease
-        .lock()
-        .unwrap_or_else(|error| panic!("preparation lease: {error}")) =
-        Some(ResponseDispatchLease {
+        .set_preparation_lease(Some(ResponseDispatchLease {
             lease_owner_id: LeaseOwnerId::new("refused-initial-lease")
                 .unwrap_or_else(|error| panic!("lease owner: {error}")),
             lease_expires_at_unix_ms: fixture.plan.response_plan().expires_at_unix_ms + 1,
-        });
+        }));
     let store = Arc::new(
         SqliteSecurityStateStore::open(&fixture.paths.responses)
             .unwrap_or_else(|error| panic!("response outbox store: {error}")),
@@ -34,7 +31,6 @@ fn response_dispatch_refusal_lease_code_survives_kernel_operator_outbox_and_evid
         std::slice::from_ref(&fixture.finding),
         Arc::new(super::response_dry_run::DryRunFixturePolicy {
             artifacts: fixture.artifacts.clone(),
-            authority: fixture.submission_authority.public_key(),
         }),
         fixture.runtime.coordinator.clone(),
         fixture.clock.clone(),
@@ -163,7 +159,7 @@ fn assert_signed_refusal_projection(fixture: &RealAdapterFixture, error_code: Er
         .evidence_id()
         .unwrap_or_else(|error| panic!("refusal evidence id: {error}"));
     let store = Arc::new(
-        SqliteReceiptStore::open(&fixture.paths.receipts)
+        SqliteReceiptStore::open(&fixture.paths.receipts, real_adapter_receipt_trust())
             .unwrap_or_else(|error| panic!("refusal receipt store: {error}")),
     );
     let authority = real_adapter_receipt_authority(

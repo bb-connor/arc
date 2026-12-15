@@ -9,9 +9,11 @@ use std::collections::BTreeMap;
 use super::*;
 use chio_core::capability::scope::{ChioScope, Operation, ToolGrant};
 use chio_core::capability::token::{CapabilityToken, CapabilityTokenBody};
+use chio_core::crypto::{AuthorityRole, RoleSigner};
 use chio_core::receipt::evidence::{
     CapabilitySnapshot, CapabilitySnapshotProvenance, EvidenceUncheckpointedReceipt,
 };
+use std::sync::Arc;
 
 const EXAMPLE_DIR: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -44,8 +46,8 @@ fn hello_bundle() -> EvidenceExportBundle {
     let capability = CapabilityToken::sign(
         CapabilityTokenBody {
             id: CAPABILITY_ID.to_string(),
-            issuer: kernel.public_key(),
-            subject: agent.public_key(),
+            issuer: kernel.public_key().id(),
+            subject: agent.public_key().id(),
             scope: ChioScope {
                 grants: vec![ToolGrant {
                     server_id: "*".to_string(),
@@ -64,7 +66,7 @@ fn hello_bundle() -> EvidenceExportBundle {
             delegation_chain: Vec::new(),
             aggregate_invocation_budget: None,
         },
-        &kernel,
+        &RoleSigner::new(AuthorityRole::Capability, Arc::new(kernel.clone())),
     )
     .test_unwrap();
     let receipt = ChioReceipt::sign(
@@ -88,16 +90,16 @@ fn hello_bundle() -> EvidenceExportBundle {
             evidence: Vec::new(),
             metadata: Some(serde_json::json!({
                 "attribution": {
-                    "subject_key": agent.public_key().to_hex(),
-                    "issuer_key": kernel.public_key().to_hex(),
+                    "subject_key": agent.public_key().id().to_hex(),
+                    "issuer_key": kernel.public_key().id().to_hex(),
                     "delegation_depth": 0,
                     "grant_index": 0,
                 }
             })),
             trust_level: Default::default(),
             tenant_id: None,
-            kernel_key: kernel.public_key(),
-            bbs_projection_version: None,
+            signer: kernel.public_key().id(),
+            subject: None,
         },
         &kernel,
     )
@@ -165,7 +167,13 @@ fn committed_hello_receipt_fixture_is_the_generator_output() {
         None,
         None,
         None,
-        &kernel_keypair(),
+        &export_selection(
+            Arc::new(RoleSigner::new(
+                AuthorityRole::Receipt,
+                Arc::new(kernel_keypair()),
+            )),
+            &[kernel_keypair().public_key()],
+        ),
         EXPORTED_AT,
     )
     .test_unwrap();

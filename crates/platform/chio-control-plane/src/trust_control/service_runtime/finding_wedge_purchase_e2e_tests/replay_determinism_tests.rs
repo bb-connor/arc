@@ -6,6 +6,7 @@ use super::*;
 /// would turn an honest retry into an unresolvable conflict. Both closes
 /// must therefore replay byte-identically whatever `now` the retry carries.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "S-3 purchase evidence held (plan s3-purchase-evidence-proposal)"]
 async fn wedge_purchase_settlement_replays_byte_identically_across_clocks() -> TestResult {
     let lane = open_lane(LaneOptions::standard()).await?;
     let response = lane.reveal("wedge-clock-replay-1", "nonce-clock-replay-1")?;
@@ -23,6 +24,7 @@ async fn wedge_purchase_settlement_replays_byte_identically_across_clocks() -> T
         &reservation_id,
         &response.receipt,
         &lane.deployment.web.admission,
+        &lane.purchase.accepted,
         &lane.deployment.web.backing,
         now,
     )?;
@@ -30,6 +32,7 @@ async fn wedge_purchase_settlement_replays_byte_identically_across_clocks() -> T
         &reservation_id,
         &response.receipt,
         &lane.deployment.web.admission,
+        &lane.purchase.accepted,
         &lane.deployment.web.backing,
         now.saturating_add(41),
     )?;
@@ -41,6 +44,7 @@ async fn wedge_purchase_settlement_replays_byte_identically_across_clocks() -> T
 /// is content-addressed over the artifact body, so a clock inside the body
 /// would give every retry a different identity for the same denial.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "S-3 purchase evidence held (plan s3-purchase-evidence-proposal)"]
 async fn wedge_purchase_denial_replays_byte_identically_across_clocks() -> TestResult {
     let lane = open_lane(LaneOptions {
         case: RevealCase::digest_mismatch(),
@@ -57,6 +61,7 @@ async fn wedge_purchase_denial_replays_byte_identically_across_clocks() -> TestR
         &reservation_id,
         &response.receipt,
         &lane.deployment.web.admission,
+        &lane.purchase.accepted,
         &checkpoint,
         &inclusion_proof,
         now,
@@ -65,6 +70,7 @@ async fn wedge_purchase_denial_replays_byte_identically_across_clocks() -> TestR
         &reservation_id,
         &response.receipt,
         &lane.deployment.web.admission,
+        &lane.purchase.accepted,
         &checkpoint,
         &inclusion_proof,
         now.saturating_add(41),

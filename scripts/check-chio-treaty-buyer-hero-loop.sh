@@ -308,6 +308,7 @@ run_buyer_review() {
     --package "$out_dir/buyer-review-package.json" \
     --trust-bundle "$out_dir/verifier-trust-bundle.json" \
     --context "$out_dir/verification-context.json" \
+    --trusted-receipt-keys-file "${CHIO_HERO_TRUSTED_RECEIPT_KEYS_FILE:?set CHIO_HERO_TRUSTED_RECEIPT_KEYS_FILE to the buyer receipt key pin file}" \
     --report "$out_dir/buyer-review-report.json"
   validate_schema "$CHIO_ATTEST_SCHEMA_DIR/buyer-attestation-review-report.schema.json" \
     "$out_dir/buyer-review-report.json"

@@ -16,7 +16,7 @@ use chio_store_sqlite::{SqliteBudgetStore, SqliteReceiptStore};
 
 use crate::policy::{ReputationIssuancePolicy, ReputationTierPolicy};
 
-use super::scope::enforce_tier_scope;
+use super::scope::{enforce_tier_credential, enforce_tier_scope};
 use super::types::{
     LocalReputationInspection, LocalReputationTierView, ProbationaryStatus, ReputationScoringSource,
 };
@@ -86,10 +86,21 @@ impl<'a> ReputationInspectionContext<'a> {
     }
 }
 
+/// What a reputation tier admits: a scoped capability, or a reputation
+/// credential, which grants no scope and is held only to the tier's lifetime.
+pub(in crate::issuance) enum GatedIssuance<'a> {
+    Capability {
+        scope: &'a ChioScope,
+        ttl_seconds: u64,
+    },
+    Credential {
+        validity_seconds: u64,
+    },
+}
+
 pub(in crate::issuance) fn enforce_reputation_policy(
     subject: &PublicKey,
-    scope: &ChioScope,
-    ttl_seconds: u64,
+    request: GatedIssuance<'_>,
     policy: &ReputationIssuancePolicy,
     receipt_store: Option<&SqliteReceiptStore>,
     budget_db_path: Option<&Path>,
@@ -123,7 +134,14 @@ pub(in crate::issuance) fn enforce_reputation_policy(
         score_range: tier.score_range,
         max_scope: tier.max_scope,
     };
-    enforce_tier_scope(scope, ttl_seconds, &tier_policy)
+    match request {
+        GatedIssuance::Capability { scope, ttl_seconds } => {
+            enforce_tier_scope(scope, ttl_seconds, &tier_policy)
+        }
+        GatedIssuance::Credential { validity_seconds } => {
+            enforce_tier_credential(validity_seconds, &tier_policy)
+        }
+    }
 }
 
 /// Return the open store so local comparison and imported evidence use the
@@ -252,7 +270,10 @@ fn inspect_local_reputation_on_store(
     };
     let probationary =
         probationary_status.below_receipt_target || probationary_status.below_day_target;
-    let effective_score = scorecard.composite_score.as_option().unwrap_or(0.0);
+    let effective_score = scorecard
+        .composite_score
+        .as_option()
+        .map_or(0.0, chio_core_types::Ppm::fraction);
     let effective_score = ceiling
         .filter(|_| probationary)
         .map_or(effective_score, |limit| effective_score.min(limit));

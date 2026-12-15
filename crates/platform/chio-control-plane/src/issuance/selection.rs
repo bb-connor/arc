@@ -1,7 +1,9 @@
 //! Select one independently enrolled Capability head and pin the local policy
 //! for the same operation. A signer never supplies its own verification pin.
 use super::SqliteAuthorityHost;
+use chio_core::canonical::CanonicalBytes;
 use chio_core::crypto::PublicKey;
+use chio_core::receipt::lineage::{SignedExportEnvelope, SignedExportPayload};
 use chio_kernel::{
     CapabilityAuthority, CapabilityIssuerLease, CapabilityIssuerView, ChioKernel,
     KernelAuthorities, KernelError,
@@ -71,6 +73,8 @@ pub struct CapabilityIssuanceSource {
     view: CapabilityIssuerView,
     sqlite: Option<Arc<sqlite::SqliteSource>>,
     clock: Arc<dyn Clock>,
+    /// The one configured issuance policy, consulted before every signing.
+    policy: Option<Arc<dyn chio_kernel::CapabilityIssuancePolicy>>,
     acquire: Box<dyn Fn() -> Result<IssuanceBatch, KernelError> + Send + Sync>,
 }
 
@@ -99,6 +103,7 @@ impl CapabilityIssuanceSource {
             view: view.clone(),
             sqlite: None,
             clock: kernel.authority_clock(),
+            policy: None,
             acquire: Box::new(move || {
                 let selected = acquire()?;
                 let snapshot = view
@@ -119,6 +124,19 @@ impl CapabilityIssuanceSource {
 
     pub(crate) fn clock(&self) -> Arc<dyn Clock> {
         Arc::clone(&self.clock)
+    }
+
+    /// Pin the published Capability verification policy without selecting a
+    /// signer. The lease resolves the current head plus every Capability key
+    /// the lineage retains for verification after rotation. Hold it for the
+    /// whole check; it is never an issuance authorization.
+    ///
+    /// # Errors
+    /// Refuse a lost publisher, retired snapshot or missing local issuer.
+    pub(crate) fn verification_keys(
+        &self,
+    ) -> Result<CapabilityIssuerLease, chio_kernel::KernelBuildError> {
+        self.view.acquire_for_verification()
     }
 
     /// Validate startup state under the enrolled generation and the kernel
@@ -155,6 +173,7 @@ impl CapabilityIssuanceSource {
             view: self.view.clone(),
             sqlite: self.sqlite.clone(),
             clock: self.clock(),
+            policy: self.policy.clone(),
             acquire: Box::new(move || {
                 let mut batch = parent.select()?;
                 batch.authority = admit(
@@ -166,6 +185,105 @@ impl CapabilityIssuanceSource {
                 Ok(batch)
             }),
         })
+    }
+
+    /// Bind the one configured issuance policy, built once at service start.
+    #[must_use]
+    pub(crate) fn with_issuance_policy(
+        self: &Arc<Self>,
+        policy: Option<Arc<dyn chio_kernel::CapabilityIssuancePolicy>>,
+    ) -> Arc<Self> {
+        let parent = Arc::clone(self);
+        Arc::new(Self {
+            view: self.view.clone(),
+            sqlite: self.sqlite.clone(),
+            clock: self.clock(),
+            policy,
+            acquire: Box::new(move || parent.select()),
+        })
+    }
+
+    /// Sign a Capability-role export under this operation's enrolled head.
+    /// The schema check runs inside, before any head is selected. The batch
+    /// holds both publication guards through signing and the final freshness
+    /// check. No signer leaves the batch.
+    ///
+    /// # Errors
+    /// Refuse a schema that is not a Capability-role export, an unenrolled
+    /// or retired head, a backend that does not sign exports, and an outcome
+    /// from any key but the batch issuer.
+    pub(crate) fn sign_export<T: SignedExportPayload + Clone>(
+        &self,
+        body: T,
+    ) -> Result<SignedExportEnvelope<T>, KernelError> {
+        chio_kernel::ensure_capability_export_schema(T::SCHEMA_ID)?;
+        let canonical = CanonicalBytes::from_serializable(&body)
+            .map_err(|error| KernelError::CapabilityIssuanceFailed(error.to_string()))?;
+        let batch = self.select()?;
+        let outcome = batch
+            .authority
+            .sign_capability_export(T::SCHEMA_ID, &canonical)?;
+        if outcome.public_key.as_bytes() != batch.issuer.as_bytes() {
+            return Err(KernelError::UntrustedIssuer);
+        }
+        self.require_current(&batch)?;
+        Ok(SignedExportEnvelope {
+            body,
+            signer: outcome.public_key.id(),
+            signature: outcome.signature,
+        })
+    }
+
+    /// Issue a reputation credential for `subject` under this operation's
+    /// enrolled head. The issuance policy admits the subject and validity
+    /// first, so a refusal selects no head and contacts no signer. The batch
+    /// holds both publication guards through signing and the final freshness
+    /// check, and the outcome must come from the batch issuer.
+    ///
+    /// # Errors
+    /// Refuse a window that ends before it starts, a policy denial, an
+    /// unenrolled or retired head, a backend that does not sign reputation
+    /// credentials, and an outcome from any key but the batch issuer.
+    pub(crate) fn issue_reputation_credential(
+        &self,
+        subject: &PublicKey,
+        scorecard: chio_reputation::LocalReputationScorecard,
+        evidence: chio_credentials::ChioCredentialEvidence,
+        issued_at: u64,
+        valid_until: u64,
+    ) -> Result<chio_credentials::ReputationCredential, KernelError> {
+        let validity_seconds = valid_until.checked_sub(issued_at).ok_or_else(|| {
+            KernelError::CapabilityIssuanceDenied(
+                "reputation credential validity ends before it starts".to_string(),
+            )
+        })?;
+        if let Some(policy) = &self.policy {
+            policy.authorize_reputation_credential(subject, validity_seconds)?;
+        }
+        let credential_error = |error: chio_credentials::CredentialError| {
+            KernelError::CapabilityIssuanceFailed(error.to_string())
+        };
+        let batch = self.select()?;
+        let (unsigned, canonical) = chio_credentials::reputation_credential_signing_body(
+            &batch.issuer,
+            scorecard,
+            evidence,
+            None,
+            issued_at,
+            valid_until,
+        )
+        .map_err(credential_error)?;
+        let outcome = batch.authority.sign_reputation_credential(&canonical)?;
+        if outcome.public_key.as_bytes() != batch.issuer.as_bytes() {
+            return Err(KernelError::UntrustedIssuer);
+        }
+        self.require_current(&batch)?;
+        chio_credentials::complete_reputation_credential(unsigned, issued_at, outcome)
+            .map_err(credential_error)
+    }
+
+    pub(super) fn issuance_policy(&self) -> Option<Arc<dyn chio_kernel::CapabilityIssuancePolicy>> {
+        self.policy.clone()
     }
 
     pub(super) fn select(&self) -> Result<IssuanceBatch, KernelError> {

@@ -93,7 +93,8 @@ impl NativeHost {
             confined_router,
         } = keys;
         let database = directory.join("kernel-authority.sqlite3");
-        let runtime = DurableAdmissionRuntime::open(&database)?;
+        let kernel_keypair = chio_core_types::crypto::Keypair::from_seed(&[0x5e; 32]);
+        let runtime = DurableAdmissionRuntime::open(&database, &kernel_keypair.public_key())?;
         let authority = runtime
             .local_authority_store()
             .ok_or("native broker requires the host's local admission authority")?;
@@ -102,7 +103,7 @@ impl NativeHost {
                 || authority_signer.public_key(),
                 |parent| parent.issuer.clone(),
             )],
-            keypair: runtime.kernel_keypair(),
+            keypair: kernel_keypair,
             max_delegation_depth: 5,
             policy_hash: chio_core_types::crypto::sha256_hex(b"native-broker-process-policy"),
             allow_sampling: false,
@@ -145,11 +146,7 @@ impl NativeHost {
         };
         kernel.register_delegation_parent(&parent)?;
         execute.capability.body.parent_capability_id = parent.id.clone();
-        execute.capability = issue_capability(
-            execute.capability.body,
-            &Ed25519Backend::new(issuer.clone()),
-            true,
-        )?;
+        execute.capability = issue_capability(execute.capability.body, &issuer.clone(), true)?;
         execute.proof = issue_request_proof(
             &execute.capability,
             &execute.request,
@@ -160,7 +157,7 @@ impl NativeHost {
         let context = SecurityInvocationContext::v1(SecurityInvocationContextV1::new(
             TenantId::new(TENANT_SCOPE)?,
             SessionId::new("native-broker-session")?,
-            PrincipalId::new(caller.public_key().to_hex())?,
+            PrincipalId::new(caller.public_key().id().to_hex())?,
             IsolationEpochId::new("native-broker-epoch")?,
             LineageId::new(&parent.id)?,
             1,
@@ -170,7 +167,7 @@ impl NativeHost {
             capability: parent,
             tool_name: TOOL.into(),
             server_id: SERVER.into(),
-            agent_id: caller.public_key().to_hex(),
+            agent_id: caller.public_key().id().to_hex(),
             arguments: serde_json::to_value(&execute)?,
             dpop_proof: None,
             execution_nonce: None,
@@ -229,7 +226,7 @@ impl NativeHost {
                 },
                 trusted_receipt_signer: config.broker_identity.clone(),
             },
-            Arc::new(Ed25519Backend::new(authority_signer.clone())),
+            Arc::new(authority_signer.clone()),
             AUTHORITY_DOMAIN.into(),
             &verifier,
         )?);

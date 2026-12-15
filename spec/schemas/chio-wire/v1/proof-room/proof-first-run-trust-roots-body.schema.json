@@ -5,18 +5,21 @@
   "type": "object",
   "additionalProperties": false,
   "required": [
+    "dsse_signer_ids",
     "id",
     "roots",
-    "schema"
+    "schema",
+    "signer",
+    "trust_domain"
   ],
   "properties": {
-    "authority": {
-      "type": "string"
+    "dsse_signer_ids": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
     },
     "id": {
-      "type": "string"
-    },
-    "root_id": {
       "type": "string"
     },
     "roots": {
@@ -25,22 +28,23 @@
         "type": "object",
         "additionalProperties": false,
         "required": [
-          "subject"
+          "key_id",
+          "label"
         ],
         "properties": {
-          "key_digest": {
-            "type": "string"
-          },
           "key_id": {
             "type": "string"
           },
-          "subject": {
+          "label": {
             "type": "string"
           }
         }
       }
     },
     "schema": {
+      "const": "chio.proof.first-run.trust-roots.v1"
+    },
+    "signer": {
       "type": "string"
     },
     "trust_domain": {

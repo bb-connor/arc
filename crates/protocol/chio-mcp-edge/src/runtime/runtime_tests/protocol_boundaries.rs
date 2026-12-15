@@ -42,7 +42,7 @@ fn edge_with_clock(clock: Arc<dyn chio_security_types::clock::Clock>) -> ChioMcp
     let mut edge = ChioMcpEdge::new(
         McpEdgeConfig::default(),
         kernel,
-        agent.public_key().to_hex(),
+        agent.public_key().id().to_hex(),
         capabilities,
         vec![sample_manifest()],
     )
@@ -334,25 +334,11 @@ pub(super) fn make_kernel_with_clock_and_policy_hash(
     policy_hash: String,
 ) -> (ChioKernel, Keypair) {
     let keypair = Keypair::generate();
-    let config = KernelConfig {
-        keypair: keypair.clone(),
-        ca_public_keys: vec![],
-        max_delegation_depth: 5,
-        policy_hash,
-        allow_sampling: true,
-        allow_sampling_tool_use: false,
-        allow_elicitation: false,
-        max_stream_duration_secs: chio_kernel::DEFAULT_MAX_STREAM_DURATION_SECS,
-        max_stream_total_bytes: chio_kernel::DEFAULT_MAX_STREAM_TOTAL_BYTES,
-        require_web3_evidence: false,
-        allow_ephemeral_receipt_log: true,
-        allow_ephemeral_revocation_store: true,
-        checkpoint_batch_size: chio_kernel::DEFAULT_CHECKPOINT_BATCH_SIZE,
-        retention_config: None,
-        memory_budget: chio_kernel::MemoryBudgetConfig::defaults(),
-        deadlines: chio_kernel::HotPathDeadlineConfig::default(),
-    };
-    let mut kernel = ChioKernel::new_with_clock(config, clock);
+    let mut config = edge::test_kernel_config(edge::role_authorities(keypair.clone()).unwrap());
+    config.max_delegation_depth = 5;
+    config.policy_hash = policy_hash;
+    config.allow_sampling = true;
+    let mut kernel = ChioKernel::new_with_clock(config, clock).unwrap();
     kernel.register_tool_server(Box::new(EchoServer));
     kernel.register_resource_provider(Box::new(DocsResourceProvider));
     kernel.register_resource_provider(Box::new(FilesystemResourceProvider));

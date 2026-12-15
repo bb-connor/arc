@@ -124,21 +124,23 @@ fn observation(value: &ChioReceipt, tool: &str) -> Result<(), CliError> {
 fn verify(
     signed: &ChioReceipt,
     evidence: &Evidence,
-    key: &PublicKey,
+    keys: &super::receipt_evidence::KernelEvidenceKeys,
+    nonce: super::nonce_evidence::NonceTrust<'_>,
     runtime: &str,
 ) -> Result<(), CliError> {
-    verify_with_broker_config(signed, evidence, key, runtime, None, None)
+    verify_with_broker_config(signed, evidence, keys, nonce, runtime, None, None)
 }
 
 fn verify_with_broker_config(
     signed: &ChioReceipt,
     evidence: &Evidence,
-    key: &PublicKey,
+    keys: &super::receipt_evidence::KernelEvidenceKeys,
+    nonce: super::nonce_evidence::NonceTrust<'_>,
     runtime: &str,
     broker_config: Option<&super::state::Config>,
     keylog_verifier: Option<&chio_keyring::SqlitePinnedKeyLogVerifier>,
 ) -> Result<(), CliError> {
-    receipt(signed, key)?;
+    receipt(signed, &keys.receipt)?;
     observation(signed, "attest_retained_call")?;
     require(
         !runtime.is_empty()
@@ -147,7 +149,7 @@ fn verify_with_broker_config(
             && signed.action.parameters == serde_json::to_value(evidence).map_err(error)?,
         "call schema, runtime pin or signed payload differs",
     )?;
-    receipt(&evidence.bootstrap, key)?;
+    receipt(&evidence.bootstrap, &keys.receipt)?;
     let brokered = evidence.schema == BROKER_SCHEMA;
     let ordinary = brokered && evidence.bootstrap.tool_name == "provision_process_host";
     observation(
@@ -187,7 +189,7 @@ fn verify_with_broker_config(
         &evidence.request,
         &evidence.context,
         &evidence.response,
-        key,
+        &keys.receipt,
     )?;
     require(
         call.timestamp >= evidence.bootstrap.timestamp && call.timestamp <= signed.timestamp,
@@ -206,12 +208,12 @@ fn verify_with_broker_config(
         &call,
         &evidence.response,
         &cap,
-        key,
+        nonce,
         evidence.observed_at_unix_ms,
     )?;
     evidence
         .receipt_log
-        .verify(&call, key, evidence.observed_at_unix_ms)?;
+        .verify(&call, &keys.roles, evidence.observed_at_unix_ms)?;
     if let Some(nonce) = &evidence.nonce {
         let nonce_operation =
             chio_kernel::admission_operation::AdmissionOperationV1::from_persisted(
@@ -469,8 +471,8 @@ pub(super) fn verify_file(
     broker_config: Option<&Path>,
     keylog_verifier: Option<&Path>,
 ) -> Result<(), CliError> {
-    let key = crate::load_trusted_kernel_pubkey(key).map_err(error)?;
-    let signed = crate::receipt_verify::verify_original_receipt(&text(path)?, &key)?;
+    let keys = super::receipt_evidence::KernelEvidenceKeys::load(key)?;
+    let signed = crate::receipt_verify::verify_original_receipt(&text(path)?, &keys.receipt)?;
     let evidence: Evidence = crate::input::project(signed.action.parameters.clone())?;
     let expected_request: Value = crate::process_response_verify::read_document(request)?;
     let expected_context: Value = crate::process_response_verify::read_document(context)?;
@@ -491,7 +493,8 @@ pub(super) fn verify_file(
     verify_with_broker_config(
         &signed,
         &evidence,
-        &key,
+        &keys,
+        super::nonce_evidence::NonceTrust::Offline,
         runtime,
         broker_config.as_ref(),
         keylog.as_ref(),

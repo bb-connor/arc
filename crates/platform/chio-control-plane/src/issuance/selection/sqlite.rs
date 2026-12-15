@@ -154,6 +154,7 @@ impl CapabilityIssuanceSource {
             view: view.clone(),
             clock,
             sqlite: Some(Arc::clone(&source)),
+            policy: None,
             acquire: Box::new(move || source.acquire(&view)),
         })
     }

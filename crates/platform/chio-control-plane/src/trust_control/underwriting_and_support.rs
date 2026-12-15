@@ -39,7 +39,7 @@ pub(crate) fn latest_credit_facility_snapshot(
                 .as_ref()
                 .map(|terms| terms.credit_limit.clone()),
             supersedes_facility_id: row.facility.body.supersedes_facility_id,
-            signer_key: row.facility.signer_key.to_hex(),
+            signer: row.facility.signer,
         }))
 }
 
@@ -658,15 +658,15 @@ pub(crate) fn build_credit_scorecard_dimensions(
     vec![
         CreditScorecardDimension {
             kind: CreditScorecardDimensionKind::ReputationSupport,
-            score: Some(round_credit_score_value(inspection.effective_score)),
-            weight: 0.40,
+            score_ppm: Some(round_credit_score_value(inspection.effective_score)),
+            weight_ppm: CREDIT_WEIGHT_REPUTATION_SUPPORT,
             description: "effective local reputation score carried into credit posture".to_string(),
             evidence_refs: vec![credit_scorecard_reputation_ref(subject_key)],
         },
         CreditScorecardDimension {
             kind: CreditScorecardDimensionKind::SettlementDiscipline,
-            score: Some(round_credit_score_value(1.0 - settlement_penalty)),
-            weight: 0.25,
+            score_ppm: Some(round_credit_score_value(1.0 - settlement_penalty)),
+            weight_ppm: CREDIT_WEIGHT_SETTLEMENT_DISCIPLINE,
             description:
                 "penalizes pending and failed settlement exposure relative to the governed book"
                     .to_string(),
@@ -683,8 +683,8 @@ pub(crate) fn build_credit_scorecard_dimensions(
         },
         CreditScorecardDimension {
             kind: CreditScorecardDimensionKind::LossPressure,
-            score: Some(round_credit_score_value(1.0 - loss_penalty)),
-            weight: 0.20,
+            score_ppm: Some(round_credit_score_value(1.0 - loss_penalty)),
+            weight_ppm: CREDIT_WEIGHT_LOSS_PRESSURE,
             description:
                 "penalizes provisional-loss exposure relative to the governed maximum exposure"
                     .to_string(),
@@ -696,8 +696,8 @@ pub(crate) fn build_credit_scorecard_dimensions(
         },
         CreditScorecardDimension {
             kind: CreditScorecardDimensionKind::ExposureStewardship,
-            score: Some(round_credit_score_value(1.0 - reserve_penalty)),
-            weight: 0.15,
+            score_ppm: Some(round_credit_score_value(1.0 - reserve_penalty)),
+            weight_ppm: CREDIT_WEIGHT_EXPOSURE_STEWARDSHIP,
             description: "penalizes reserve-heavy exposure that still requires operator follow-up"
                 .to_string(),
             evidence_refs: credit_scorecard_receipt_refs(
@@ -709,8 +709,19 @@ pub(crate) fn build_credit_scorecard_dimensions(
     ]
 }
 
-pub(crate) fn round_credit_score_value(value: f64) -> f64 {
-    (value * 1_000_000.0).round() / 1_000_000.0
+const CREDIT_WEIGHT_REPUTATION_SUPPORT: chio_core::ppm::Ppm =
+    chio_core::ppm::Ppm::from_const(400_000);
+const CREDIT_WEIGHT_SETTLEMENT_DISCIPLINE: chio_core::ppm::Ppm =
+    chio_core::ppm::Ppm::from_const(250_000);
+const CREDIT_WEIGHT_LOSS_PRESSURE: chio_core::ppm::Ppm = chio_core::ppm::Ppm::from_const(200_000);
+const CREDIT_WEIGHT_EXPOSURE_STEWARDSHIP: chio_core::ppm::Ppm =
+    chio_core::ppm::Ppm::from_const(150_000);
+
+/// Rounds a local credit score fraction to the parts per million that the
+/// signed scorecard carries. A non-finite score has no ppm form and becomes
+/// the lowest score, so a broken input can only lower credit posture.
+pub(crate) fn round_credit_score_value(value: f64) -> chio_core::ppm::Ppm {
+    chio_core::ppm::Ppm::from_fraction(value).unwrap_or(chio_core::ppm::Ppm::ZERO)
 }
 
 pub(crate) fn build_credit_scorecard_probation(
@@ -880,7 +891,7 @@ pub(crate) fn resolve_credit_scorecard_confidence(
         CreditScorecardConfidence::Low
     };
 
-    if inspection.scorecard.effective_weight_sum < 0.60 {
+    if inspection.scorecard.effective_weight_sum_ppm.get() < 600_000 {
         confidence = match confidence {
             CreditScorecardConfidence::High => CreditScorecardConfidence::Medium,
             CreditScorecardConfidence::Medium | CreditScorecardConfidence::Low => {
@@ -912,12 +923,13 @@ pub(crate) fn resolve_credit_scorecard_band(
 pub(crate) fn compute_credit_scorecard_overall_score(
     dimensions: &[CreditScorecardDimension],
 ) -> Option<f64> {
-    let mut weighted_sum = 0.0;
-    let mut total_weight = 0.0;
+    let mut weighted_sum: f64 = 0.0;
+    let mut total_weight: f64 = 0.0;
     for dimension in dimensions {
-        if let Some(score) = dimension.score {
-            weighted_sum += score.clamp(0.0, 1.0) * dimension.weight;
-            total_weight += dimension.weight;
+        if let Some(score) = dimension.score_ppm {
+            let weight = dimension.weight_ppm.fraction();
+            weighted_sum += score.fraction() * weight;
+            total_weight += weight;
         }
     }
     (total_weight > 0.0).then_some((weighted_sum / total_weight).clamp(0.0, 1.0))
@@ -982,14 +994,13 @@ where
 pub fn build_signed_underwriting_policy_input(
     receipt_store: &SqliteReceiptStore,
     budget_db_path: Option<&Path>,
-    authority_seed_path: Option<&Path>,
-    authority_db_path: Option<&Path>,
+    signers: &ExportSigners<'_>,
     certification_registry_file: Option<&Path>,
     query: &UnderwritingPolicyInputQuery,
     receipt_trust: &ReceiptTrustSource,
 ) -> Result<SignedUnderwritingPolicyInput, CliError> {
     let enrollment = ReportReceiptTrust::select(receipt_store, receipt_trust)?;
-    let keypair = load_behavioral_feed_signing_keypair(authority_seed_path, authority_db_path)?;
+    let keypair = signers.signer::<UnderwritingPolicyInput>()?;
     let report = build_underwriting_policy_input(
         receipt_store,
         budget_db_path,
@@ -999,7 +1010,7 @@ pub fn build_signed_underwriting_policy_input(
         receipt_trust,
     )
     .map_err(CliError::from)?;
-    enrollment.checked(|| SignedUnderwritingPolicyInput::sign(report, &keypair).map_err(Into::into))
+    enrollment.checked(|| keypair.sign(report).map_err(Into::into))
 }
 
 pub fn build_underwriting_decision_report(
@@ -1103,8 +1114,7 @@ pub(crate) fn build_underwriting_simulation_report_from_store(
 pub fn issue_signed_underwriting_decision(
     receipt_store: &SqliteReceiptStore,
     budget_db_path: Option<&Path>,
-    authority_seed_path: Option<&Path>,
-    authority_db_path: Option<&Path>,
+    signers: &ExportSigners<'_>,
     certification_registry_file: Option<&Path>,
     query: &UnderwritingPolicyInputQuery,
     supersedes_decision_id: Option<&str>,
@@ -1113,8 +1123,7 @@ pub fn issue_signed_underwriting_decision(
     issue_signed_underwriting_decision_detailed(
         receipt_store,
         budget_db_path,
-        authority_seed_path,
-        authority_db_path,
+        signers,
         certification_registry_file,
         query,
         supersedes_decision_id,
@@ -1128,8 +1137,7 @@ pub fn issue_signed_underwriting_decision(
 pub(crate) fn issue_signed_underwriting_decision_detailed(
     receipt_store: &SqliteReceiptStore,
     budget_db_path: Option<&Path>,
-    authority_seed_path: Option<&Path>,
-    authority_db_path: Option<&Path>,
+    signers: &ExportSigners<'_>,
     certification_registry_file: Option<&Path>,
     query: &UnderwritingPolicyInputQuery,
     supersedes_decision_id: Option<&str>,
@@ -1139,8 +1147,7 @@ pub(crate) fn issue_signed_underwriting_decision_detailed(
 ) -> Result<SignedUnderwritingDecision, TrustHttpError> {
     let enrollment = ReportReceiptTrust::select(receipt_store, receipt_trust)?;
     let clock_now = unix_timestamp_now()?;
-    let keypair = load_behavioral_feed_signing_keypair(authority_seed_path, authority_db_path)
-        .map_err(|error| TrustHttpError::internal(error.to_string()))?;
+    let keypair = signers.signer::<chio_underwriting::UnderwritingDecisionArtifact>()?;
     let report = build_underwriting_decision_report_from_store(
         receipt_store,
         budget_db_path,
@@ -1175,7 +1182,8 @@ pub(crate) fn issue_signed_underwriting_decision_detailed(
     };
     quoted_exposure.apply_to_artifact(&mut artifact);
     let signed = enrollment.checked(|| {
-        SignedUnderwritingDecision::sign(artifact, &keypair)
+        keypair
+            .sign(artifact)
             .map_err(|error| TrustHttpError::internal(error.to_string()))
     })?;
     receipt_store
@@ -1433,8 +1441,8 @@ fn build_underwriting_simulation_delta(
             .filter(|reason| !simulated_reasons.contains(reason))
             .cloned()
             .collect(),
-        default_ceiling_factor: default_evaluation.suggested_ceiling_factor,
-        simulated_ceiling_factor: simulated_evaluation.suggested_ceiling_factor,
+        default_ceiling_factor_ppm: default_evaluation.suggested_ceiling_factor_ppm,
+        simulated_ceiling_factor_ppm: simulated_evaluation.suggested_ceiling_factor_ppm,
     }
 }
 
@@ -1485,6 +1493,7 @@ fn underwriting_simulation_reason_key(
 mod policy_support;
 
 pub(crate) use self::policy_support::*;
+pub use self::policy_support::{ExportSigners, LOCAL_EXPORT_REQUIRES_TRUST_SERVICE};
 
 #[cfg(all(test, target_os = "linux"))]
 #[path = "underwriting_and_support/behavioral_signing_custody_tests.rs"]
@@ -1493,43 +1502,63 @@ mod behavioral_signing_custody_tests;
 #[cfg(test)]
 mod underwriting_and_support_tests {
     use super::*;
-    use std::fs;
-    use std::time::{SystemTime, UNIX_EPOCH};
-
+    use chio_core::crypto::AuthorityRole;
     use chio_test_support::prelude::*;
 
-    fn unique_temp_path(prefix: &str, extension: &str) -> std::path::PathBuf {
-        let nonce = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .test_unwrap()
-            .as_nanos();
-        std::env::temp_dir().join(format!("{prefix}-{nonce}.{extension}"))
+    /// The Receipt key the minimal service config enrolls.
+    const RECEIPT_SEED: u8 = 71;
+    /// The Capability head of the SQLite authority a test installs. It is
+    /// disjoint from the Receipt key, the test kernel key (41) and the
+    /// TrustServiceAttestation key (88).
+    const CAPABILITY_SEED: u8 = 72;
+
+    fn underwriting_query() -> UnderwritingPolicyInputQuery {
+        UnderwritingPolicyInputQuery {
+            capability_id: Some("cap-underwriting-read".into()),
+            ..Default::default()
+        }
     }
 
     #[test]
-    fn behavioral_feed_signer_uses_local_db_seed_after_replica_snapshot() {
+    fn behavioral_feed_signs_with_the_attestation_key_not_the_capability_head() {
         let directory = chio_test_support::private_tempdir().test_unwrap();
-        let source_path = directory.path().join("source.sqlite3");
-        let follower_path = directory.path().join("follower.sqlite3");
-        let source = SqliteCapabilityAuthority::open(&source_path).test_unwrap();
-        let follower = SqliteCapabilityAuthority::open(&follower_path).test_unwrap();
-        let follower_local_key = follower.local_keypair().test_unwrap();
-
-        let anchor = source
-            .initialize_replication("local-custody-test")
-            .test_unwrap();
-        follower.pin_replication_anchor(&anchor).test_unwrap();
-        source.rotate().test_unwrap();
-        let snapshot = source.signed_snapshot().test_unwrap();
-        assert!(follower.apply_signed_snapshot(&snapshot).test_unwrap());
-        assert!(follower.current_keypair().is_err());
-
-        let signing_key =
-            load_behavioral_feed_signing_keypair(None, Some(&follower_path)).test_unwrap();
-        assert_eq!(signing_key.public_key(), follower_local_key.public_key());
-
-        let _ = fs::remove_file(source_path);
-        let _ = fs::remove_file(follower_path);
+        let (mut config, _, store) = minimal_trust_service_config(directory.path());
+        let _kernel = crate::issuance::test_authority_head::install_single_key_authority(
+            &mut config,
+            &directory.path().join("authority.sqlite3"),
+            crate::test_keys::keypair(CAPABILITY_SEED),
+            chio_test_support::clock::clock(),
+            chio_test_support::clock::unix_seconds(),
+        )
+        .test_unwrap();
+        let attestation = crate::test_keys::tsa_signer();
+        let feed = super::super::reports::build_signed_behavioral_feed(
+            &store,
+            None,
+            &ExportSigners::new(Some(&attestation), config.capability_issuance.as_deref()),
+            &BehavioralFeedQuery {
+                read_context: Some(chio_kernel::ReceiptReadContext::admin_service()),
+                ..BehavioralFeedQuery::default()
+            },
+            &config.receipt_trust,
+        )
+        .test_unwrap();
+        assert_eq!(
+            feed.signer,
+            crate::test_keys::key_id(crate::test_keys::TSA_SEED)
+        );
+        // The Capability head, pinned for the feed role, does not resolve
+        // the feed signer.
+        let capability_pins = crate::test_keys::pins(&[(
+            AuthorityRole::TrustServiceAttestation,
+            CAPABILITY_SEED,
+        )]);
+        assert!(feed.clone().verify(&capability_pins).is_err());
+        let attestation_pins = crate::test_keys::pins(&[(
+            AuthorityRole::TrustServiceAttestation,
+            crate::test_keys::TSA_SEED,
+        )]);
+        feed.verify(&attestation_pins).test_unwrap();
     }
 
     #[test]
@@ -1577,19 +1606,17 @@ mod underwriting_and_support_tests {
         assert!(error.contains("compliance report subject mismatch"));
     }
 
-    fn minimal_trust_service_config(
+    pub(super) fn minimal_trust_service_config(
         directory: &std::path::Path,
     ) -> (
         TrustServiceConfig,
         chio_kernel::receipt_store::ReceiptTrustController,
         SqliteReceiptStore,
     ) {
-        use chio_core::crypto::{AuthorityRole, DisjointRoleKeys};
         use chio_kernel::receipt_store::{ReceiptTrustController, TrustedKernelKeys};
 
-        let key = Keypair::from_seed(&[71; 32]).public_key();
-        let pins =
-            DisjointRoleKeys::from_pins([(AuthorityRole::Receipt, key.clone())]).test_unwrap();
+        let key = crate::test_keys::public_key(RECEIPT_SEED);
+        let pins = crate::test_keys::pins(&[(AuthorityRole::Receipt, RECEIPT_SEED)]);
         let (controller, receipt_trust) =
             ReceiptTrustController::new(TrustedKernelKeys::new([key], &pins).test_unwrap());
         let path = directory.join("receipts.sqlite3");
@@ -1614,11 +1641,18 @@ mod underwriting_and_support_tests {
             fiscal_runtime: None,
             enterprise_providers_file: None,
             federation_policies_file: None,
+            federation_identity: None,
+            runtime_attestation_import_signers_file: None,
+            trust_service_attestation_seed_path: None,
             scim_lifecycle_file: None,
             verifier_policies_file: None,
             verifier_challenge_db_path: None,
             passport_statuses_file: None,
             revocation_partners_file: None,
+            trusted_partner_issuers_file: None,
+            trusted_passport_verifier_policy_keys_file: None,
+            trusted_certifier_keys_file: None,
+            trusted_checkpoint_keys_file: None,
             passport_issuance_offers_file: None,
             certification_registry_file: None,
             certification_discovery_file: None,
@@ -1658,8 +1692,7 @@ mod underwriting_and_support_tests {
         let error = build_signed_underwriting_policy_input(
             &store,
             None,
-            config.authority_seed_path.as_deref(),
-            config.authority_db_path.as_deref(),
+            &ExportSigners::new(None, None),
             None,
             &query,
             &config.receipt_trust,
@@ -1668,23 +1701,27 @@ mod underwriting_and_support_tests {
         .test_unwrap();
         assert!(error
             .to_string()
-            .contains("requires --authority-seed-file or --authority-db"));
+            .contains(TRUST_SERVICE_ATTESTATION_UNAVAILABLE));
     }
 
     #[test]
     fn signing_authority_cannot_replace_withdrawn_receipt_enrollment() {
         let directory = chio_test_support::private_tempdir().test_unwrap();
-        let (mut config, controller, store) = minimal_trust_service_config(directory.path());
-        let path = directory.path().join("authority.sqlite3");
-        let local = SqliteCapabilityAuthority::open(&path)
-            .test_unwrap()
-            .local_keypair()
-            .test_unwrap();
-        config.authority_db_path = Some(path);
-        let signer =
-            load_behavioral_feed_signing_keypair(None, config.authority_db_path.as_deref())
-                .test_unwrap();
-        assert_eq!(signer.public_key(), local.public_key());
+        let (config, controller, store) = minimal_trust_service_config(directory.path());
+        let attestation = crate::test_keys::tsa_signer();
+        let signed = build_signed_underwriting_policy_input(
+            &store,
+            None,
+            &ExportSigners::new(Some(&attestation), None),
+            None,
+            &underwriting_query(),
+            &config.receipt_trust,
+        )
+        .test_unwrap();
+        assert_eq!(
+            signed.signer,
+            crate::test_keys::key_id(crate::test_keys::TSA_SEED)
+        );
 
         let selected = ReportReceiptTrust::select(&store, &config.receipt_trust).test_unwrap();
         controller.withdraw().test_unwrap();
@@ -1695,13 +1732,9 @@ mod underwriting_and_support_tests {
         let error = build_signed_underwriting_policy_input(
             &store,
             None,
+            &ExportSigners::new(Some(&attestation), None),
             None,
-            config.authority_db_path.as_deref(),
-            None,
-            &UnderwritingPolicyInputQuery {
-                capability_id: Some("cap-underwriting-read".into()),
-                ..Default::default()
-            },
+            &underwriting_query(),
             &config.receipt_trust,
         )
         .err()
@@ -1715,28 +1748,28 @@ mod underwriting_and_support_tests {
         let (mut config, _, store) = minimal_trust_service_config(directory.path());
         let path = directory.path().join("bad.seed");
         crate::write_private_file_atomically(&path, b"invalid-seed").test_unwrap();
-        config.authority_seed_path = Some(path);
+        config.trust_service_attestation_seed_path = Some(path);
         let selection = ReportReceiptTrust::select(&store, &config.receipt_trust).test_unwrap();
-        let error =
-            load_behavioral_feed_signing_keypair(config.authority_seed_path.as_deref(), None)
-                .err()
-                .test_unwrap();
+        let error = super::super::attestation_import_signers::load_attestation_signer(&config)
+            .err()
+            .test_unwrap();
+        assert!(!error.to_string().is_empty());
+        // A refused attestation seed leaves the service without an
+        // attestation signer, so the export refuses rather than signing
+        // under another key.
         let report_error = build_signed_underwriting_policy_input(
             &store,
             None,
-            config.authority_seed_path.as_deref(),
+            &ExportSigners::new(None, None),
             None,
-            None,
-            &UnderwritingPolicyInputQuery {
-                capability_id: Some("cap-underwriting-read".into()),
-                ..Default::default()
-            },
+            &underwriting_query(),
             &config.receipt_trust,
         )
         .err()
         .test_unwrap();
-        assert!(!error.to_string().is_empty());
-        assert_eq!(report_error.to_string(), error.to_string());
+        assert!(report_error
+            .to_string()
+            .contains(TRUST_SERVICE_ATTESTATION_UNAVAILABLE));
         selection.current().test_unwrap();
     }
 
@@ -1744,22 +1777,26 @@ mod underwriting_and_support_tests {
     fn enrolled_receipt_keys_do_not_override_dual_signing_sources() {
         let directory = chio_test_support::private_tempdir().test_unwrap();
         let (mut config, _, store) = minimal_trust_service_config(directory.path());
-        config.authority_seed_path = Some(unique_temp_path("chio-trusted-kernel-seed", "yaml"));
-        config.authority_db_path = Some(unique_temp_path("chio-trusted-kernel-db", "sqlite"));
+        let custody = chio_test_support::private_tempdir().test_unwrap();
+        let seed = custody.path().join("authority.seed");
+        let database = custody.path().join("authority.sqlite3");
+        config.authority_seed_path = Some(seed.clone());
+        config.authority_db_path = Some(database.clone());
+        // Neither Capability custody source substitutes for the absent
+        // attestation signer, and neither is created.
         let error = build_signed_underwriting_policy_input(
             &store,
             None,
-            config.authority_seed_path.as_deref(),
-            config.authority_db_path.as_deref(),
+            &ExportSigners::new(None, None),
             None,
-            &UnderwritingPolicyInputQuery {
-                capability_id: Some("cap-underwriting-read".into()),
-                ..Default::default()
-            },
+            &underwriting_query(),
             &config.receipt_trust,
         )
         .err()
         .test_unwrap();
-        assert!(error.to_string().contains("not both"));
+        assert!(error
+            .to_string()
+            .contains(TRUST_SERVICE_ATTESTATION_UNAVAILABLE));
+        assert!(!seed.exists() && !database.exists());
     }
 }

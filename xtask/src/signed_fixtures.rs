@@ -582,6 +582,27 @@ pub(crate) const STEPS: &[Step] = &[
         owns: &["sdks/python/chio-temporal/tests/fixtures/caller_delivery_golden_v1.json"],
     },
     Step {
+        name: "dpop authority wire vector",
+        regenerate: cargo(&[
+            "test",
+            "-p",
+            "chio-kernel",
+            "--lib",
+            "dpop::authority::tests::regenerate_wire_vector",
+            "--",
+            "--ignored",
+            "--exact",
+        ]),
+        check: cargo(&[
+            "test",
+            "-p",
+            "chio-kernel",
+            "--lib",
+            "dpop::authority::tests::wire_vector_is_current",
+        ]),
+        owns: &["tests/bindings/fixtures/dpop-authority-v1.json"],
+    },
+    Step {
         name: "eval receipt vector",
         regenerate: Invocation::Internal(InternalGenerator::EvalReceipt),
         check: Invocation::Internal(InternalGenerator::EvalReceipt),
@@ -657,11 +678,7 @@ pub(crate) const STEPS: &[Step] = &[
         ]),
         owns: &[
             "fixtures/proof-room/*.json",
-            "fixtures/proof-room/agent-web/**",
-            "fixtures/proof-room/commerce-payments/**",
-            "fixtures/proof-room/crypto-context/**",
             "fixtures/proof-room/disclosure-lineage/**",
-            "fixtures/proof-room/enterprise-export/**",
             "fixtures/proof-room/finding/**",
             "fixtures/proof-room/first-run/**",
             "fixtures/proof-room/product-overlays/**",
@@ -669,7 +686,6 @@ pub(crate) const STEPS: &[Step] = &[
             "fixtures/proof-room/public-stages/**",
             "fixtures/proof-room/runtime-security/**",
             "fixtures/proof-room/swarm-authority/**",
-            "fixtures/proof-room/trust-market/**",
             "fixtures/proof-room/workflow-preflight/**",
         ],
     },
@@ -980,10 +996,7 @@ pub(crate) const EMBEDDED_PLACEHOLDERS: &[EmbeddedPlaceholder] = &[EmbeddedPlace
 }];
 
 /// Signed fixture sets that have no owning generator yet.
-pub(crate) const UNOWNED_SETS: &[&str] = &[
-    "tests/bindings/fixtures/dpop-authority-v1.json",
-    "crates/core/chio-adversarial-suite/cases/**",
-];
+pub(crate) const UNOWNED_SETS: &[&str] = &["crates/core/chio-adversarial-suite/cases/**"];
 
 pub(crate) fn run(check: bool, require_complete: bool) -> Result<(), XtaskError> {
     if require_complete && !UNOWNED_SETS.is_empty() {

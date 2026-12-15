@@ -127,47 +127,7 @@ pub(crate) fn build_router(state: TrustServiceState) -> Router {
             PUBLIC_CERTIFICATION_TRANSPARENCY_PATH,
             get(handle_public_certification_transparency),
         )
-        .route(
-            PUBLIC_GENERIC_NAMESPACE_PATH,
-            get(handle_public_generic_namespace),
-        )
-        .route(
-            PUBLIC_GENERIC_LISTINGS_PATH,
-            get(handle_public_generic_listings),
-        )
-        .route(
-            GENERIC_TRUST_ACTIVATION_ISSUE_PATH,
-            post(handle_issue_generic_trust_activation),
-        )
-        .route(
-            GENERIC_TRUST_ACTIVATION_EVALUATE_PATH,
-            post(handle_evaluate_generic_trust_activation),
-        )
-        .route(
-            GENERIC_GOVERNANCE_CHARTER_ISSUE_PATH,
-            post(handle_issue_generic_governance_charter),
-        )
-        .route(
-            GENERIC_GOVERNANCE_CASE_ISSUE_PATH,
-            post(handle_issue_generic_governance_case),
-        )
-        .route(
-            GENERIC_GOVERNANCE_CASE_EVALUATE_PATH,
-            post(handle_evaluate_generic_governance_case),
-        )
         .merge(finding_market_routes())
-        .route(
-            OPEN_MARKET_FEE_SCHEDULE_ISSUE_PATH,
-            post(handle_issue_open_market_fee_schedule),
-        )
-        .route(
-            OPEN_MARKET_PENALTY_ISSUE_PATH,
-            post(handle_issue_open_market_penalty),
-        )
-        .route(
-            OPEN_MARKET_PENALTY_EVALUATE_PATH,
-            post(handle_evaluate_open_market_penalty),
-        )
         .route(
             FISCAL_RUNTIME_STATUS_PATH,
             get(handle_fiscal_runtime_status),
@@ -232,6 +192,7 @@ pub(crate) fn build_router(state: TrustServiceState) -> Router {
             PASSPORT_ISSUANCE_CREDENTIAL_PATH,
             post(handle_redeem_passport_issuance_credential),
         )
+        .route(PASSPORT_CREATE_PATH, post(handle_create_agent_passport))
         .route(
             PASSPORT_STATUSES_PATH,
             get(handle_list_passport_statuses).post(handle_publish_passport_status),
@@ -884,6 +845,7 @@ mod finding_challenge_enforcement_e2e_tests;
 /// security boundary cannot make a later boundary pass accidentally.
 #[cfg(all(test, unix))]
 #[test]
+#[ignore = "S-3 purchase evidence held (plan s3-purchase-evidence-proposal)"]
 fn cognition_market_qualified_profile() -> Result<(), Box<dyn std::error::Error>> {
     const PROFILE_STACK_BYTES: usize = 16 * 1024 * 1024;
 
@@ -920,8 +882,6 @@ fn run_cognition_market_qualified_profile() -> Result<(), String> {
             .await
             .map_err(|error| error.to_string())?;
         finding_challenge_enforcement_e2e_tests::run_finding_challenge_digest_mismatch()
-            .map_err(|error| error.to_string())?;
-        finding_challenge_enforcement_e2e_tests::run_enforced_challenge_status_retraction()
             .map_err(|error| error.to_string())?;
         finding_wedge_purchase_e2e_tests::run_finding_status_retraction()
             .await

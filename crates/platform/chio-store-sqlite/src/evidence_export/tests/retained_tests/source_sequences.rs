@@ -28,6 +28,9 @@ fn corrupt_archive_projection(
     tx.commit()
 }
 
+const ARCHIVE_UNAUTHENTICATED: &str =
+    "configured retention archive does not authenticate the recorded prefix";
+
 #[test]
 fn p0p1_retained_filter_rejects_extra_unconstrained_source_or_lineage_rows() {
     for lineage in [false, true] {
@@ -58,7 +61,13 @@ fn p0p1_retained_filter_rejects_extra_unconstrained_source_or_lineage_rows() {
                 ..ReceiptQuery::default().local_operator_admin()
             })
             .unwrap_err();
-        assert!(matches!(error, ReceiptStoreError::Conflict(_)), "{error}");
+        // Rebuilding the table drops its declared constraints, so the archive
+        // no longer authenticates before any projection row is read.
+        assert!(
+            matches!(&error, ReceiptStoreError::ReadBoundary(message)
+                if message == ARCHIVE_UNAUTHENTICATED),
+            "{error}"
+        );
     }
 }
 
@@ -83,10 +92,11 @@ fn p0p1_retained_pages_reject_archive_source_sequence_collision() {
 }
 
 #[test]
-fn p0p1_retained_pages_reject_duplicate_archive_sequences_without_schema_trust() {
+fn p0p1_retained_pages_reject_duplicate_archive_sequences_through_schema_trust() {
     let (_directory, store, archive) = retained_fixture();
     let connection = Connection::open(&archive).unwrap();
-    // Payload authentication does not authenticate the archive DDL.
+    // The archive DDL is authenticated, so dropping the declared uniqueness
+    // refuses the archive before any duplicate cursor is read.
     corrupt_archive_projection(&connection, || {
         connection.execute_batch(
             "CREATE TABLE unconstrained_receipts AS SELECT * FROM chio_tool_receipts;
@@ -103,7 +113,11 @@ fn p0p1_retained_pages_reject_duplicate_archive_sequences_without_schema_trust()
             ..ReceiptQuery::default().local_operator_admin()
         })
         .unwrap_err();
-    assert!(matches!(error, ReceiptStoreError::Conflict(_)), "{error}");
+    assert!(
+        matches!(&error, ReceiptStoreError::ReadBoundary(message)
+            if message == ARCHIVE_UNAUTHENTICATED),
+        "{error}"
+    );
 }
 
 #[test]

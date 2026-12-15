@@ -32,31 +32,22 @@ pub(crate) fn load_runtime_attestation_import_policy(
 
 pub(crate) fn cmd_trust_runtime_attestation_appraisal_export(
     input_path: &Path,
-    policy_file: Option<&Path>,
     json_output: bool,
-    authority_seed_path: Option<&Path>,
-    authority_db_path: Option<&Path>,
     control_url: Option<&str>,
     control_token: Option<&str>,
 ) -> Result<(), CliError> {
+    let Some(url) = control_url else {
+        return Err(crate::local_export_requires_trust_service(
+            "runtime attestation appraisal export",
+        ));
+    };
     let evidence = load_runtime_attestation_evidence(input_path)?;
-    let report = if let Some(url) = control_url {
+    let report = {
         let token = require_control_token(control_token)?;
         trust_control::service_runtime::client::build_client(url, token)?
             .runtime_attestation_appraisal(&RuntimeAttestationAppraisalRequest {
                 runtime_attestation: evidence,
             })?
-    } else {
-        let runtime_assurance_policy = policy_file
-            .map(load_policy)
-            .transpose()?
-            .and_then(|loaded| loaded.runtime_assurance_policy);
-        trust_control::reports::build_signed_runtime_attestation_appraisal_report(
-            authority_seed_path,
-            authority_db_path,
-            runtime_assurance_policy.as_ref(),
-            &evidence,
-        )?
     };
 
     if json_output {
@@ -64,7 +55,7 @@ pub(crate) fn cmd_trust_runtime_attestation_appraisal_export(
     } else {
         println!("schema:                 {}", report.body.schema);
         println!("generated_at:           {}", report.body.generated_at);
-        println!("signer_key:             {}", report.signer_key.to_hex());
+        println!("signer:                 {}", report.signer);
         println!(
             "evidence_schema:        {}",
             report.body.appraisal.evidence.schema
@@ -104,15 +95,17 @@ pub(crate) fn cmd_trust_runtime_attestation_appraisal_export(
 pub(crate) fn cmd_trust_runtime_attestation_appraisal_result_export(
     issuer: &str,
     input_path: &Path,
-    policy_file: Option<&Path>,
     json_output: bool,
-    authority_seed_path: Option<&Path>,
-    authority_db_path: Option<&Path>,
     control_url: Option<&str>,
     control_token: Option<&str>,
 ) -> Result<(), CliError> {
+    let Some(url) = control_url else {
+        return Err(crate::local_export_requires_trust_service(
+            "runtime attestation appraisal result export",
+        ));
+    };
     let evidence = load_runtime_attestation_evidence(input_path)?;
-    let result = if let Some(url) = control_url {
+    let result = {
         let token = require_control_token(control_token)?;
         trust_control::service_runtime::client::build_client(url, token)?
             .runtime_attestation_appraisal_result(
@@ -121,20 +114,6 @@ pub(crate) fn cmd_trust_runtime_attestation_appraisal_result_export(
                     runtime_attestation: evidence,
                 },
             )?
-    } else {
-        let runtime_assurance_policy = policy_file
-            .map(load_policy)
-            .transpose()?
-            .and_then(|loaded| loaded.runtime_assurance_policy);
-        trust_control::reports::build_signed_runtime_attestation_appraisal_result(
-            authority_seed_path,
-            authority_db_path,
-            runtime_assurance_policy.as_ref(),
-            &RuntimeAttestationAppraisalResultExportRequest {
-                issuer: issuer.to_string(),
-                runtime_attestation: evidence,
-            },
-        )?
     };
 
     if json_output {
@@ -144,7 +123,7 @@ pub(crate) fn cmd_trust_runtime_attestation_appraisal_result_export(
         println!("result_id:              {}", result.body.result_id);
         println!("exported_at:            {}", result.body.exported_at);
         println!("issuer:                 {}", result.body.issuer);
-        println!("signer_key:             {}", result.signer_key.to_hex());
+        println!("signer:                 {}", result.signer);
         println!(
             "verifier_family:        {:?}",
             result.body.appraisal.verifier.verifier_family
@@ -162,9 +141,37 @@ pub(crate) fn cmd_trust_runtime_attestation_appraisal_result_export(
     Ok(())
 }
 
+/// The flag that pins the signers a local import accepts.
+const IMPORT_SIGNERS_FLAG: &str = "--import-signers-file";
+
+/// The signers a local import accepts, enrolled under the role the appraisal
+/// result schema is registered to. Without the pin file the import refuses.
+fn local_import_signers(
+    import_signers_file: Option<&Path>,
+) -> Result<chio_core::crypto::DisjointRoleKeys, CliError> {
+    let path = import_signers_file.ok_or_else(|| {
+        CliError::policy_error(format!(
+            "a local runtime-attestation import requires {IMPORT_SIGNERS_FLAG}; \
+             or pass --control-url to use the service's pinned signers"
+        ))
+    })?;
+    let role = chio_core::crypto::registered_wrapper_schema_role(
+        chio_appraisal::RUNTIME_ATTESTATION_APPRAISAL_RESULT_SCHEMA,
+    )
+    .ok_or_else(|| {
+        CliError::policy_error(
+            "the appraisal result schema has no registered signing role".to_string(),
+        )
+    })?;
+    let (_, keys) =
+        crate::pinned_keys::pinned_role_keys_from_file(path, IMPORT_SIGNERS_FLAG, role)?;
+    Ok(keys)
+}
+
 pub(crate) fn cmd_trust_runtime_attestation_appraisal_import(
     input_path: &Path,
     policy_path: &Path,
+    import_signers_file: Option<&Path>,
     json_output: bool,
     control_url: Option<&str>,
     control_token: Option<&str>,
@@ -179,10 +186,12 @@ pub(crate) fn cmd_trust_runtime_attestation_appraisal_import(
         trust_control::service_runtime::client::build_client(url, token)?
             .import_runtime_attestation_appraisal(&request)?
     } else {
+        let signers = local_import_signers(import_signers_file)?;
         trust_control::reports::build_runtime_attestation_appraisal_import_report(
             &request,
             crate::input::time::seconds()?,
-        )
+            &signers,
+        )?
     };
 
     if json_output {
@@ -192,7 +201,7 @@ pub(crate) fn cmd_trust_runtime_attestation_appraisal_import(
         println!("evaluated_at:           {}", report.evaluated_at);
         println!("result_id:              {}", report.result.result_id);
         println!("issuer:                 {}", report.result.issuer);
-        println!("signer_key:             {}", report.signer_key_hex);
+        println!("signer_id:              {}", report.signer_id);
         println!(
             "disposition:            {:?}",
             report.local_policy_outcome.disposition
@@ -207,4 +216,30 @@ pub(crate) fn cmd_trust_runtime_attestation_appraisal_import(
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod local_import_signer_tests {
+    use super::*;
+
+    #[test]
+    fn local_import_without_a_signer_pin_file_is_refused() {
+        let error = local_import_signers(None)
+            .err()
+            .map(|error| error.to_string());
+        assert!(
+            error
+                .as_deref()
+                .is_some_and(|message| message.contains(IMPORT_SIGNERS_FLAG)),
+            "{error:?}"
+        );
+    }
+
+    #[test]
+    fn local_import_with_an_empty_signer_pin_file_is_refused() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("signers.json");
+        std::fs::write(&path, r#"{"signerPublicKeys":[]}"#).expect("write pins");
+        assert!(local_import_signers(Some(&path)).is_err());
+    }
 }

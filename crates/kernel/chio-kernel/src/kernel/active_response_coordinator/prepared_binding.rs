@@ -3,6 +3,7 @@ use super::*;
 use std::sync::Arc;
 
 mod issued;
+pub use issued::FreshActiveResponseFailure;
 pub(in crate::kernel) use issued::{
     GovernedCompensationAttempt, GovernedTerminalOrigin, IssuedGovernedCompensation,
 };
@@ -346,6 +347,9 @@ pub struct FreshActiveResponseCommit {
     applied: ApprovalReservation,
 }
 
+/// Compensates an uncommitted reservation after a definitive live denial.
+type DefinitiveDenial<'a> = &'a dyn Fn(&KernelError) -> Result<(), KernelError>;
+
 impl FreshSelection {
     fn original_threshold(&self) -> OriginalThreshold<'_> {
         OriginalThreshold {
@@ -404,10 +408,9 @@ impl FreshSelection {
 
     /// Both callers hold the installed executor gate and have checked the
     /// exact durable state. The original selection authenticates history only.
-    fn recheck_live(
-        &self,
-        uncommitted: Option<&GovernedActiveResponseReservation>,
-    ) -> Result<(), KernelError> {
+    /// `on_definitive` compensates an uncommitted reservation when the live
+    /// recheck fails definitively. Transient failures never reach it.
+    fn recheck_live(&self, on_definitive: Option<DefinitiveDenial<'_>>) -> Result<(), KernelError> {
         let kernel = self.kernel.as_ref();
         let binding = self.binding()?;
         let authorized_at = self.verified.authorized_at_unix_ms;
@@ -423,11 +426,10 @@ impl FreshSelection {
         let plan_expiry = self.request.response_plan().expires_at_unix_ms;
         let expires_at = authenticated_expiry.min(plan_expiry - plan_expiry % 1_000);
         let compensate = |error: &KernelError| -> Result<(), KernelError> {
-            if let Some(reservation) = uncommitted {
-                kernel
-                    .compensate_active_response_before_dispatch(reservation, &error.to_string())?;
+            match on_definitive {
+                Some(compensate) => compensate(error),
+                None => Ok(()),
             }
-            Ok(())
         };
         let (live, now) = match kernel.fresh_execution_authority(authorized_at, expires_at) {
             Ok(sample) => sample,
@@ -512,11 +514,11 @@ impl FreshSelection {
         &self,
         reserved: &AdmissionOperation,
         created: &ApprovalReservation,
-        uncommitted: Option<&GovernedActiveResponseReservation>,
+        on_definitive: Option<DefinitiveDenial<'_>>,
     ) -> Result<(AdmissionOperation, ApprovalReservation), KernelError> {
         let (_in_use, _) = self.pin_issuance()?;
         self.check_state(reserved, created, ReplayReservationState::Reserved)?;
-        self.recheck_live(uncommitted)?;
+        self.recheck_live(on_definitive)?;
         let id = reserved.operation_id();
         let set = &self.verified.approval_set;
         let outcome = self
@@ -728,19 +730,16 @@ impl ChioKernel {
         )
     }
 
+    /// A definitive live denial compensates the reservation before it returns.
     fn commit_selection(
         &self,
         request: &ActiveResponseAdmissionRequest,
-        fresh: FreshActiveResponsePreparation,
-    ) -> Result<FreshActiveResponseCommit, KernelError> {
+        fresh: &FreshActiveResponsePreparation,
+    ) -> Result<(AdmissionOperation, ApprovalReservation), KernelError> {
+        let selection = &fresh.selection;
         fresh
             .original_authority()
-            .require_binding(self, request, &fresh.selection.binding()?)?;
-        let FreshActiveResponsePreparation {
-            selection,
-            reserved,
-            created,
-        } = fresh;
+            .require_binding(self, request, &selection.binding()?)?;
         self.require_governed_active_response_plans_enabled()?;
         self.validate_active_response_coordinator_profiles()?;
         let installed = self.active_response_executor.as_ref().ok_or_else(|| {
@@ -749,12 +748,11 @@ impl ChioKernel {
         let _gate = installed.dispatch_gate.lock().map_err(|_| {
             active_response_internal("active-response executor dispatch gate is poisoned")
         })?;
-        let (committed, applied) = selection.commit_reserved(&reserved, &created, None)?;
-        Ok(FreshActiveResponseCommit {
-            selection,
-            committed,
-            applied,
-        })
+        // A definitive denial cancels through this preparation, which owns
+        // the retained terminal slot its compensation receipt needs.
+        let compensate =
+            |error: &KernelError| fresh.cancel_under_gate(self, request, &error.to_string());
+        selection.commit_reserved(&fresh.reserved, &fresh.created, Some(&compensate))
     }
 
     fn execute_selection(
