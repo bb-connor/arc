@@ -104,35 +104,8 @@ The shipped profile is:
   `chioCredentialContext.passportStatus` sidecar when the delivered passport is
   already published active with lifecycle distribution
 
-Local CLI flow:
-
-```text
-chio passport issuance metadata \
-  --issuer-url https://trust.example.com \
-  --passport-status-url https://trust.example.com/v1/public/passport/statuses/resolve \
-  --passport-status-cache-ttl-secs 300
-
-chio passport issuance offer \
-  --input passport.json \
-  --output offer.json \
-  --issuer-url https://trust.example.com \
-  --passport-issuance-offers-file passport-issuance-offers.json \
-  --passport-statuses-file passport-statuses.json
-
-chio passport issuance token \
-  --offer offer.json \
-  --output token.json \
-  --passport-issuance-offers-file passport-issuance-offers.json
-
-chio passport issuance credential \
-  --offer offer.json \
-  --token token.json \
-  --output delivered-passport.json \
-  --passport-issuance-offers-file passport-issuance-offers.json \
-  --passport-statuses-file passport-statuses.json
-```
-
-Remote trust-control flow:
+Only a running trust service issues passports. Start it with the issuance
+registry and lifecycle registry:
 
 ```text
 chio trust serve \
@@ -142,6 +115,25 @@ chio trust serve \
   --passport-issuance-offers-file passport-issuance-offers.json \
   --passport-statuses-file passport-statuses.json
 ```
+
+Then drive issuance through it with `--control-url`:
+
+```text
+chio --control-url https://trust.example.com passport issuance metadata
+
+chio --control-url https://trust.example.com --control-token <token> \
+  passport issuance offer --input passport.json --output offer.json
+
+chio --control-url https://trust.example.com \
+  passport issuance token --offer offer.json --output token.json
+
+chio --control-url https://trust.example.com \
+  passport issuance credential \
+  --offer offer.json --token token.json --output delivered-passport.json
+```
+
+Without `--control-url` each command refuses with
+`LOCAL_EXPORT_REQUIRES_TRUST_SERVICE` before it reads any input.
 
 Remote compatibility is bounded intentionally:
 

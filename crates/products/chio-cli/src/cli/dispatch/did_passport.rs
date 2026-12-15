@@ -293,75 +293,45 @@ pub(crate) fn dispatch_passport(
             ),
         },
         PassportCommands::Issuance { command } => match command {
-            PassportIssuanceCommands::Metadata {
-                issuer_url,
-                signing_seed_file,
-                passport_status_url,
-                passport_status_cache_ttl_secs,
-            } => passport::cmd_passport_issuance_metadata(
-                issuer_url.as_deref(),
-                signing_seed_file.as_deref(),
-                passport_status_url.as_deref(),
-                passport_status_cache_ttl_secs,
-                json_output,
-                control_url.as_deref(),
-                control_token.as_deref(),
-            ),
+            PassportIssuanceCommands::Metadata => {
+                passport::cmd_passport_issuance_metadata(json_output, control_url.as_deref())
+            }
             PassportIssuanceCommands::Offer {
                 input,
                 output,
-                issuer_url,
-                passport_issuance_offers_file,
-                passport_statuses_file,
-                signing_seed_file,
                 credential_configuration_id,
                 ttl_secs,
             } => passport::cmd_passport_issuance_offer_create(
                 &input,
                 output.as_deref(),
-                issuer_url.as_deref(),
-                passport_issuance_offers_file.as_deref(),
-                passport_statuses_file.as_deref(),
-                signing_seed_file.as_deref(),
                 credential_configuration_id.as_deref(),
                 ttl_secs,
                 json_output,
                 control_url.as_deref(),
                 control_token.as_deref(),
             ),
-            PassportIssuanceCommands::Token {
-                offer,
-                output,
-                passport_issuance_offers_file,
-            } => passport::cmd_passport_issuance_token_redeem(
-                &offer,
-                output.as_deref(),
-                passport_issuance_offers_file.as_deref(),
-                json_output,
-                control_url.as_deref(),
-                control_token.as_deref(),
-            ),
+            PassportIssuanceCommands::Token { offer, output } => {
+                passport::cmd_passport_issuance_token_redeem(
+                    &offer,
+                    output.as_deref(),
+                    json_output,
+                    control_url.as_deref(),
+                )
+            }
             PassportIssuanceCommands::Credential {
                 offer,
                 token,
                 output,
-                passport_issuance_offers_file,
-                passport_statuses_file,
-                signing_seed_file,
                 credential_configuration_id,
                 credential_format,
             } => passport::cmd_passport_issuance_credential_redeem(
                 &offer,
                 &token,
                 output.as_deref(),
-                passport_issuance_offers_file.as_deref(),
-                passport_statuses_file.as_deref(),
-                signing_seed_file.as_deref(),
                 credential_configuration_id.as_deref(),
                 credential_format.as_deref(),
                 json_output,
                 control_url.as_deref(),
-                control_token.as_deref(),
             ),
         },
         PassportCommands::Oid4vp { command } => match command {

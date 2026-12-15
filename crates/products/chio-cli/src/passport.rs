@@ -6,21 +6,19 @@ use chio_core::receipt::evidence::{EvidenceChildReceiptScope, EvidenceExportQuer
 use chio_core::{Keypair, PublicKey};
 use chio_credentials::{
     build_agent_passport, create_passport_presentation_challenge_with_reference,
-    create_signed_passport_verifier_policy,
-    default_oid4vci_passport_issuer_metadata_with_signing_key,
-    default_oid4vci_passport_issuer_metadata_with_status_distribution,
-    ensure_signed_passport_verifier_policy_active, evaluate_agent_passport,
-    issue_reputation_credential_with_enterprise_identity, passport_artifact_id,
-    present_agent_passport, respond_to_oid4vp_request, respond_to_passport_presentation_challenge,
-    verify_agent_passport, verify_passport_presentation_response_with_policy,
+    create_signed_passport_verifier_policy, ensure_signed_passport_verifier_policy_active,
+    evaluate_agent_passport, issue_reputation_credential_with_enterprise_identity,
+    passport_artifact_id, present_agent_passport, respond_to_oid4vp_request,
+    respond_to_passport_presentation_challenge, verify_agent_passport,
+    verify_passport_presentation_response_with_policy,
     verify_signed_oid4vp_request_object_with_any_key, verify_signed_passport_verifier_policy,
     AgentPassport, AttestationWindow, ChioCredentialEvidence, EnterpriseIdentityProvenance,
     Oid4vciCredentialOffer, Oid4vciCredentialRequest, Oid4vciTokenRequest, Oid4vciTokenResponse,
     Oid4vpPresentationVerification, Oid4vpRequestObject, Oid4vpVerifierMetadata,
     PassportLifecycleResolution, PassportLifecycleState, PassportPresentationChallenge,
-    PassportPresentationOptions, PassportPresentationResponse, PassportStatusDistribution,
-    PassportVerifierPolicy, PassportVerifierPolicyReference, PortableJwkSet,
-    SignedPassportVerifierPolicy, OID4VP_VERIFIER_METADATA_PATH,
+    PassportPresentationOptions, PassportPresentationResponse, PassportVerifierPolicy,
+    PassportVerifierPolicyReference, PortableJwkSet, SignedPassportVerifierPolicy,
+    OID4VP_VERIFIER_METADATA_PATH,
 };
 use chio_credentials::{synthesize_trust_tier, TrustTier};
 use chio_did::DidChio;
@@ -36,9 +34,9 @@ use url::Url;
 
 use crate::issuance::build_local_reputation_corpus;
 use crate::passport_verifier::{
-    ChallengeConsumer, PassportIssuanceOfferRegistry, PassportStatusListResponse,
-    PassportStatusRegistry, PassportStatusRevocationRequest, PassportVerifierChallengeStore,
-    PublishPassportStatusRequest, VerifierPolicyRegistry,
+    ChallengeConsumer, PassportStatusListResponse, PassportStatusRegistry,
+    PassportStatusRevocationRequest, PassportVerifierChallengeStore, PublishPassportStatusRequest,
+    VerifierPolicyRegistry,
 };
 use crate::trust_control::{
     CreateIdentityAssertionRequest, CreateOid4vpRequest, CreatePassportChallengeRequest,
@@ -70,24 +68,6 @@ fn require_passport_status_registry_path(path: Option<&Path>) -> Result<&Path, C
     path.ok_or_else(|| {
         CliError::cli_other_error(
             "passport lifecycle commands require --passport-statuses-file <path> when not using --control-url"
-                .to_string(),
-        )
-    })
-}
-
-fn require_passport_issuance_registry_path(path: Option<&Path>) -> Result<&Path, CliError> {
-    path.ok_or_else(|| {
-        CliError::cli_other_error(
-            "passport issuance commands require --passport-issuance-offers-file <path> when not using --control-url"
-                .to_string(),
-        )
-    })
-}
-
-fn require_credential_issuer_url(value: Option<&str>) -> Result<&str, CliError> {
-    value.ok_or_else(|| {
-        CliError::cli_other_error(
-            "passport issuance commands require --issuer-url <url> when not using --control-url"
                 .to_string(),
         )
     })
@@ -291,39 +271,6 @@ fn summarize_enterprise_provenance(
     )
 }
 
-fn passport_status_distribution(
-    resolve_urls: &[String],
-    cache_ttl_secs: Option<u64>,
-) -> PassportStatusDistribution {
-    PassportStatusDistribution {
-        resolve_urls: resolve_urls.to_vec(),
-        cache_ttl_secs,
-    }
-}
-
-fn local_passport_issuer_metadata(
-    issuer_url: &str,
-    signing_seed_file: Option<&Path>,
-    passport_status_url: Option<&str>,
-    passport_status_cache_ttl_secs: Option<u64>,
-) -> Result<chio_credentials::Oid4vciCredentialIssuerMetadata, CliError> {
-    let distribution = passport_status_url
-        .map(|resolve_url| {
-            passport_status_distribution(&[resolve_url.to_string()], passport_status_cache_ttl_secs)
-        })
-        .unwrap_or_default();
-    let portable_signing_public_key = signing_seed_file
-        .map(crate::load_existing_authority_keypair)
-        .transpose()?
-        .map(|keypair| keypair.public_key());
-    default_oid4vci_passport_issuer_metadata_with_signing_key(
-        issuer_url,
-        distribution,
-        portable_signing_public_key.as_ref(),
-    )
-    .map_err(CliError::from)
-}
-
 fn passport_lifecycle_reason(lifecycle: &PassportLifecycleResolution) -> String {
     match lifecycle.state {
         PassportLifecycleState::Active => "passport lifecycle state is active".to_string(),
@@ -391,21 +338,6 @@ fn resolve_passport_lifecycle(
         path, &lifecycle, passport,
     )?;
     Ok(Some(lifecycle))
-}
-
-fn portable_passport_status_reference(
-    passport: &AgentPassport,
-    at: u64,
-    passport_statuses_file: Option<&Path>,
-) -> Result<Option<chio_credentials::Oid4vciChioPassportStatusReference>, CliError> {
-    let Some(path) = passport_statuses_file else {
-        return Ok(None);
-    };
-    let registry = load_passport_status_registry_for_admin(path)?;
-    chio_control_plane::passport_revocation::portable_passport_status_reference(
-        path, &registry, passport, at,
-    )
-    .map(Some)
 }
 
 fn require_passport_lifecycle_source(
@@ -1071,25 +1003,18 @@ pub(crate) fn cmd_passport_present(
 }
 
 pub(crate) fn cmd_passport_issuance_metadata(
-    issuer_url: Option<&str>,
-    signing_seed_file: Option<&Path>,
-    passport_status_url: Option<&str>,
-    passport_status_cache_ttl_secs: Option<u64>,
     json_output: bool,
     control_url: Option<&str>,
-    _control_token: Option<&str>,
 ) -> Result<(), CliError> {
-    let metadata = if let Some(url) = control_url {
-        crate::trust_control::service_runtime::client::build_public_client(url)?
-            .passport_issuer_metadata()?
-    } else {
-        local_passport_issuer_metadata(
-            require_credential_issuer_url(issuer_url)?,
-            signing_seed_file,
-            passport_status_url,
-            passport_status_cache_ttl_secs,
-        )?
+    // Only the trust service issues passports, so only it can advertise the
+    // issuer metadata and the key its credentials are signed with.
+    let Some(url) = control_url else {
+        return Err(crate::local_export_requires_trust_service(
+            "passport issuer metadata",
+        ));
     };
+    let metadata = crate::trust_control::service_runtime::client::build_public_client(url)?
+        .passport_issuer_metadata()?;
 
     if json_output {
         println!("{}", serde_json::to_string_pretty(&metadata)?);
@@ -1113,18 +1038,19 @@ pub(crate) fn cmd_passport_issuance_metadata(
 pub(crate) fn cmd_passport_issuance_offer_create(
     input: &Path,
     output: Option<&Path>,
-    issuer_url: Option<&str>,
-    passport_issuance_offers_file: Option<&Path>,
-    passport_statuses_file: Option<&Path>,
-    signing_seed_file: Option<&Path>,
     credential_configuration_id: Option<&str>,
     ttl_secs: u64,
     json_output: bool,
     control_url: Option<&str>,
     control_token: Option<&str>,
 ) -> Result<(), CliError> {
+    let Some(url) = control_url else {
+        return Err(crate::local_export_requires_trust_service(
+            "passport issuance offer creation",
+        ));
+    };
     let passport: AgentPassport = crate::input::json(&crate::input::read(input)?)?;
-    let record = if let Some(url) = control_url {
+    let record = {
         let token = crate::require_control_token(control_token)?;
         crate::trust_control::service_runtime::client::build_client(url, token)?
             .create_passport_issuance_offer(
@@ -1134,26 +1060,6 @@ pub(crate) fn cmd_passport_issuance_offer_create(
                     credential_configuration_id: credential_configuration_id.map(str::to_string),
                 },
             )?
-    } else {
-        let path = require_passport_issuance_registry_path(passport_issuance_offers_file)?;
-        PassportIssuanceOfferRegistry::update_for_issuance(path, |registry| {
-            let metadata = local_passport_issuer_metadata(
-                require_credential_issuer_url(issuer_url)?,
-                signing_seed_file,
-                None,
-                None,
-            )?;
-            if passport_statuses_file.is_some() {
-                portable_passport_status_reference(&passport, unix_now()?, passport_statuses_file)?;
-            }
-            registry.issue_offer(
-                &metadata,
-                passport,
-                credential_configuration_id,
-                ttl_secs,
-                unix_now()?,
-            )
-        })?
     };
 
     if let Some(output) = output {
@@ -1183,28 +1089,22 @@ pub(crate) fn cmd_passport_issuance_offer_create(
 pub(crate) fn cmd_passport_issuance_token_redeem(
     offer_path: &Path,
     output: Option<&Path>,
-    passport_issuance_offers_file: Option<&Path>,
     json_output: bool,
     control_url: Option<&str>,
-    _control_token: Option<&str>,
 ) -> Result<(), CliError> {
+    let Some(url) = control_url else {
+        return Err(crate::local_export_requires_trust_service(
+            "passport issuance token redemption",
+        ));
+    };
     let offer = load_oid4vci_offer(offer_path)?;
     let request = Oid4vciTokenRequest {
         grant_type: chio_credentials::OID4VCI_PRE_AUTHORIZED_GRANT_TYPE.to_string(),
         pre_authorized_code: offer.pre_authorized_code()?.to_string(),
     };
-    let token = if let Some(url) = control_url {
+    let token = {
         crate::trust_control::service_runtime::client::build_public_client(url)?
             .redeem_passport_issuance_token(&request)?
-    } else {
-        let metadata = default_oid4vci_passport_issuer_metadata_with_status_distribution(
-            &offer.credential_issuer,
-            PassportStatusDistribution::default(),
-        )?;
-        let path = require_passport_issuance_registry_path(passport_issuance_offers_file)?;
-        PassportIssuanceOfferRegistry::update(path, |registry| {
-            registry.redeem_pre_authorized_code(&metadata, &request, unix_now()?, 300)
-        })?
     };
 
     if let Some(output) = output {
@@ -1229,23 +1129,20 @@ pub(crate) fn cmd_passport_issuance_credential_redeem(
     offer_path: &Path,
     token_path: &Path,
     output: Option<&Path>,
-    passport_issuance_offers_file: Option<&Path>,
-    passport_statuses_file: Option<&Path>,
-    signing_seed_file: Option<&Path>,
     credential_configuration_id: Option<&str>,
     format: Option<&str>,
     json_output: bool,
     control_url: Option<&str>,
-    _control_token: Option<&str>,
 ) -> Result<(), CliError> {
+    let Some(url) = control_url else {
+        return Err(crate::local_export_requires_trust_service(
+            "passport credential issuance",
+        ));
+    };
     let offer = load_oid4vci_offer(offer_path)?;
     let token = load_oid4vci_token(token_path)?;
-    let metadata = if let Some(url) = control_url {
-        crate::trust_control::service_runtime::client::build_public_client(url)?
-            .passport_issuer_metadata()?
-    } else {
-        local_passport_issuer_metadata(&offer.credential_issuer, signing_seed_file, None, None)?
-    };
+    let client = crate::trust_control::service_runtime::client::build_public_client(url)?;
+    let metadata = client.passport_issuer_metadata()?;
     let resolved_credential_configuration_id = credential_configuration_id
         .map(str::to_string)
         .or_else(|| offer.primary_configuration_id().ok().map(str::to_string));
@@ -1268,28 +1165,7 @@ pub(crate) fn cmd_passport_issuance_credential_redeem(
             .map(|context| context.subject.clone())
             .unwrap_or_default(),
     };
-    let response = if let Some(url) = control_url {
-        crate::trust_control::service_runtime::client::build_public_client(url)?
-            .redeem_passport_issuance_credential(&token.access_token, &request)?
-    } else {
-        let path = require_passport_issuance_registry_path(passport_issuance_offers_file)?;
-        PassportIssuanceOfferRegistry::update(path, |registry| {
-            let portable_signing_keypair = signing_seed_file
-                .map(crate::load_existing_authority_keypair)
-                .transpose()?;
-            let portable_status_registry = passport_statuses_file
-                .map(load_passport_status_registry_for_admin)
-                .transpose()?;
-            registry.redeem_credential(
-                &metadata,
-                &token.access_token,
-                &request,
-                unix_now()?,
-                portable_signing_keypair.as_ref(),
-                passport_statuses_file.zip(portable_status_registry.as_ref()),
-            )
-        })?
-    };
+    let response = client.redeem_passport_issuance_credential(&token.access_token, &request)?;
 
     if let Some(output) = output {
         ensure_parent_dir(output)?;
@@ -1597,17 +1473,6 @@ mod passport_error_classification_tests {
     }
 
     #[test]
-    fn issuer_metadata_never_creates_signing_custody() {
-        let dir = tempfile::tempdir().unwrap();
-        let seed = dir.path().join("missing-seed");
-        assert!(
-            local_passport_issuer_metadata("https://issuer.example", Some(&seed), None, None)
-                .is_err()
-        );
-        assert!(!seed.exists());
-    }
-
-    #[test]
     fn signed_policy_failures_never_fall_back_to_bare_policy() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("policy.json");
@@ -1670,12 +1535,6 @@ mod passport_error_classification_tests {
 
         let statuses = require_passport_status_registry_path(None).unwrap_err();
         assert_cli_other(&statuses);
-
-        let issuance = require_passport_issuance_registry_path(None).unwrap_err();
-        assert_cli_other(&issuance);
-
-        let issuer_url = require_credential_issuer_url(None).unwrap_err();
-        assert_cli_other(&issuer_url);
     }
 
     #[test]

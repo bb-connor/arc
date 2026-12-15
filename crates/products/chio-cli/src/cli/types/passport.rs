@@ -456,21 +456,8 @@ pub(crate) enum PassportStatusCommands {
 
 #[derive(Subcommand)]
 pub(crate) enum PassportIssuanceCommands {
-    /// Render OID4VCI-style issuer metadata for Chio passport issuance.
-    Metadata {
-        /// Local credential issuer base URL when not using --control-url.
-        #[arg(long)]
-        issuer_url: Option<String>,
-        /// Optional local signing seed used to advertise the standards-native portable credential profile.
-        #[arg(long)]
-        signing_seed_file: Option<PathBuf>,
-        /// Optional public passport lifecycle resolve endpoint to advertise in local metadata.
-        #[arg(long)]
-        passport_status_url: Option<String>,
-        /// Optional cache hint paired with --passport-status-url in local metadata.
-        #[arg(long)]
-        passport_status_cache_ttl_secs: Option<u64>,
-    },
+    /// Fetch the trust service's OID4VCI issuer metadata. Requires --control-url.
+    Metadata,
 
     /// Create a pre-authorized credential offer for one Chio passport.
     Offer {
@@ -480,18 +467,6 @@ pub(crate) enum PassportIssuanceCommands {
         /// Optional output path for the credential offer JSON.
         #[arg(long)]
         output: Option<PathBuf>,
-        /// Local credential issuer base URL when not using --control-url.
-        #[arg(long)]
-        issuer_url: Option<String>,
-        /// Local issuance registry file to update when not using --control-url.
-        #[arg(long)]
-        passport_issuance_offers_file: Option<PathBuf>,
-        /// Optional local passport lifecycle registry used to require published active status before portable issuance.
-        #[arg(long)]
-        passport_statuses_file: Option<PathBuf>,
-        /// Optional local signing seed required when offering portable compact credential configurations.
-        #[arg(long)]
-        signing_seed_file: Option<PathBuf>,
         /// Optional credential configuration ID. Defaults to Chio's single passport profile.
         #[arg(long)]
         credential_configuration_id: Option<String>,
@@ -508,9 +483,6 @@ pub(crate) enum PassportIssuanceCommands {
         /// Optional output path for the token response JSON.
         #[arg(long)]
         output: Option<PathBuf>,
-        /// Local issuance registry file to update when not using --control-url.
-        #[arg(long)]
-        passport_issuance_offers_file: Option<PathBuf>,
     },
 
     /// Redeem an issuance access token into the delivered Chio passport.
@@ -524,15 +496,6 @@ pub(crate) enum PassportIssuanceCommands {
         /// Optional output path for the delivered passport JSON.
         #[arg(long)]
         output: Option<PathBuf>,
-        /// Local issuance registry file to update when not using --control-url.
-        #[arg(long)]
-        passport_issuance_offers_file: Option<PathBuf>,
-        /// Optional local passport lifecycle registry used to attach portable lifecycle status references.
-        #[arg(long)]
-        passport_statuses_file: Option<PathBuf>,
-        /// Optional local signing seed required when redeeming portable compact credential configurations without --control-url.
-        #[arg(long)]
-        signing_seed_file: Option<PathBuf>,
         /// Optional credential configuration ID override used for fail-closed validation.
         #[arg(long)]
         credential_configuration_id: Option<String>,
