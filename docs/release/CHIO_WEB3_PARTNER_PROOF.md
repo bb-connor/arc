@@ -104,10 +104,10 @@ External deployment, non-testnet custody, and non-testnet promotion remain
 - `target/release-qualification/web3-runtime/logs/ops-qualification.log`
 - `target/release-qualification/web3-runtime/logs/promotion-qualification.log`
 - `target/release-qualification/web3-runtime/e2e/partner-qualification.json`
-- `target/release-qualification/web3-runtime/e2e/scenarios/fx-dual-sign-settlement.json`
+- `target/release-qualification/web3-runtime/e2e/scenarios/release-authorization-settlement.json`
 - `target/release-qualification/web3-runtime/e2e/scenarios/timeout-refund-recovery.json`
 - `target/release-qualification/web3-runtime/e2e/scenarios/reorg-recovery.json`
-- `target/release-qualification/web3-runtime/e2e/scenarios/bond-impair-recovery.json`
+- `target/release-qualification/web3-runtime/e2e/scenarios/bond-settlement-recovery.json`
 - `target/release-qualification/web3-runtime/e2e/scenarios/bond-expiry-recovery.json`
 - `target/release-qualification/web3-runtime/ops/incident-audit.json`
 - `target/release-qualification/web3-runtime/ops/runtime-reports/chio-link-runtime-report.json`

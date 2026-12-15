@@ -17,10 +17,17 @@ use chio_swarm_authority::SwarmBudgetPool;
 use serde_json::Value;
 
 use crate::finding_purchase::{
-    FindingCallerBinding, FindingPoolDelivery, FindingPoolFunding, FindingPurchaseContextView,
-    VerifiedFindingPurchase,
+    FindingCallerBinding, FindingPoolFunding, FindingPurchaseContextView, VerifiedFindingPurchase,
 };
 use crate::ChioKernel;
+
+/// A lookup grants no mutation authority. Only the pending case carries
+/// the frozen inputs needed to settle under a renewed original authority.
+pub(crate) enum FindingPoolDelivery<T> {
+    NonPool,
+    Exact,
+    Pending(T),
+}
 
 /// Maximum time a pool reservation may remain unclaimed before a durable
 /// purchase admission must take ownership of it.

@@ -6,7 +6,9 @@ use super::finding_caller::BoundFindingCaller;
 use super::*;
 use crate::admission_operation::{AdmissionAuthorityUse, OriginalAdmissionAuthority};
 use crate::finding_denial::{record_finding_denial, FindingDenial};
-use crate::finding_purchase::{FindingPoolDelivery, PurchaseSubjectUse};
+#[cfg(feature = "finding-market")]
+use crate::finding_pool::FindingPoolDelivery;
+use crate::finding_purchase::PurchaseSubjectUse;
 use crate::kernel::authorities::KernelAuthoritySnapshot;
 use crate::kernel::construction::federation::FederationAuthority;
 use crate::kernel::delivery_contract;
@@ -414,6 +416,7 @@ struct DurableEvaluationContract {
 // Replaying a completed delivery must authenticate its retained evidence
 // before committing a pool terminal. The settlement callback can outlive
 // the current grant, so recheck authority before publishing the receipt.
+#[cfg(feature = "finding-market")]
 fn verified_replay_settlement<T>(
     verify_receipt: impl FnOnce() -> Result<(), KernelError>,
     verify_recovery: impl FnOnce() -> Result<(), KernelError>,
@@ -440,7 +443,25 @@ fn verified_replay_settlement<T>(
     Ok(true)
 }
 
-#[cfg(test)]
+// Without the market lane no pool terminal exists, and a retained purchase
+// is refused before any freshness check or publication.
+#[cfg(not(feature = "finding-market"))]
+fn verified_replay_without_pool(
+    verify_receipt: impl FnOnce() -> Result<(), KernelError>,
+    verify_recovery: impl FnOnce() -> Result<(), KernelError>,
+    refuse_purchase: impl FnOnce() -> Result<(), KernelError>,
+    require_fresh: impl FnOnce() -> Result<(), KernelError>,
+    publish: impl FnOnce() -> Result<(), KernelError>,
+) -> Result<bool, KernelError> {
+    verify_receipt()?;
+    verify_recovery()?;
+    refuse_purchase()?;
+    require_fresh()?;
+    publish()?;
+    Ok(true)
+}
+
+#[cfg(all(test, feature = "finding-market"))]
 #[path = "terminal/verified_replay_tests.rs"]
 mod verified_replay_tests;
 
@@ -665,6 +686,7 @@ impl ChioKernel {
         let ResolvedToolOutcomeV1::Resolved {
             resolved_output: expected_output,
             resolved_output_size_bytes,
+            #[cfg(feature = "finding-market")]
             settlement_disposition,
             ..
         } = tool_return.outcome.disposition()
@@ -740,37 +762,49 @@ impl ChioKernel {
         } else {
             expected_non_admission_metadata
         };
+        let verify_receipt = || {
+            self.validate_completed_durable_receipt(
+                admission,
+                request,
+                &tool_return,
+                CompletedDurableReceiptExpectation {
+                    original: &original,
+                    verified,
+                    content_hash: &receipt_visible_content.content_hash,
+                    non_admission_metadata: expected_non_admission_metadata,
+                    decision: &expected_decision,
+                    post_invocation_evidence: &post_invocation_evidence,
+                },
+                &receipt,
+            )
+        };
+        let verify_recovery = || {
+            self.revalidate_completed_recovery_status(
+                matched_grant_index,
+                request,
+                recovery.as_ref(),
+                recovery_status.as_ref(),
+                self.read_authority_time()?.get() / 1_000,
+            )
+            .map_err(|reason| {
+                KernelError::DurableAdmission(format!(
+                    "finding recovery terminal status revalidation failed: {reason}"
+                ))
+            })
+        };
+        let require_fresh = || {
+            runtime
+                .fresh_terminal_authority(admission, &original)
+                .map(|_| ())
+        };
+        let publish = || {
+            self.materialize_durable_admission_receipt(&receipt)?;
+            self.mirror_durable_admission_receipt(&receipt)
+        };
+        #[cfg(feature = "finding-market")]
         let publish_followups = verified_replay_settlement(
-            || {
-                self.validate_completed_durable_receipt(
-                    admission,
-                    request,
-                    &tool_return,
-                    CompletedDurableReceiptExpectation {
-                        original: &original,
-                        verified,
-                        content_hash: &receipt_visible_content.content_hash,
-                        non_admission_metadata: expected_non_admission_metadata,
-                        decision: &expected_decision,
-                        post_invocation_evidence: &post_invocation_evidence,
-                    },
-                    &receipt,
-                )
-            },
-            || {
-                self.revalidate_completed_recovery_status(
-                    matched_grant_index,
-                    request,
-                    recovery.as_ref(),
-                    recovery_status.as_ref(),
-                    self.read_authority_time()?.get() / 1_000,
-                )
-                .map_err(|reason| {
-                    KernelError::DurableAdmission(format!(
-                        "finding recovery terminal status revalidation failed: {reason}"
-                    ))
-                })
-            },
+            verify_receipt,
+            verify_recovery,
             || match purchase.as_ref() {
                 Some(purchase) => {
                     let (bound, caller) = self.terminal_purchase_caller(
@@ -791,11 +825,7 @@ impl ChioKernel {
                 }
                 None => Ok(FindingPoolDelivery::NonPool),
             },
-            || {
-                runtime
-                    .fresh_terminal_authority(admission, &original)
-                    .map(|_| ())
-            },
+            require_fresh,
             |pending| {
                 let (bound, caller) = self.terminal_purchase_caller(
                     (snapshot, verified),
@@ -819,10 +849,18 @@ impl ChioKernel {
                 }
                 Ok(applied)
             },
-            || {
-                self.materialize_durable_admission_receipt(&receipt)?;
-                self.mirror_durable_admission_receipt(&receipt)
+            publish,
+        )?;
+        #[cfg(not(feature = "finding-market"))]
+        let publish_followups = verified_replay_without_pool(
+            verify_receipt,
+            verify_recovery,
+            || match purchase.as_ref() {
+                Some(_) => Err(Self::finding_pool_delivery_unavailable()),
+                None => Ok(()),
             },
+            require_fresh,
+            publish,
         )?;
         if publish_followups {
             if let Some(binding) = recovery.as_ref() {
