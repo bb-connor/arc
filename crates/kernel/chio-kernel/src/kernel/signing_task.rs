@@ -951,6 +951,12 @@ pub(crate) fn signing_error(error: ReceiptSigningError) -> KernelError {
     KernelError::ReceiptSigningFailed(message)
 }
 
+/// Serializes tests that force a full queue. The block counter is
+/// process-wide, and a test that measures its delta must not overlap one.
+#[cfg(test)]
+pub(crate) static QUEUE_BLOCK_METRIC_TEST_LOCK: tokio::sync::Mutex<()> =
+    tokio::sync::Mutex::const_new(());
+
 #[cfg(test)]
 mod admission_tests {
     use super::super::authorities::{AuthorityProfile, KernelAuthorities, KernelAuthoritiesSpec};
@@ -1187,6 +1193,7 @@ mod admission_tests {
         let subject = Keypair::from_seed(&[44; 32]).public_key().id();
         let admitted = verified(&snapshot, subject)?;
         let projection = body(pinned.id(), Some(subject), Decision::Allow)?;
+        let _metric = super::QUEUE_BLOCK_METRIC_TEST_LOCK.lock().await;
         // The worker cannot run before the first yield. Fill the byte budget
         // or just the single channel slot, then force the inline fallback.
         for budget in [CONTENT.len(), CONTENT.len() * 2] {
@@ -1218,6 +1225,7 @@ mod admission_tests {
     #[tokio::test(flavor = "current_thread")]
     async fn full_queue_and_dropped_reply_do_not_repeat_a_signing_attempt() -> TestResult {
         let (snapshot, backend) = install()?;
+        let _metric = super::QUEUE_BLOCK_METRIC_TEST_LOCK.lock().await;
         let signer = backend.key.public_key().id();
         let denied = |request: &str| -> TestResult<ChioReceiptBody> {
             let mut receipt = body(

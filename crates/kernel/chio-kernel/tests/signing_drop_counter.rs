@@ -166,6 +166,7 @@ async fn full_signing_queue_increments_block_counter_without_dropping() -> Resul
     let snapshot = receipt_snapshot(&keypair)
         .map_err(|error| format!("receipt slot install failed: {error}"))?;
     let handle = signing_task::SigningTaskHandle::with_capacity(1);
+    let _metric = signing_task::QUEUE_BLOCK_METRIC_TEST_LOCK.lock().await;
 
     let (queued_body, queued_content) = make_body(1, &keypair)?;
     // The signer binds the signing nonce and recomputes the id before
