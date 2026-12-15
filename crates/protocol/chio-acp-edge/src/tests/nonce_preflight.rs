@@ -1,21 +1,16 @@
 use super::tests::new_test_edge;
-use chio_core::capability::{
-    scope::{ChioScope, Operation, ToolGrant},
-    token::CapabilityTokenBody,
-};
 use chio_core::crypto::Keypair;
 use chio_kernel::{
     ChioKernel, InMemoryExecutionNonceStore, KernelConfig, KernelError, NestedFlowBridge,
-    ToolServerConnection, DEFAULT_CHECKPOINT_BATCH_SIZE, DEFAULT_MAX_STREAM_DURATION_SECS,
-    DEFAULT_MAX_STREAM_TOTAL_BYTES,
+    ToolServerConnection,
 };
 use chio_manifest::{ToolDefinition, ToolManifest};
 use chio_test_support::prelude::*;
 use serde_json::{json, Value};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::tests::{
-    capability_for_tool as shared_capability_for_tool, test_kernel_config as shared_kernel_config,
+    capability_for_tool as shared_capability_for_tool, capability_signer,
+    kernel_config_with_policy, test_kernel_config as shared_kernel_config,
     test_manifest as shared_manifest, threshold_artifacts,
 };
 use super::*;
@@ -43,25 +38,7 @@ impl ToolServerConnection for MockToolServer {
 }
 
 fn test_kernel_config() -> KernelConfig {
-    let keypair = Keypair::generate();
-    KernelConfig {
-        ca_public_keys: vec![keypair.public_key()],
-        keypair,
-        max_delegation_depth: 8,
-        policy_hash: "policy-acp-nonce-preflight-test".to_string(),
-        allow_sampling: false,
-        allow_sampling_tool_use: false,
-        allow_elicitation: false,
-        max_stream_duration_secs: DEFAULT_MAX_STREAM_DURATION_SECS,
-        max_stream_total_bytes: DEFAULT_MAX_STREAM_TOTAL_BYTES,
-        require_web3_evidence: false,
-        allow_ephemeral_receipt_log: true,
-        allow_ephemeral_revocation_store: true,
-        checkpoint_batch_size: DEFAULT_CHECKPOINT_BATCH_SIZE,
-        retention_config: None,
-        memory_budget: chio_kernel::MemoryBudgetConfig::defaults(),
-        deadlines: chio_kernel::HotPathDeadlineConfig::default(),
-    }
+    kernel_config_with_policy("policy-acp-nonce-preflight-test")
 }
 
 fn test_manifest() -> ToolManifest {
@@ -88,56 +65,27 @@ fn test_manifest() -> ToolManifest {
         }],
         server_tools: Vec::new(),
         required_permissions: None,
-        public_key: Keypair::from_seed(&[1; 32]).public_key().to_hex(),
+        signer: Keypair::from_seed(&[1; 32]).public_key().id(),
     }
 }
 
 fn capability_for_tool(
-    issuer: &Keypair,
+    issuer: &chio_core::RoleSigner,
     subject: &Keypair,
 ) -> chio_core::capability::token::CapabilityToken {
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .test_expect("system time should be after unix epoch")
-        .as_secs();
-    chio_core::capability::token::CapabilityToken::sign(
-        CapabilityTokenBody {
-            id: "cap-test-srv-read_file".to_string(),
-            issuer: issuer.public_key(),
-            subject: subject.public_key(),
-            scope: ChioScope {
-                grants: vec![ToolGrant {
-                    server_id: "test-srv".to_string(),
-                    tool_name: "read_file".to_string(),
-                    operations: vec![Operation::Invoke],
-                    constraints: vec![],
-                    max_invocations: None,
-                    max_cost_per_invocation: None,
-                    max_total_cost: None,
-                    dpop_required: None,
-                }],
-                resource_grants: vec![],
-                prompt_grants: vec![],
-            },
-            issued_at: now.saturating_sub(30),
-            expires_at: now + 300,
-            delegation_chain: vec![],
-            aggregate_invocation_budget: None,
-        },
-        issuer,
-    )
-    .test_expect("capability should sign")
+    shared_capability_for_tool(issuer, subject, "test-srv", "read_file")
 }
 
 #[test]
 fn generated_request_id_rejects_threshold_approvals() {
     let issuer = Keypair::generate();
     let subject = Keypair::generate();
-    let capability = shared_capability_for_tool(&issuer, &subject, "srv", "run");
+    let capability =
+        shared_capability_for_tool(&capability_signer(&issuer), &subject, "srv", "run");
     let (approvals, proposal) = threshold_artifacts(&subject, "acp-auth-set");
     let execution = AcpKernelExecutionContext {
         capability,
-        agent_id: subject.public_key().to_hex(),
+        agent_id: subject.public_key().id().to_hex(),
         dpop_proof: None,
         execution_nonce: None,
         governed_intent: None,
@@ -155,7 +103,7 @@ fn generated_request_id_rejects_threshold_approvals() {
         vec![shared_manifest()],
     )
     .test_expect("ACP edge should construct");
-    let kernel = ChioKernel::new(shared_kernel_config());
+    let kernel = ChioKernel::new(shared_kernel_config()).test_unwrap();
 
     let error = edge
         .invoke("run", serde_json::json!({}), &kernel, &execution)
@@ -171,8 +119,9 @@ fn generated_request_id_rejects_threshold_approvals() {
 fn strict_nonce_retries_require_and_accept_stable_request_ids() {
     let edge = new_test_edge(AcpEdgeConfig::default(), vec![test_manifest()]).test_unwrap();
     let config = test_kernel_config();
-    let issuer = config.keypair.clone();
-    let mut kernel = ChioKernel::new(config);
+    let authorities = config.authorities.clone();
+    let issuer = authorities.capability();
+    let mut kernel = ChioKernel::new(config).test_unwrap();
     let nonce_config = chio_kernel::ExecutionNonceConfig {
         require_nonce: true,
         ..Default::default()
@@ -185,8 +134,8 @@ fn strict_nonce_retries_require_and_accept_stable_request_ids() {
 
     let subject = Keypair::generate();
     let execution = AcpKernelExecutionContext {
-        capability: capability_for_tool(&issuer, &subject),
-        agent_id: subject.public_key().to_hex(),
+        capability: capability_for_tool(issuer, &subject),
+        agent_id: subject.public_key().id().to_hex(),
         dpop_proof: None,
         execution_nonce: None,
         governed_intent: None,
