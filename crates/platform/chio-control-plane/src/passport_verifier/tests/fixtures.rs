@@ -13,7 +13,7 @@ const ISSUER_SEED: u8 = 71;
 
 /// Every reputation issuer seed the registry and service fixtures sign
 /// passports with.
-const FIXTURE_ISSUER_SEEDS: [u8; 4] = [4, 5, ISSUER_SEED, 94];
+pub(crate) const FIXTURE_ISSUER_SEEDS: [u8; 4] = [4, 5, ISSUER_SEED, 94];
 
 /// The Capability pins a fixture passport verifies under: one key per
 /// fixture issuer seed.

@@ -97,3 +97,23 @@ pub(crate) fn load_attestation_signer(
         public_key: attestation,
     })))
 }
+
+/// The one TrustServiceAttestation signer test fixtures sign discovery with.
+#[cfg(test)]
+pub(crate) mod test_fixture {
+    use super::{Arc, AuthorityRole, RoleSigner, TrustServiceAttestation};
+
+    /// A fixed TrustServiceAttestation key, disjoint from every test
+    /// Capability key.
+    pub(crate) fn attestation() -> Arc<TrustServiceAttestation> {
+        let keypair = chio_core::Keypair::from_seed(&[88; 32]);
+        let public_key = keypair.public_key();
+        Arc::new(TrustServiceAttestation {
+            signer: Arc::new(RoleSigner::new(
+                AuthorityRole::TrustServiceAttestation,
+                Arc::new(keypair),
+            )),
+            public_key,
+        })
+    }
+}

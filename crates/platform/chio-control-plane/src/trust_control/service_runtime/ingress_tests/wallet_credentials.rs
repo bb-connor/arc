@@ -18,6 +18,7 @@ mod wallet_ingress;
 
 struct WalletFixture {
     _directory: tempfile::TempDir,
+    _issuers: PinnedPassportIssuers,
     registry_path: std::path::PathBuf,
     seed_path: std::path::PathBuf,
     state: TrustServiceState,
@@ -92,8 +93,10 @@ impl WalletFixture {
         // A duplicate must be rejected before the normal metadata/signing path
         // can create this configured seed. Entitlement has no signing dependency.
         state.config.authority_seed_path = Some(seed_path.clone());
+        let issuers = pin_passport_fixture_issuers(&mut state)?;
         Ok(Self {
             _directory: directory,
+            _issuers: issuers,
             registry_path,
             seed_path,
             state,

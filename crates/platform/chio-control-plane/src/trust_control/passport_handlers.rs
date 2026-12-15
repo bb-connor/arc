@@ -572,7 +572,7 @@ pub(crate) async fn handle_upsert_verifier_policy(
     };
     let trusted = match state.passport_verifier_policy_keys() {
         Ok(trusted) => trusted,
-        Err(error) => return plain_http_error(StatusCode::CONFLICT, &error.to_string()),
+        Err(error) => return plain_http_error(StatusCode::SERVICE_UNAVAILABLE, &error.to_string()),
     };
     let lane = state.operator_registry_write_lane.clone();
     run_registry_transaction(&lane, move || {
@@ -653,7 +653,9 @@ pub(crate) async fn handle_create_passport_challenge(
         };
         let trusted = match state.passport_verifier_policy_keys() {
             Ok(trusted) => trusted,
-            Err(error) => return plain_http_error(StatusCode::CONFLICT, &error.to_string()),
+            Err(error) => {
+                return plain_http_error(StatusCode::SERVICE_UNAVAILABLE, &error.to_string())
+            }
         };
         let registry = match VerifierPolicyRegistry::load(registry_path) {
             Ok(registry) => registry,
@@ -782,19 +784,8 @@ fn verify_passport_challenge_payload(
         return Err(plain_http_error(StatusCode::CONFLICT, &error.to_string()));
     }
     let challenge = expected_challenge.unwrap_or(&payload.presentation.challenge);
-    let (resolved_policy, policy_source) = match resolve_verifier_policy_for_challenge(
-        state,
-        challenge,
-        now,
-    ) {
-        Ok(values) => values,
-        Err(error) => {
-            return Err(plain_http_error(
-                StatusCode::BAD_REQUEST,
-                &error.to_string(),
-            ));
-        }
-    };
+    let (resolved_policy, policy_source) =
+        resolve_verifier_policy_for_challenge(state, challenge, now)?;
     let Some(resolved_policy) = resolved_policy else {
         return Err(plain_http_error(
             StatusCode::BAD_REQUEST,
@@ -1609,19 +1600,8 @@ pub(crate) async fn execute_federated_issue(
         ));
     }
 
-    let (resolved_policy, policy_source) = match resolve_verifier_policy_for_challenge(
-        state,
-        &payload.expected_challenge,
-        now,
-    ) {
-        Ok(values) => values,
-        Err(error) => {
-            return Err(plain_http_error(
-                StatusCode::BAD_REQUEST,
-                &error.to_string(),
-            ))
-        }
-    };
+    let (resolved_policy, policy_source) =
+        resolve_verifier_policy_for_challenge(state, &payload.expected_challenge, now)?;
     let Some(resolved_policy) = resolved_policy else {
         return Err(plain_http_error(
             StatusCode::BAD_REQUEST,

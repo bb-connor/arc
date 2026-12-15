@@ -17,6 +17,7 @@ const HANG_GUARD: Duration = Duration::from_secs(15);
 
 struct Wallet {
     _directory: tempfile::TempDir,
+    _issuers: PinnedPassportIssuers,
     state: TrustServiceState,
     path: PathBuf,
     passport: AgentPassport,
@@ -83,6 +84,7 @@ impl Wallet {
             state.config.authority_seed_path = Some(seed);
         }
         state.config.passport_issuance_offers_file = Some(path.clone());
+        let issuers = pin_passport_fixture_issuers(&mut state)?;
         let now = state.finding_challenge_clock.unix_millis()?.as_secs();
         let passport = passport(now)?;
         let metadata = configured_passport_credential_issuer(&state.config)?;
@@ -120,6 +122,7 @@ impl Wallet {
         registry.save_for_issuance(&path)?;
         Ok(Self {
             _directory: directory,
+            _issuers: issuers,
             state,
             path,
             passport,

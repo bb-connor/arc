@@ -41,6 +41,7 @@ struct PublicAuthorityFixture {
     directory: tempfile::TempDir,
     state: TrustServiceState,
     request_id: String,
+    _issuers: PinnedPassportIssuers,
 }
 
 impl PublicAuthorityFixture {
@@ -74,11 +75,13 @@ impl PublicAuthorityFixture {
         state.config.passport_issuance_offers_file =
             Some(directory.path().join("issuance-offers.json"));
         configure(&mut state.config);
+        let issuers = pin_passport_fixture_issuers(&mut state)?;
         let request_id = register_oid4vp_request(&state.config, request_signer)?;
         Ok(Self {
             directory,
             state,
             request_id,
+            _issuers: issuers,
         })
     }
 
