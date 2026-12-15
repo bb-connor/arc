@@ -18,12 +18,14 @@ mod prepared;
 #[cfg(test)]
 mod schema_bounds_tests;
 
-pub(crate) const JOURNAL_VERSION: u32 = 1;
+pub(crate) const JOURNAL_VERSION: u32 = 2;
 
 pub(crate) struct Store {
     connection: Connection,
     clock: Arc<dyn Clock>,
     pub namespace: String,
+    /// The host's process identities for this run; never persisted.
+    signers: crate::signers::ProcessSigners,
 }
 
 impl Store {
@@ -72,6 +74,7 @@ impl Store {
             connection,
             clock,
             namespace,
+            signers: crate::signers::ProcessSigners::default(),
         })
     }
 
@@ -318,8 +321,7 @@ fn attach_child(
     validate(&parent.capability, capability)?;
     if let Some(existing) = read_process(tx, child_id)? {
         if existing.parent_id.as_deref() != Some(parent_id)
-            || digest(&existing.capability.signing_body())?
-                != digest(&capability.signing_body())?
+            || digest(&existing.capability.signing_body())? != digest(&capability.signing_body())?
         {
             return Err(ProcessError::Conflict);
         }

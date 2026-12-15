@@ -1,6 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use chio_core_types::crypto::{canonical_json_bytes, Keypair};
+use std::sync::Arc;
+
+use chio_core_types::crypto::{canonical_json_bytes, AuthorityRole, PublicKey, RoleSigner, Signer};
 use chio_kernel::ToolInvocationContext;
 
 use super::*;
@@ -10,48 +12,62 @@ impl Store {
     pub fn with_process_signer<T>(
         &self,
         id: &str,
-        sign: impl FnOnce(&CapabilityToken, &Keypair) -> T,
+        sign: impl FnOnce(&CapabilityToken, &RoleSigner) -> T,
     ) -> Result<T, ProcessError> {
         self.require_running(id)?;
         let process =
             read_process(&self.connection, id)?.ok_or_else(|| ProcessError::NotFound(id.into()))?;
-        let seed = zeroize::Zeroizing::new(self.connection.query_row(
-            "SELECT seed_hex FROM process_delegation_keys WHERE process_id=?1",
-            [id],
-            |row| row.get::<_, String>(0),
-        )?);
-        let signer = Keypair::from_seed_hex(&seed)?;
-        if signer.public_key().id() != process.capability.subject {
-            return Err(ProcessError::Conflict);
-        }
-        Ok(sign(&process.capability, &signer))
+        let signer = process_signer(&self.connection, &self.signers, &process)?;
+        Ok(sign(&process.capability, signer))
     }
 
-    pub fn provision_signers(&mut self, keys: &[(String, &Keypair)]) -> Result<(), ProcessError> {
+    /// Bind each named process to its Subject signer. The journal records
+    /// the key id only; the signer stays in this run's memory. An existing
+    /// binding cannot change.
+    pub fn provision_signers(
+        &mut self,
+        keys: &[(String, Arc<RoleSigner>)],
+    ) -> Result<(), ProcessError> {
+        for (_, signer) in keys {
+            self.signers.insert_process(Arc::clone(signer))?;
+        }
         let tx = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        for (id, key) in keys {
+        for (id, signer) in keys {
             let process =
                 read_process(&tx, id)?.ok_or_else(|| ProcessError::NotFound(id.clone()))?;
-            if key.public_key().id() != process.capability.subject {
+            let key_id = signer.public_key()?.id();
+            if key_id != process.capability.subject {
                 return Err(ProcessError::Conflict);
             }
             tx.execute(
                 "INSERT OR IGNORE INTO process_delegation_keys VALUES(?1,?2)",
-                params![id, key.seed_hex()],
+                params![id, key_id.to_hex()],
             )?;
-            let stored: String = tx.query_row(
-                "SELECT seed_hex FROM process_delegation_keys WHERE process_id=?1",
-                [id],
-                |r| r.get(0),
-            )?;
-            if stored != key.seed_hex() {
+            let stored: Option<String> = tx
+                .query_row(
+                    "SELECT key_id FROM process_delegation_keys WHERE process_id=?1",
+                    [id],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            if stored.as_deref() != Some(key_id.to_hex().as_str()) {
                 return Err(ProcessError::Conflict);
             }
         }
         tx.commit()?;
         Ok(())
+    }
+
+    /// Name the bounded pool of Subject signers a spawn template's dynamic
+    /// children consume, one identity per child for life.
+    pub fn add_spawn_pool(
+        &mut self,
+        template: &str,
+        signers: Vec<Arc<RoleSigner>>,
+    ) -> Result<(), ProcessError> {
+        self.signers.add_pool(template, signers)
     }
 
     pub fn caller(&self, context: &ToolInvocationContext) -> Result<ProcessSnapshot, ProcessError> {
@@ -63,8 +79,8 @@ impl Store {
         submission: ChildSubmission<'_>,
         issue: impl FnOnce(
             &CapabilityToken,
-            &Keypair,
-            &Keypair,
+            &RoleSigner,
+            &PublicKey,
         ) -> Result<CapabilityToken, ProcessError>,
     ) -> Result<ChildWork, ProcessError> {
         crate::validate_id(submission.template)?;
@@ -116,22 +132,42 @@ impl Store {
         if read_process(&tx, &id)?.is_some() {
             return Err(ProcessError::Conflict);
         }
-        let seed: String = tx.query_row(
-            "SELECT seed_hex FROM process_delegation_keys WHERE process_id=?1",
-            [&parent.id],
-            |r| r.get(0),
+        let signer = process_signer(&tx, &self.signers, &parent)?;
+        // Take the template's first identity no earlier child consumed. The
+        // durable record is written before signing; a consumed identity is
+        // never offered again, here or after a restart.
+        let mut unconsumed = None;
+        for key_id in self.signers.pool(submission.template) {
+            let used: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM process_spawn_pool_used WHERE key_id=?1)",
+                [key_id.to_hex()],
+                |r| r.get(0),
+            )?;
+            if !used {
+                unconsumed = Some(*key_id);
+                break;
+            }
+        }
+        let subject_id = unconsumed
+            .ok_or_else(|| ProcessError::PoolExhausted(submission.template.to_owned()))?;
+        tx.execute(
+            "INSERT INTO process_spawn_pool_used VALUES(?1,?2,?3)",
+            params![
+                subject_id.to_hex(),
+                submission.template,
+                submission.context.request_id()
+            ],
         )?;
-        let signer = Keypair::from_seed_hex(&seed)?;
-        if signer.public_key().id() != parent.capability.subject {
+        let subject = self.signers.signer(&id, &subject_id)?.public_key()?;
+        if subject.id() != subject_id {
             return Err(ProcessError::Conflict);
         }
-        let subject = Keypair::generate();
-        let capability = issue(&parent.capability, &signer, &subject)?;
+        let capability = issue(&parent.capability, signer, &subject)?;
         // The issuer signature resolves under Capability and every delegation
         // link verifies, before any row is written.
         chio_kernel_core::verify_capability(&capability, capability_keys, self.clock.as_ref())
             .map_err(|_| ProcessError::Invalid("dynamic child capability failed verification"))?;
-        if capability.subject != subject.public_key().id()
+        if capability.subject != subject_id
             || capability.budget_share_bps != Some(submission.budget_share_bps)
         {
             return Err(ProcessError::Conflict);
@@ -139,7 +175,7 @@ impl Store {
         attach_child(&tx, &parent.id, &id, &capability, crate::validate_child)?;
         tx.execute(
             "INSERT INTO process_delegation_keys VALUES(?1,?2)",
-            params![id, subject.seed_hex()],
+            params![id, subject_id.to_hex()],
         )?;
         tx.execute(
             "INSERT INTO process_child_work VALUES(?1,?2,?3,?4,?5,?6,?7)",
@@ -259,6 +295,35 @@ impl Store {
         tx.commit()?;
         Ok(parent.id)
     }
+}
+
+/// The installed Subject signer for a process whose journal binding names
+/// the same key id as its capability subject.
+pub(super) fn process_signer<'s>(
+    db: &Connection,
+    signers: &'s crate::signers::ProcessSigners,
+    process: &ProcessSnapshot,
+) -> Result<&'s RoleSigner, ProcessError> {
+    let stored: Option<String> = db
+        .query_row(
+            "SELECT key_id FROM process_delegation_keys WHERE process_id=?1",
+            [&process.id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let stored = stored.ok_or(ProcessError::Invalid(
+        "process has no provisioned delegation identity",
+    ))?;
+    if stored != process.capability.subject.to_hex() {
+        return Err(ProcessError::Conflict);
+    }
+    let signer = signers.signer(&process.id, &process.capability.subject)?;
+    if signer.role() != AuthorityRole::Subject
+        || signer.public_key()?.id() != process.capability.subject
+    {
+        return Err(ProcessError::Conflict);
+    }
+    Ok(signer)
 }
 
 fn caller(

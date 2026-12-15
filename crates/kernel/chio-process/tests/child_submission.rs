@@ -3,7 +3,9 @@ mod support;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use chio_core_types::capability::token::CapabilityToken;
-use chio_core_types::crypto::{AuthorityRole, DisjointRoleKeys, Keypair, RoleKeyResolver};
+use chio_core_types::crypto::{
+    AuthorityRole, DisjointRoleKeys, Keypair, PublicKey, RoleKeyResolver, RoleSigner, Signer,
+};
 use chio_kernel::{
     KernelError, NestedFlowBridge, ToolInvocationContext, ToolServerConnection, Verdict,
 };
@@ -13,6 +15,22 @@ use support::Result;
 
 #[path = "child_submission/caller_clock.rs"]
 mod caller_clock;
+
+/// Seeds of the "read" template's default spawn identity pool.
+const POOL: [u8; 8] = [100, 101, 102, 103, 104, 105, 106, 107];
+
+/// Install the root's Subject signer and the "read" template's spawn pool,
+/// as a host does from its operator seed files when it opens the registry.
+fn provision(registry: &ProcessRegistry, pool: &[u8]) -> Result {
+    registry.provision_signers(&[("root".to_owned(), support::parent_signer())])?;
+    registry.add_spawn_pool(
+        "read",
+        pool.iter()
+            .map(|seed| support::subject_signer(*seed))
+            .collect(),
+    )?;
+    Ok(())
+}
 
 struct Probe(Arc<Mutex<Vec<ToolInvocationContext>>>);
 
@@ -83,10 +101,11 @@ async fn child_key_work_and_call_binding_commit_together_and_cannot_be_rebound()
     let runtime = ProcessRuntime::open(directory.path().join("process.db"), kernel.clone())?;
     support::root(&runtime, &kernel, 20)?;
     let registry = runtime.registry();
-    registry.provision_signers(&[("root".to_owned(), &support::parent_key())])?;
-    assert!(registry
-        .provision_signers(&[("root".to_owned(), &Keypair::generate())])
-        .is_err());
+    provision(&registry, &POOL)?;
+    assert!(matches!(
+        registry.provision_signers(&[("root".to_owned(), support::subject_signer(7))]),
+        Err(ProcessError::Conflict)
+    ));
     for key in ["first", "rollback", "third"] {
         let request = runtime.tool_request(
             "root",
@@ -179,8 +198,8 @@ fn submit_with(
     keys: Option<&dyn RoleKeyResolver>,
     issue: impl FnOnce(
         &CapabilityToken,
-        &Keypair,
-        &Keypair,
+        &RoleSigner,
+        &PublicKey,
     ) -> std::result::Result<CapabilityToken, ProcessError>,
 ) -> std::result::Result<chio_process::ChildWork, ProcessError> {
     registry.submit_child(
@@ -204,7 +223,7 @@ async fn dynamic_children_verify_issuer_and_links_under_host_capability_keys() -
     let runtime = ProcessRuntime::open(directory.path().join("process.db"), kernel.clone())?;
     support::root(&runtime, &kernel, 20)?;
     let registry = runtime.registry();
-    registry.provision_signers(&[("root".to_owned(), &support::parent_key())])?;
+    provision(&registry, &POOL)?;
     let request = runtime.tool_request("root", "only", "tools", "append", Value::Null)?;
     assert_eq!(
         runtime.invoke("root", "only", &request).await?.verdict,
@@ -216,7 +235,7 @@ async fn dynamic_children_verify_issuer_and_links_under_host_capability_keys() -
         .first()
         .cloned()
         .ok_or("missing context")?;
-    let valid = |parent: &CapabilityToken, signer: &Keypair, subject: &Keypair| {
+    let valid = |parent: &CapabilityToken, signer: &RoleSigner, subject: &PublicKey| {
         support::child(parent, signer, "valid", subject, support::scope(&["read"]))
             .map_err(|_| ProcessError::Invalid("test issuance failed"))
     };
@@ -257,8 +276,13 @@ async fn dynamic_children_verify_issuer_and_links_under_host_capability_keys() -
             let fault = |_| ProcessError::Invalid("test issuance failed");
             let mut chain =
                 support::delegation_chain(parent, signer, subject, &scope).map_err(fault)?;
-            let other = support::delegation_chain(parent, signer, &Keypair::generate(), &scope)
-                .map_err(fault)?;
+            let other = support::delegation_chain(
+                parent,
+                signer,
+                &Keypair::generate().public_key(),
+                &scope,
+            )
+            .map_err(fault)?;
             let (Some(link), Some(foreign)) = (chain.last_mut(), other.last()) else {
                 return Err(ProcessError::Invalid("test chain is empty"));
             };
@@ -294,7 +318,7 @@ async fn settled_joins_preserve_ownership_and_atomically_replace_the_persistent_
     let runtime = ProcessRuntime::open(&path, kernel.clone())?;
     support::root(&runtime, &kernel, 20)?;
     let registry = runtime.registry();
-    registry.provision_signers(&[("root".to_owned(), &support::parent_key())])?;
+    provision(&registry, &POOL)?;
     for key in ["first", "second"] {
         let request = runtime.tool_request("root", key, "tools", "append", Value::Null)?;
         assert_eq!(
@@ -456,9 +480,7 @@ async fn independent_registries_serialize_duplicate_submission_and_cancellation(
     let kernel = support::kernel(directory.path(), Box::new(Probe(contexts.clone())))?;
     let runtime = ProcessRuntime::open(directory.path().join("process.db"), kernel.clone())?;
     support::root(&runtime, &kernel, 5)?;
-    runtime
-        .registry()
-        .provision_signers(&[("root".to_owned(), &support::parent_key())])?;
+    provision(&runtime.registry(), &POOL)?;
     for key in ["duplicate", "cancel-race"] {
         let request = runtime.tool_request("root", key, "tools", "append", Value::Null)?;
         assert_eq!(
@@ -471,6 +493,7 @@ async fn independent_registries_serialize_duplicate_submission_and_cancellation(
     let mut submissions = Vec::new();
     for _ in 0..2 {
         let registry = ProcessRegistry::open(directory.path().join("process.db"), &kernel)?;
+        provision(&registry, &POOL)?;
         let context = contexts[0].clone();
         let barrier = barrier.clone();
         submissions.push(std::thread::spawn(move || {
@@ -489,6 +512,7 @@ async fn independent_registries_serialize_duplicate_submission_and_cancellation(
     }
     assert_eq!(runtime.registry().child_work()?.len(), 1);
     let registry = ProcessRegistry::open(directory.path().join("process.db"), &kernel)?;
+    provision(&registry, &POOL)?;
     let context = contexts[1].clone();
     let other_barrier = barrier.clone();
     let submission = std::thread::spawn(move || {
@@ -581,9 +605,7 @@ async fn subprocess_child_worker() -> Result {
     let runtime = ProcessRuntime::open(directory.join("process.db"), kernel.clone())?;
     if crash {
         support::root(&runtime, &kernel, 1)?;
-        runtime
-            .registry()
-            .provision_signers(&[("root".to_owned(), &support::parent_key())])?;
+        provision(&runtime.registry(), &POOL)?;
     }
     holder
         .set(runtime.registry())
@@ -597,9 +619,242 @@ async fn subprocess_child_worker() -> Result {
         response.reason.as_deref(),
         Some("dispatch outcome is unknown after recovery")
     );
-    assert!(response.receipt.verify_signature(&support::receipt_key().public_key())?);
+    assert!(response
+        .receipt
+        .verify_signature(&support::receipt_key().public_key())?);
     assert_eq!(runtime.registry().child_work()?.len(), 1);
     assert_eq!(runtime.process("root")?.tree_calls, 1);
     assert_eq!(runtime.process("dyn_1")?.parent_id.as_deref(), Some("root"));
+    Ok(())
+}
+
+/// Admit one tool call per key and return the kernel contexts in order.
+async fn admitted(
+    runtime: &ProcessRuntime,
+    contexts: &Arc<Mutex<Vec<ToolInvocationContext>>>,
+    keys: &[&str],
+) -> Result<Vec<ToolInvocationContext>> {
+    for key in keys {
+        let request = runtime.tool_request("root", key, "tools", "append", Value::Null)?;
+        assert_eq!(
+            runtime.invoke("root", key, &request).await?.verdict,
+            Verdict::Allow
+        );
+    }
+    Ok(contexts.lock().map_err(|_| "poisoned")?.clone())
+}
+
+fn subject_id(seed: u8) -> Result<String> {
+    Ok(support::subject_signer(seed).public_key()?.id().to_hex())
+}
+
+#[tokio::test]
+async fn a_process_without_an_installed_signer_refuses_by_name() -> Result {
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join("process.db");
+    let contexts = Arc::new(Mutex::new(Vec::new()));
+    let kernel = support::kernel(directory.path(), Box::new(Probe(contexts.clone())))?;
+    let runtime = ProcessRuntime::open(&path, kernel.clone())?;
+    support::root(&runtime, &kernel, 20)?;
+    provision(&runtime.registry(), &POOL)?;
+    let captured = admitted(&runtime, &contexts, &["first"]).await?;
+
+    // The journal binds root's key id, but this host installed no seed file.
+    let bare = ProcessRegistry::open(&path, &kernel)?;
+    let refused = bare.with_process_signer("root", |_, _| ());
+    assert!(matches!(&refused, Err(ProcessError::SignerMissing(id)) if id == "root"));
+    assert!(refused
+        .err()
+        .ok_or("signer was not refused")?
+        .to_string()
+        .starts_with("PROCESS_SIGNER_MISSING:"));
+    assert!(matches!(
+        submit(&bare, &captured[0], &Value::Null),
+        Err(ProcessError::SignerMissing(id)) if id == "root"
+    ));
+    assert!(matches!(
+        bare.prepare_invocation("root", "op", &"a".repeat(64), |_, _| Ok(Value::Null)),
+        Err(ProcessError::SignerMissing(id)) if id == "root"
+    ));
+    assert!(bare.child_work()?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_process_journal_stores_key_ids_and_no_secret_material() -> Result {
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join("process.db");
+    let contexts = Arc::new(Mutex::new(Vec::new()));
+    let kernel = support::kernel(directory.path(), Box::new(Probe(contexts.clone())))?;
+    let runtime = ProcessRuntime::open(&path, kernel.clone())?;
+    support::root(&runtime, &kernel, 20)?;
+    let registry = runtime.registry();
+    provision(&registry, &POOL)?;
+    let captured = admitted(&runtime, &contexts, &["a", "b"]).await?;
+    submit(&registry, &captured[0], &Value::Null)?;
+    submit(&registry, &captured[1], &Value::Null)?;
+
+    let db = rusqlite::Connection::open(&path)?;
+    let columns = |table: &str| -> Result<Vec<String>> {
+        let mut statement = db.prepare("SELECT name FROM pragma_table_info(?1) ORDER BY cid")?;
+        let names = statement
+            .query_map([table], |r| r.get(0))?
+            .collect::<rusqlite::Result<Vec<String>>>()?;
+        Ok(names)
+    };
+    assert_eq!(
+        columns("process_delegation_keys")?,
+        ["process_id", "key_id"]
+    );
+    assert_eq!(
+        columns("process_spawn_pool_used")?,
+        ["key_id", "template", "request_id"]
+    );
+    let mut statement =
+        db.prepare("SELECT process_id, key_id FROM process_delegation_keys ORDER BY process_id")?;
+    let bound = statement
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<Vec<(String, String)>>>()?;
+    assert_eq!(
+        bound,
+        [
+            ("dyn_1".to_owned(), subject_id(POOL[0])?),
+            ("dyn_2".to_owned(), subject_id(POOL[1])?),
+            (
+                "root".to_owned(),
+                support::parent_key().public_key().id().to_hex()
+            ),
+        ]
+    );
+
+    // No stored value in any table holds a provisioned seed, raw or encoded.
+    let mut secrets = Vec::new();
+    for seed in std::iter::once(32u8).chain(POOL) {
+        let key = Keypair::from_seed(&[seed; 32]);
+        secrets.push(vec![seed; 32]);
+        secrets.push(key.seed_hex().into_bytes());
+        secrets.push(key.seed_hex().to_uppercase().into_bytes());
+    }
+    let mut tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'")?;
+    let tables = tables
+        .query_map([], |r| r.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    assert!(tables.contains(&"process_delegation_keys".to_owned()));
+    let mut scanned = 0usize;
+    for table in tables {
+        let mut rows = db.prepare(&format!("SELECT * FROM \"{table}\""))?;
+        let width = rows.column_count();
+        let mut cursor = rows.query([])?;
+        while let Some(row) = cursor.next()? {
+            for index in 0..width {
+                let bytes = match row.get_ref(index)? {
+                    rusqlite::types::ValueRef::Text(bytes)
+                    | rusqlite::types::ValueRef::Blob(bytes) => bytes,
+                    _ => continue,
+                };
+                scanned += 1;
+                for secret in &secrets {
+                    assert!(
+                        !bytes.windows(secret.len()).any(|window| window == secret),
+                        "table {table} column {index} holds seed material"
+                    );
+                }
+            }
+        }
+    }
+    assert!(scanned > 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_exhausted_spawn_pool_refuses_by_name_and_never_recycles() -> Result {
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join("process.db");
+    let contexts = Arc::new(Mutex::new(Vec::new()));
+    let kernel = support::kernel(directory.path(), Box::new(Probe(contexts.clone())))?;
+    let runtime = ProcessRuntime::open(&path, kernel.clone())?;
+    support::root(&runtime, &kernel, 20)?;
+    let registry = runtime.registry();
+    provision(&registry, &POOL[..1])?;
+    let captured = admitted(&runtime, &contexts, &["a", "b"]).await?;
+    assert_eq!(
+        submit(&registry, &captured[0], &Value::Null)?.process,
+        "dyn_1"
+    );
+
+    let exhausted = submit(&registry, &captured[1], &Value::Null);
+    assert!(matches!(&exhausted, Err(ProcessError::PoolExhausted(t)) if t == "read"));
+    assert!(exhausted
+        .err()
+        .ok_or("pool was not exhausted")?
+        .to_string()
+        .starts_with("SPAWN_IDENTITY_POOL_EXHAUSTED:"));
+    assert_eq!(registry.child_work()?.len(), 1);
+    // A retry of the admitted request returns its child and consumes nothing.
+    assert_eq!(
+        submit(&registry, &captured[0], &Value::Null)?.process,
+        "dyn_1"
+    );
+    // A template with no pool is exhausted from the start.
+    assert!(matches!(
+        registry.submit_child(
+            ChildSubmission {
+                context: &captured[1],
+                template: "unpooled",
+                input: &Value::Null,
+                budget_share_bps: 1000,
+                max_submissions: 128,
+                capability_keys: Some(&support::capability_keys()?),
+            },
+            |_, _, _| Err(ProcessError::Invalid("issuance must not run")),
+        ),
+        Err(ProcessError::PoolExhausted(t)) if t == "unpooled"
+    ));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_restarted_host_cannot_reissue_a_consumed_identity() -> Result {
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join("process.db");
+    let contexts = Arc::new(Mutex::new(Vec::new()));
+    let kernel = support::kernel(directory.path(), Box::new(Probe(contexts.clone())))?;
+    let runtime = ProcessRuntime::open(&path, kernel.clone())?;
+    support::root(&runtime, &kernel, 20)?;
+    let pool = &POOL[..2];
+    let first_host = runtime.registry();
+    provision(&first_host, pool)?;
+    let captured = admitted(&runtime, &contexts, &["a", "b", "c"]).await?;
+    let subject =
+        |id: &str| -> Result<String> { Ok(runtime.process(id)?.capability.subject.to_hex()) };
+    let first = submit(&first_host, &captured[0], &Value::Null)?.process;
+    assert_eq!(subject(&first)?, subject_id(pool[0])?);
+
+    // A restarted host installs the same seed files and skips the consumed one.
+    let restarted = ProcessRegistry::open(&path, &kernel)?;
+    provision(&restarted, pool)?;
+    let second = submit(&restarted, &captured[1], &Value::Null)?.process;
+    assert_eq!(subject(&second)?, subject_id(pool[1])?);
+
+    // A host offering only the consumed file cannot reissue it.
+    let narrowed = ProcessRegistry::open(&path, &kernel)?;
+    provision(&narrowed, &pool[..1])?;
+    assert!(matches!(
+        submit(&narrowed, &captured[2], &Value::Null),
+        Err(ProcessError::PoolExhausted(t)) if t == "read"
+    ));
+    assert!(matches!(
+        submit(&restarted, &captured[2], &Value::Null),
+        Err(ProcessError::PoolExhausted(t)) if t == "read"
+    ));
+    let db = rusqlite::Connection::open(&path)?;
+    let mut statement = db.prepare("SELECT key_id FROM process_spawn_pool_used ORDER BY key_id")?;
+    let mut used = statement
+        .query_map([], |r| r.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut expected = vec![subject_id(pool[0])?, subject_id(pool[1])?];
+    used.sort();
+    expected.sort();
+    assert_eq!(used, expected);
     Ok(())
 }

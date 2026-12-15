@@ -255,7 +255,9 @@ async fn committed_renewal_with_unknown_kernel_outcome_is_not_redispatched() -> 
     let runtime = ProcessRuntime::open(directory.path().join("process.db"), kernel)?;
     let replay = Box::pin(invoke(&runtime, "root", "renew", "renew_jobs", renewal)).await?;
     assert_eq!(replay.verdict, Verdict::Deny);
-    assert!(replay.receipt.verify_signature(&support::receipt_key().public_key())?);
+    assert!(replay
+        .receipt
+        .verify_signature(&support::receipt_key().public_key())?);
     assert_eq!(
         serde_json::to_value(&replay.receipt)?["metadata"]["admission_operation"]
             ["projected_state"],
@@ -314,7 +316,8 @@ fn kernel(path: &Path) -> Result<Arc<ChioKernel>> {
     chio_manifest::validate_manifest(&server.manifest())?;
     let names = server.tool_names();
     let names: Vec<_> = names.iter().map(String::as_str).collect();
-    kernel.set_capability_trust_root(support::issuer().public_key(), scope_hash(&scope(&names))?)?;
+    kernel
+        .set_capability_trust_root(support::issuer().public_key(), scope_hash(&scope(&names))?)?;
     kernel.register_tool_server(Box::new(server));
     Ok(Arc::new(kernel))
 }
@@ -336,7 +339,8 @@ fn attesting_kernel_with(path: &Path, channels: Vec<MailboxConfig>) -> Result<Ar
     .attest_senders(registry);
     let names = server.tool_names();
     let names: Vec<_> = names.iter().map(String::as_str).collect();
-    kernel.set_capability_trust_root(support::issuer().public_key(), scope_hash(&scope(&names))?)?;
+    kernel
+        .set_capability_trust_root(support::issuer().public_key(), scope_hash(&scope(&names))?)?;
     kernel.register_tool_server(Box::new(server));
     Ok(Arc::new(kernel))
 }
@@ -369,9 +373,9 @@ fn processes(path: &Path, kernel: Arc<ChioKernel>) -> Result<ProcessRuntime> {
     ] {
         let cap = support::child(
             &parent,
-            &support::parent_key(),
+            &support::parent_signer(),
             id,
-            &Keypair::generate(),
+            &Keypair::generate().public_key(),
             scope(&names),
         )?;
         runtime.spawn("root", id, &cap)?;
@@ -425,9 +429,9 @@ async fn renewal_requires_its_grant_and_replays_the_original_deadline_after_rest
         ] {
             let cap = support::child(
                 &parent,
-                &support::parent_key(),
+                &support::parent_signer(),
                 id,
-                &Keypair::generate(),
+                &Keypair::generate().public_key(),
                 scope(grants),
             )?;
             runtime.spawn("root", id, &cap)?;
@@ -460,7 +464,9 @@ async fn renewal_requires_its_grant_and_replays_the_original_deadline_after_rest
             ))
             .await?;
             assert_eq!(refused.verdict, Verdict::Deny);
-            assert!(refused.receipt.verify_signature(&support::receipt_key().public_key())?);
+            assert!(refused
+                .receipt
+                .verify_signature(&support::receipt_key().public_key())?);
         }
         let renewed = Box::pin(invoke(
             &runtime,
@@ -536,7 +542,9 @@ fn assert_refused(response: &ToolCallResponse, refusal: ToolRefusal) {
 
 fn value(response: &ToolCallResponse) -> Result<Value> {
     assert_eq!(response.verdict, Verdict::Allow, "{:?}", response.reason);
-    assert!(response.receipt.verify_signature(&support::receipt_key().public_key())?);
+    assert!(response
+        .receipt
+        .verify_signature(&support::receipt_key().public_key())?);
     match response.output.clone() {
         Some(ToolCallOutput::Value(value)) => Ok(value),
         _ => Err("missing mailbox value".into()),

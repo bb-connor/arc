@@ -211,7 +211,9 @@ async fn call(
 
 fn allowed(response: &ToolCallResponse) -> Result<Value> {
     assert_eq!(response.verdict, Verdict::Allow, "{:?}", response.reason);
-    assert!(response.receipt.verify_signature(&support::receipt_key().public_key())?);
+    assert!(response
+        .receipt
+        .verify_signature(&support::receipt_key().public_key())?);
     match &response.output {
         Some(ToolCallOutput::Value(value)) => Ok(value.clone()),
         _ => Err("missing tool value".into()),
@@ -228,9 +230,9 @@ async fn mailbox_claims_do_not_fence_independent_resource_mutations() -> Result 
     for id in ["old", "replacement"] {
         let cap = support::child(
             &root,
-            &support::parent_key(),
+            &support::parent_signer(),
             id,
-            &Keypair::generate(),
+            &Keypair::generate().public_key(),
             combined_scope(),
         )?;
         runtime.spawn("root", id, &cap)?;
@@ -285,7 +287,9 @@ async fn mailbox_claims_do_not_fence_independent_resource_mutations() -> Result 
     )
     .await?;
     assert_eq!(superseded.verdict, Verdict::Deny);
-    assert!(superseded.receipt.verify_signature(&support::receipt_key().public_key())?);
+    assert!(superseded
+        .receipt
+        .verify_signature(&support::receipt_key().public_key())?);
 
     let update = json!({"expected_version": 0, "value": "replacement result"});
     let committed = call(

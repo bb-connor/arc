@@ -3,7 +3,9 @@ mod support;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
-use chio_core_types::crypto::{sign_wrapped_for_identity, AuthorityRole, Keypair, RoleSigner};
+use chio_core_types::crypto::{
+    sign_wrapped_for_identity, AuthorityRole, Keypair, RoleSigner, Signer,
+};
 use chio_kernel::{
     ChioKernel, KernelError, NestedFlowBridge, ToolCallOutput, ToolServerConnection, Verdict,
 };
@@ -96,17 +98,19 @@ fn host_retains_process_signer_and_selects_exact_supplemental_route() -> Result 
     assert_eq!(capability.subject, subject.id());
     runtime
         .registry()
-        .provision_signers(&[("root".into(), &parent_key())])?;
+        .provision_signers(&[("root".into(), support::parent_signer())])?;
     let signed = runtime
         .registry()
         .with_process_signer("root", |parent, signer| {
             assert_eq!(parent.id, capability.id);
-            signer.sign_wrapped(
+            chio_core_types::crypto::sign_wrapped_bytes(
+                signer,
                 chio_core_types::CHIO_DECLASSIFICATION_GRANT_SCHEMA,
                 &chio_core_types::canonical::CanonicalBytes::from_serializable(
                     &json!({"request": "original"}),
                 )?,
             )
+            .map(|outcome| outcome.signature)
         })??;
     chio_core_types::crypto::verify_wrapped(
         &subject,
@@ -162,9 +166,10 @@ fn incompatible_journal_versions_cannot_gain_preparation_authority() -> Result {
     assert_eq!(
         database.query_row("SELECT version FROM process_runtime", [], |row| row
             .get::<_, u32>(0))?,
-        1
+        2
     );
-    database.execute("UPDATE process_runtime SET version = 2", [])?;
+    // A version 1 journal held private process seeds; it is refused.
+    database.execute("UPDATE process_runtime SET version = 1", [])?;
     drop(database);
     assert!(matches!(
         ProcessRuntime::open(&path, kernel),
@@ -190,12 +195,12 @@ fn prepared_invocations_survive_reopen_without_reissuing_and_share_storage_limit
     runtime.create_root("root", &capability, limits)?;
     runtime
         .registry()
-        .provision_signers(&[("root".into(), &parent_key())])?;
+        .provision_signers(&[("root".into(), support::parent_signer())])?;
     let registry = runtime.registry();
     let binding = "a".repeat(64);
     let original =
         registry.prepare_invocation("root", "prepared", &binding, |parent, signer| {
-            assert_eq!(parent.subject, signer.public_key().id());
+            assert_eq!(parent.subject, signer.public_key()?.id());
             Ok(json!({"original_nonce":"once", "expiry":123}))
         })?;
     let before = runtime.storage("root")?;
@@ -738,8 +743,7 @@ fn a_resigned_body_is_idempotent_and_a_different_body_conflicts() -> Result {
     let issuer = RoleSigner::new(AuthorityRole::Capability, Arc::new(support::issuer()));
     let cap =
         kernel.issue_capability(&parent_key().public_key(), scope(&["append", "read"]), 300)?;
-    let resigned =
-        chio_core_types::capability::token::CapabilityToken::sign(cap.body(), &issuer)?;
+    let resigned = chio_core_types::capability::token::CapabilityToken::sign(cap.body(), &issuer)?;
     assert_ne!(resigned.signature, cap.signature);
     runtime.create_root("root", &cap, support::limits(20))?;
     runtime.create_root("root", &resigned, support::limits(20))?;
@@ -752,9 +756,17 @@ fn a_resigned_body_is_idempotent_and_a_different_body_conflicts() -> Result {
 
     let key = Keypair::generate();
     let narrow = scope(&["read"]);
-    let chain = support::delegation_chain(&cap, &parent_key(), &key, &narrow)?;
+    let parent_signer = support::parent_signer();
+    let chain = support::delegation_chain(&cap, &parent_signer, &key.public_key(), &narrow)?;
     let issue = |chain| {
-        support::signed_child(&cap, &parent_key(), "child", &key, narrow.clone(), chain)
+        support::signed_child(
+            &cap,
+            &parent_signer,
+            "child",
+            &key.public_key(),
+            narrow.clone(),
+            chain,
+        )
     };
     let first = issue(chain.clone())?;
     let again = issue(chain)?;

@@ -15,7 +15,7 @@ use chio_core_types::capability::token::{
     CapabilityToken, CapabilityTokenAttenuationBody, CapabilityTokenBody,
 };
 use chio_core_types::crypto::{
-    sha256_hex, AuthorityRole, DisjointRoleKeys, KeySet, Keypair, RoleSigner,
+    sha256_hex, AuthorityRole, DisjointRoleKeys, KeySet, Keypair, PublicKey, RoleSigner, Signer,
 };
 use chio_core_types::ScopeAttenuation;
 use chio_kernel::admission_operation::{
@@ -41,6 +41,20 @@ pub fn issuer() -> Keypair {
 pub fn parent_key() -> Keypair {
     Keypair::from_seed(&[32; 32])
 }
+/// The root process's Subject signer, as an operator seed file provides it.
+pub fn parent_signer() -> Arc<RoleSigner> {
+    Arc::new(RoleSigner::new(
+        AuthorityRole::Subject,
+        Arc::new(parent_key()),
+    ))
+}
+/// A fresh Subject signer standing in for one operator-provisioned file.
+pub fn subject_signer(seed: u8) -> Arc<RoleSigner> {
+    Arc::new(RoleSigner::new(
+        AuthorityRole::Subject,
+        Arc::new(Keypair::from_seed(&[seed; 32])),
+    ))
+}
 pub fn receipt_key() -> Keypair {
     Keypair::from_seed(&[83; 32])
 }
@@ -61,8 +75,7 @@ pub fn checkpoint_signer() -> RoleSigner {
 /// Retained tool originals for one kernel directory. A reopened kernel in
 /// the same test process resolves the originals its predecessor retained.
 pub fn retained_origins(path: &Path) -> Result<Arc<RetainedTestOrigins>> {
-    static ORIGINS: OnceLock<Mutex<BTreeMap<PathBuf, Arc<RetainedTestOrigins>>>> =
-        OnceLock::new();
+    static ORIGINS: OnceLock<Mutex<BTreeMap<PathBuf, Arc<RetainedTestOrigins>>>> = OnceLock::new();
     let mut origins = ORIGINS
         .get_or_init(Default::default)
         .lock()
@@ -383,9 +396,9 @@ pub fn limits(max_calls: u32) -> ProcessLimits {
 
 pub fn child(
     parent: &CapabilityToken,
-    parent_key: &Keypair,
+    parent_key: &RoleSigner,
     id: &str,
-    child_key: &Keypair,
+    child_key: &PublicKey,
     scope: ChioScope,
 ) -> Result<CapabilityToken> {
     let chain = delegation_chain(parent, parent_key, child_key, &scope)?;
@@ -396,8 +409,8 @@ pub fn child(
 /// `child_key`, anchored at the kernel's pinned root scope.
 pub fn delegation_chain(
     parent: &CapabilityToken,
-    parent_key: &Keypair,
-    child_key: &Keypair,
+    parent_key: &RoleSigner,
+    child_key: &PublicKey,
     scope: &ChioScope,
 ) -> Result<Vec<DelegationLink>> {
     // The root's own scope anchors a plain root; a delegated parent keeps
@@ -413,8 +426,8 @@ pub fn delegation_chain(
             trusted_scope_hash: &trusted_scope_hash,
         },
         scope,
-        &RoleSigner::new(AuthorityRole::Subject, Arc::new(parent_key.clone())),
-        &child_key.public_key(),
+        parent_key,
+        child_key,
         ScopeAttenuation {
             budget_share_bps: Some(parent.budget_share_bps.unwrap_or(10_000).min(1_000)),
             ..Default::default()
@@ -429,9 +442,9 @@ pub fn delegation_chain(
 /// `parent_key` is the parent Subject that signed the final hop.
 pub fn signed_child(
     parent: &CapabilityToken,
-    parent_key: &Keypair,
+    parent_key: &RoleSigner,
     id: &str,
-    child_key: &Keypair,
+    child_key: &PublicKey,
     scope: ChioScope,
     chain: Vec<DelegationLink>,
 ) -> Result<CapabilityToken> {
@@ -441,14 +454,14 @@ pub fn signed_child(
         .iter()
         .flat_map(|keys| keys.iter().map(|(id, key)| (*id, key.clone())))
         .collect();
-    let parent_public = parent_key.public_key();
+    let parent_public = parent_key.public_key()?;
     delegators.insert(parent_public.id(), parent_public);
     Ok(CapabilityToken::sign_attenuated_with_keys(
         CapabilityTokenAttenuationBody {
             body: CapabilityTokenBody {
                 id: id.to_owned(),
                 issuer: issuer().public_key().id(),
-                subject: child_key.public_key().id(),
+                subject: child_key.id(),
                 issued_at: parent.issued_at,
                 expires_at: parent.expires_at,
                 delegation_chain: chain,

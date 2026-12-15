@@ -53,7 +53,7 @@ async fn check(epoch: u64) -> Result {
         ));
         let attempted = AtomicBool::new(false);
         let keys = support::capability_keys()?;
-        registry.provision_signers(&[("root".into(), &support::parent_key())])?;
+        super::provision(registry, &super::POOL)?;
         let result = registry.submit_child(
             ChildSubmission {
                 context: &context,

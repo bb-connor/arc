@@ -28,6 +28,7 @@ pub mod mailboxes;
 mod registry;
 mod routes;
 mod security;
+mod signers;
 mod state_reader;
 mod store;
 mod types;
@@ -39,12 +40,14 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use chio_core_types::capability::attenuation::{scope_hash, validate_attenuation};
 use chio_core_types::capability::attenuation::DelegationLink;
+use chio_core_types::capability::attenuation::{scope_hash, validate_attenuation};
 use chio_core_types::capability::token::CapabilityToken;
 use chio_core_types::crypto::{canonical_json_bytes, sha256_hex};
 use chio_kernel::authority::Clock;
-use chio_kernel::{ChioKernel, KernelAuthoritySnapshot, ToolCallRequest, ToolCallResponse, Verdict};
+use chio_kernel::{
+    ChioKernel, KernelAuthoritySnapshot, ToolCallRequest, ToolCallResponse, Verdict,
+};
 use serde::Serialize;
 use serde_json::{json, Value};
 
