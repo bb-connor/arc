@@ -8,7 +8,8 @@ fn governed_denial_does_not_block_later_matching_grant() {
     let mut fallback = make_grant("srv-a", "read_file");
     fallback.max_invocations = Some(2);
     let agent = make_keypair();
-    let capability = make_capability(&kernel, &agent, make_scope(vec![governed, fallback]), 300);
+    let capability =
+        make_pinned_capability(&kernel, &agent, make_scope(vec![governed, fallback]), 300);
 
     let response = kernel
         .evaluate_tool_call_blocking(&make_request(

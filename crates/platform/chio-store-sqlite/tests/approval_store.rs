@@ -14,7 +14,7 @@ use chio_core::capability::governance::{
 use chio_core::crypto::{sha256_hex, AuthorityRole, Keypair, RoleSigner, Signer};
 use chio_kernel::approval::{
     ApprovalReservation, ApprovalReservationCommitOutcome as CommitOutcome,
-    ApprovalReservationCreateOutcome as ReserveOutcome, ApprovalReservationMember,
+    ApprovalReservationInsertOutcome as ReserveOutcome, ApprovalReservationMember,
     ApprovalSetReservationInput,
 };
 use chio_kernel::security_admission_operation::ReplayReservationState;
