@@ -352,7 +352,7 @@ pub(crate) fn cmd_trust_provider_risk_package_export(
         println!("schema:                 {}", report.body.schema);
         println!("generated_at:           {}", report.body.generated_at);
         println!("subject_key:            {}", report.body.subject_key);
-        println!("signer_key:             {}", report.signer_key.to_hex());
+        println!("signer:                 {}", report.signer.to_hex());
         println!(
             "facility_disposition:   {:?}",
             report.body.facility_report.disposition

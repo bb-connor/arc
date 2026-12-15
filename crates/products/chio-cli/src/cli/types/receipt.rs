@@ -95,6 +95,9 @@ pub(crate) enum ReceiptCommands {
     Health {
         #[command(flatten)]
         receipt_keys: crate::runtime_cli::receipt_trust::ReportReceiptKeys,
+        /// pk1 pin file of the Checkpoint keys stored checkpoints verify under.
+        #[arg(long = "trusted-checkpoint-keys-file", value_name = "PATH")]
+        trusted_checkpoint_keys_file: PathBuf,
     },
     /// Flush pending receipt writes to durable storage, bounded by a timeout.
     Flush {
@@ -207,12 +210,13 @@ pub(crate) enum ReceiptCheckpointCommands {
         #[arg(long, default_value_t = 1024, value_parser = clap::value_parser!(u64).range(1..))]
         max_batch: u64,
     },
-    /// Create the next receipt checkpoint, signed by the kernel keypair.
+    /// Create the next receipt checkpoint, signed by the kernel's Checkpoint key.
     Create {
         #[command(flatten)]
         receipt_keys: crate::runtime_cli::receipt_trust::ReportReceiptKeys,
-        /// Kernel checkpoint signing-seed file.
-        #[arg(long)]
+        /// Existing `checkpoint` role seed file of the kernel
+        /// (`chio key generate --role checkpoint`).
+        #[arg(long = "kernel-checkpoint-seed-file", value_name = "FILE")]
         kernel_seed_file: PathBuf,
         /// Maximum number of receipts to include in the checkpoint batch.
         #[arg(long, default_value_t = 1024, value_parser = clap::value_parser!(u64).range(1..))]

@@ -56,30 +56,21 @@ pub(crate) fn local_receipt_store(
         .map_err(CliError::from)
 }
 
-pub(crate) fn load_existing_kernel_checkpoint_keypair(
-    path: &Path,
-) -> Result<chio_core::Keypair, CliError> {
-    let seed_hex = std::fs::read_to_string(path).map_err(|error| {
-        if error.kind() == std::io::ErrorKind::NotFound {
-            CliError::cli_other_error(format!(
-                "receipt checkpoint create requires an existing kernel seed file: {}",
-                path.display()
-            ))
-        } else {
-            CliError::Io(error)
-        }
-    })?;
-    chio_core::Keypair::from_seed_hex(seed_hex.trim()).map_err(CliError::from)
-}
-
 pub(crate) fn cmd_receipt_health(
     report_trust: ReportReceiptTrust,
+    trusted_checkpoint_keys_file: &Path,
     backend: QueryBackend<'_>,
 ) -> Result<(), CliError> {
     let path = local_receipt_db_path(&backend, "receipt health")?;
+    let (_, checkpoint_keys) = crate::pinned_keys::pinned_role_keys_from_file(
+        trusted_checkpoint_keys_file,
+        "--trusted-checkpoint-keys-file",
+        chio_core::crypto::AuthorityRole::Checkpoint,
+    )?;
     let report = chio_store_sqlite::SqliteReceiptStore::receipt_store_health_read_only(
         path,
         report_trust.local()?,
+        &checkpoint_keys,
     )?;
     if backend.json_output {
         print_receipt_operator_json(CHIO_CLI_RECEIPT_HEALTH_SCHEMA, &report)?;
@@ -135,8 +126,14 @@ pub(crate) fn cmd_receipt_checkpoint_create(
     backend: QueryBackend<'_>,
 ) -> Result<(), CliError> {
     let store = local_receipt_store(report_trust, &backend, "receipt checkpoint create")?;
-    let keypair = load_existing_kernel_checkpoint_keypair(kernel_seed_file)?;
-    let report = store.create_next_receipt_checkpoint(max_batch, &keypair)?;
+    let signer = chio_control_plane::load_role_seed(
+        kernel_seed_file,
+        chio_control_plane::SeedBinding::Role(chio_core::crypto::AuthorityRole::Checkpoint),
+    )?
+    .role_signer(chio_core::crypto::AuthorityRole::Checkpoint)?;
+    let checkpoint_signer = chio_kernel_core::evidence_verify::CheckpointSigner::new(&signer)
+        .map_err(|error| CliError::cli_other_error(error.to_string()))?;
+    let report = store.create_next_receipt_checkpoint(max_batch, checkpoint_signer)?;
     if backend.json_output {
         print_receipt_operator_json(CHIO_CLI_RECEIPT_CHECKPOINT_CREATE_SCHEMA, &report)?;
     } else {

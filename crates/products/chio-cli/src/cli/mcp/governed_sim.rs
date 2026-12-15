@@ -265,8 +265,8 @@ pub(crate) fn cmd_mcp_governed_sim(args: &GovernedSimArgs) -> Result<(), CliErro
     let approval_token = GovernedApprovalToken::sign(
         GovernedApprovalTokenBody {
             id: "governed-sim-approval-1".to_string(),
-            approver: approver.public_key(),
-            subject: agent_kp.public_key(),
+            approver: approver.public_key().id(),
+            subject: agent_kp.public_key().id(),
             governed_intent_hash: intent_hash,
             request_id: "governed-sim-req-1".to_string(),
             threshold_proposal_hash: None,
@@ -274,7 +274,10 @@ pub(crate) fn cmd_mcp_governed_sim(args: &GovernedSimArgs) -> Result<(), CliErro
             expires_at: now + SIM_TTL_SECS,
             decision: GovernedApprovalDecision::Approved,
         },
-        &approver,
+        &chio_core::crypto::RoleSigner::new(
+            chio_core::crypto::AuthorityRole::Subject,
+            std::sync::Arc::new(approver.clone()),
+        ),
     )
     .map_err(|e| CliError::cli_other_error(format!("approval token sign: {e}")))?;
 
@@ -283,7 +286,7 @@ pub(crate) fn cmd_mcp_governed_sim(args: &GovernedSimArgs) -> Result<(), CliErro
         capability: cap,
         tool_name: SIM_TOOL_NAME.to_string(),
         server_id: SIM_SERVER_ID.to_string(),
-        agent_id: agent_kp.public_key().to_hex(),
+        agent_id: agent_kp.public_key().id().to_hex(),
         arguments: serde_json::json!({}),
         dpop_proof: None,
         execution_nonce: None,

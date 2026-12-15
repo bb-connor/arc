@@ -77,6 +77,16 @@ impl PassportPinArgs {
     }
 }
 
+fn passport_status_distribution(
+    resolve_urls: &[String],
+    cache_ttl_secs: Option<u64>,
+) -> chio_credentials::PassportStatusDistribution {
+    chio_credentials::PassportStatusDistribution {
+        resolve_urls: resolve_urls.to_vec(),
+        cache_ttl_secs,
+    }
+}
+
 fn unix_now() -> Result<u64, CliError> {
     crate::input::time::seconds()
 }
