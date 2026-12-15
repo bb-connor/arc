@@ -46,7 +46,9 @@ fn schema_refusal_retains_receipt_http_conflict_status() {
 }
 
 mod liability_verification_keys {
-    use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, Keypair, PublicKey, RoleKeyResolver};
+    use chio_core::crypto::{
+        AuthorityRole, DisjointRoleKeys, Keypair, PublicKey, RoleKeyResolver, RoleSigner, Signer,
+    };
 
     use super::*;
 
@@ -54,6 +56,13 @@ mod liability_verification_keys {
 
     fn key(seed: u8) -> PublicKey {
         Keypair::from_seed(&[seed; 32]).public_key()
+    }
+
+    fn attestation_signer() -> RoleSigner {
+        RoleSigner::new(
+            AuthorityRole::TrustServiceAttestation,
+            std::sync::Arc::new(Keypair::from_seed(&[9; 32])),
+        )
     }
 
     fn own_capability(
@@ -84,9 +93,16 @@ mod liability_verification_keys {
     #[test]
     fn pinned_capital_principal_resolves_under_subject_only() -> TestResult {
         let own = key(1);
+        let attestation_signer = attestation_signer();
+        let attestation = attestation_signer.public_key()?;
         let principal = key(2);
         let pins = [principal.clone()];
-        let keys = LiabilityVerificationKeys::new(own_capability(&own)?, &pins);
+        let keys = LiabilityVerificationKeys::new(
+            own_capability(&own)?,
+            &attestation_signer,
+            &attestation,
+            &pins,
+        );
         assert_eq!(check_principal(&keys, &principal)?, principal);
         assert!(keys
             .resolve(AuthorityRole::Capability, &principal.id())
@@ -104,10 +120,22 @@ mod liability_verification_keys {
     #[test]
     fn unpinned_capital_principal_is_refused_by_name() -> TestResult {
         let own = key(1);
+        let attestation_signer = attestation_signer();
+        let attestation = attestation_signer.public_key()?;
         let pins = [key(2)];
-        let keys = LiabilityVerificationKeys::new(own_capability(&own)?, &pins);
+        let keys = LiabilityVerificationKeys::new(
+            own_capability(&own)?,
+            &attestation_signer,
+            &attestation,
+            &pins,
+        );
         assert!(not_pinned(check_principal(&keys, &key(3))));
-        let unconfigured = LiabilityVerificationKeys::new(own_capability(&own)?, &[]);
+        let unconfigured = LiabilityVerificationKeys::new(
+            own_capability(&own)?,
+            &attestation_signer,
+            &attestation,
+            &[],
+        );
         assert!(not_pinned(check_principal(&unconfigured, &key(2))));
         Ok(())
     }
@@ -115,10 +143,22 @@ mod liability_verification_keys {
     #[test]
     fn own_service_key_is_never_a_capital_principal() -> TestResult {
         let own = key(1);
-        let unpinned = LiabilityVerificationKeys::new(own_capability(&own)?, &[]);
+        let attestation_signer = attestation_signer();
+        let attestation = attestation_signer.public_key()?;
+        let unpinned = LiabilityVerificationKeys::new(
+            own_capability(&own)?,
+            &attestation_signer,
+            &attestation,
+            &[],
+        );
         assert!(not_pinned(check_principal(&unpinned, &own)));
         let pins = [own.clone()];
-        let pinned_own = LiabilityVerificationKeys::new(own_capability(&own)?, &pins);
+        let pinned_own = LiabilityVerificationKeys::new(
+            own_capability(&own)?,
+            &attestation_signer,
+            &attestation,
+            &pins,
+        );
         assert!(not_pinned(check_principal(&pinned_own, &own)));
         Ok(())
     }
@@ -126,11 +166,61 @@ mod liability_verification_keys {
     #[test]
     fn a_refusal_does_not_leak_into_the_next_verification() -> TestResult {
         let own = key(1);
+        let attestation_signer = attestation_signer();
+        let attestation = attestation_signer.public_key()?;
         let principal = key(2);
         let pins = [principal.clone()];
-        let keys = LiabilityVerificationKeys::new(own_capability(&own)?, &pins);
+        let keys = LiabilityVerificationKeys::new(
+            own_capability(&own)?,
+            &attestation_signer,
+            &attestation,
+            &pins,
+        );
         assert!(not_pinned(check_principal(&keys, &key(3))));
         assert_eq!(check_principal(&keys, &principal)?, principal);
+        Ok(())
+    }
+
+    #[test]
+    fn attestation_resolves_only_the_provisioned_current_key() -> TestResult {
+        let own = key(1);
+        let attestation_signer = attestation_signer();
+        let attestation = attestation_signer.public_key()?;
+        let keys = LiabilityVerificationKeys::new(
+            own_capability(&own)?,
+            &attestation_signer,
+            &attestation,
+            &[],
+        );
+        assert_eq!(
+            keys.resolve(AuthorityRole::TrustServiceAttestation, &attestation.id()),
+            Some(attestation.clone())
+        );
+        assert!(keys
+            .resolve(AuthorityRole::TrustServiceAttestation, &key(8).id())
+            .is_none());
+        assert!(keys
+            .resolve(AuthorityRole::TrustServiceAttestation, &own.id())
+            .is_none());
+        assert!(keys
+            .resolve(AuthorityRole::Capability, &attestation.id())
+            .is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn attestation_key_is_never_a_capital_principal() -> TestResult {
+        let own = key(1);
+        let attestation_signer = attestation_signer();
+        let attestation = attestation_signer.public_key()?;
+        let pins = [attestation.clone()];
+        let keys = LiabilityVerificationKeys::new(
+            own_capability(&own)?,
+            &attestation_signer,
+            &attestation,
+            &pins,
+        );
+        assert!(not_pinned(check_principal(&keys, &attestation)));
         Ok(())
     }
 }
