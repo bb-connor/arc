@@ -878,7 +878,7 @@ impl ActiveResponseArtifacts {
                 proposal_id: "real-adapter-proposal".to_string(),
                 request_id: response_plan.action_id.as_str().to_string(),
                 governed_intent_hash: governed_intent_hash.clone(),
-                subject: capability.subject.clone(),
+                subject: capability.subject,
                 authorizing_capability_digest: capability_hash,
                 policy_hash,
                 threshold: threshold_requirement.required(),
@@ -898,7 +898,7 @@ impl ActiveResponseArtifacts {
             GovernedApprovalTokenBody {
                 id: "real-adapter-approval-token".to_string(),
                 approver: approver.public_key().id(),
-                subject: capability.subject.clone(),
+                subject: capability.subject,
                 governed_intent_hash,
                 threshold_proposal_hash: Some(proposal.proposal_hash()?),
                 request_id: response_plan.action_id.as_str().to_string(),

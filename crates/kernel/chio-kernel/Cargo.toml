@@ -121,7 +121,7 @@ loom = { workspace = true }
 
 [target.'cfg(not(loom))'.dev-dependencies]
 chio-kernel = { workspace = true, features = ["admission-test-support", "test-support"] }
-chio-store-sqlite = { workspace = true }
+chio-store-sqlite = { workspace = true, features = ["security-admission-test-support"] }
 chio-test-support = { workspace = true }
 criterion = { workspace = true }
 dhat = { workspace = true }
