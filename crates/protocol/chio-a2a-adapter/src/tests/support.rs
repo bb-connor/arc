@@ -539,7 +539,7 @@ impl FakeMtlsA2aServer {
                 } else if first_line.starts_with("POST /rpc") {
                     assert!(request.contains("\"method\":\"SendMessage\""));
                     assert!(request.contains("\"targetSkillId\":\"research\""));
-                    assert!(!has_header(&request, "Authorization: Bearer"));
+                    assert!(lacks_header(&request, "Authorization: Bearer"));
                     json!({
                         "jsonrpc": "2.0",
                         "id": 1,
@@ -791,6 +791,26 @@ pub(super) fn has_header(request: &str, line: &str) -> bool {
     })
 }
 
+/// True when `request` is a received request (its head carries a `Host`
+/// header) that has no header line matching `line`. A negative header check
+/// can therefore never pass on a request that was not read or not parsed.
+pub(super) fn lacks_header(request: &str, line: &str) -> bool {
+    assert!(
+        has_header(request, "Host: "),
+        "request head was not received: {request:?}"
+    );
+    !has_header(request, line)
+}
+
+#[test]
+fn header_checks_ignore_name_case_and_need_a_received_request() {
+    let request = "POST /rpc HTTP/1.1\r\nhost: 127.0.0.1\r\nauthorization: Basic abc\r\n\r\nAuthorization: Bearer body";
+    assert!(has_header(request, "Authorization: Basic "));
+    assert!(!has_header(request, "Authorization: Bearer"));
+    assert!(lacks_header(request, "Authorization: Bearer"));
+    assert!(std::panic::catch_unwind(|| lacks_header("", "Authorization: Bearer")).is_err());
+}
+
 pub(super) fn find_header_end(request: &[u8]) -> Option<usize> {
     request
         .windows(4)
@@ -1022,28 +1042,28 @@ pub(super) fn response_for_http_send(request: &str, scenario: TestScenario) -> T
         }),
         TestScenario::BasicRequired => {
             assert!(has_header(&request, "Authorization: Basic "));
-            assert!(!has_header(&request, "Authorization: Bearer"));
+            assert!(lacks_header(&request, "Authorization: Bearer"));
             json!({
                 "task": task_payload("TASK_STATE_COMPLETED", true)
             })
         }
         TestScenario::ApiKeyRequired => {
             assert!(has_header(&request, "X-A2A-Key: secret-key"));
-            assert!(!has_header(&request, "Authorization: Bearer"));
+            assert!(lacks_header(&request, "Authorization: Bearer"));
             json!({
                 "task": task_payload("TASK_STATE_COMPLETED", true)
             })
         }
         TestScenario::ApiKeyQueryRequired => {
             assert!(request.starts_with("POST /message:send?a2a_key=secret-key "));
-            assert!(!has_header(&request, "Authorization: Bearer"));
+            assert!(lacks_header(&request, "Authorization: Bearer"));
             json!({
                 "task": task_payload("TASK_STATE_COMPLETED", true)
             })
         }
         TestScenario::ApiKeyCookieRequired => {
             assert!(has_header(&request, "Cookie: a2a_session=secret-cookie"));
-            assert!(!has_header(&request, "Authorization: Bearer"));
+            assert!(lacks_header(&request, "Authorization: Bearer"));
             json!({
                 "task": task_payload("TASK_STATE_COMPLETED", true)
             })

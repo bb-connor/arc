@@ -563,7 +563,7 @@ async fn adapter_api_key_header_security_is_negotiated_from_agent_card() {
     let requests = server.requests();
     assert_eq!(requests.len(), 2);
     assert!(has_header(&requests[1], "X-A2A-Key: secret-key"));
-    assert!(!has_header(&requests[1], "Authorization: Bearer"));
+    assert!(lacks_header(&requests[1], "Authorization: Bearer"));
     server.join();
 }
 
@@ -598,7 +598,7 @@ async fn adapter_api_key_query_security_is_negotiated_from_agent_card() {
     let requests = server.requests();
     assert_eq!(requests.len(), 2);
     assert!(requests[1].starts_with("POST /message:send?a2a_key=secret-key "));
-    assert!(!has_header(&requests[1], "Authorization: Bearer"));
+    assert!(lacks_header(&requests[1], "Authorization: Bearer"));
     server.join();
 }
 
@@ -659,7 +659,7 @@ async fn adapter_api_key_cookie_security_is_negotiated_from_agent_card() {
         &requests[1],
         "Cookie: a2a_session=secret-cookie"
     ));
-    assert!(!has_header(&requests[1], "Authorization: Bearer"));
+    assert!(lacks_header(&requests[1], "Authorization: Bearer"));
     server.join();
 }
 
