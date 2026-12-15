@@ -1192,6 +1192,11 @@ impl FindingPurchaseCoordinator {
                     self.purchase_key()?,
                 ),
                 (
+                    "reservation",
+                    &admission.body.reservation_authority,
+                    self.reservation_key()?,
+                ),
+                (
                     "failed-delivery",
                     &admission.body.failed_delivery_authority,
                     self.failed_delivery_key()?,
@@ -1239,8 +1244,73 @@ impl FindingPurchaseCoordinator {
             ask_digest,
             reserved_amount: ask.body.quoted_price.clone(),
         };
-        SignedReservationReceipt::sign(receipt, self.reservation_authority.as_ref())
-            .map_err(|_| PurchaseCoordinatorError::Signing)
+        let signed = SignedReservationReceipt::sign(receipt, self.reservation_authority.as_ref())
+            .map_err(|_| PurchaseCoordinatorError::Signing)?;
+        self.retain_signed(signed, now)
+    }
+
+    /// Retain a signed purchase statement under its body ref, so a later
+    /// standing check reads the original rather than a caller's copy. A
+    /// replay that signs the same body again returns the first retained
+    /// envelope; hedged signatures differ, and only one original exists.
+    fn retain_signed<T>(
+        &self,
+        signed: chio_core::receipt::lineage::SignedExportEnvelope<T>,
+        now: u64,
+    ) -> Result<chio_core::receipt::lineage::SignedExportEnvelope<T>, PurchaseCoordinatorError>
+    where
+        T: chio_core::receipt::lineage::SignedExportPayload
+            + serde::Serialize
+            + serde::de::DeserializeOwned
+            + Clone,
+    {
+        let body_ref = signed
+            .body_ref()
+            .map_err(|_| PurchaseCoordinatorError::Canonical)?;
+        if let Some(retained) = self
+            .admissions
+            .get_signed_artifact::<T>(&body_ref)
+            .map_err(|error| PurchaseCoordinatorError::Store(error.to_string()))?
+        {
+            return Ok(retained);
+        }
+        let bytes = canonical_json_bytes(&signed).map_err(|_| PurchaseCoordinatorError::Canonical)?;
+        self.admissions
+            .put_signed_artifact::<T>(&body_ref, &bytes, now)
+            .map_err(|error| PurchaseCoordinatorError::Store(error.to_string()))?;
+        Ok(signed)
+    }
+
+    /// Require the purchase-record signer and the FindingPool reservation
+    /// signer each to hold a fresh current status under the admitted
+    /// policy. Neither reading stands in for the other.
+    pub(super) fn require_current_purchase_authority(
+        &self,
+        admission: &SignedFindingAdmission,
+        authority: super::finding_purchase_verifier::PurchaseAuthority,
+        now: u64,
+    ) -> Result<(), PurchaseCoordinatorError> {
+        use super::finding_purchase_verifier::PurchaseAuthority;
+        let (role, policy, signing_key) = match authority {
+            PurchaseAuthority::PurchaseRecord => (
+                "purchase",
+                &admission.body.purchase_authority,
+                self.purchase_key()?,
+            ),
+            PurchaseAuthority::Reservation => (
+                "reservation",
+                &admission.body.reservation_authority,
+                self.reservation_key()?,
+            ),
+        };
+        self.require_live_terminal_authority(
+            policy,
+            &signing_key,
+            AuthorityStatusReading::Current,
+            now,
+            role,
+        )
+        .map(|_| ())
     }
 
     /// Resolve the authoritative reservation through the accepted bid's
@@ -1698,6 +1768,7 @@ impl FindingPurchaseCoordinator {
         )?;
         let signed = SignedFindingPurchaseRecord::sign(record, self.purchase_authority.as_ref())
             .map_err(|_| PurchaseCoordinatorError::Signing)?;
+        let signed = self.retain_signed(signed, now)?;
         let record_json =
             canonical_json_bytes(&signed).map_err(|_| PurchaseCoordinatorError::Canonical)?;
         let record_sha256 = sha256_hex(&record_json);
@@ -1924,6 +1995,49 @@ impl FindingPurchaseCoordinator {
         self.store
             .expire_reservation(reservation_id, now)
             .map_err(|error| PurchaseCoordinatorError::Store(error.to_string()))
+    }
+}
+
+/// Current-status source for the two purchase authorities, read through the
+/// coordinator's authority-status resolver under the admitted policies.
+pub(super) struct CoordinatorPurchaseAuthorityStatus {
+    coordinator: Arc<FindingPurchaseCoordinator>,
+    admission: SignedFindingAdmission,
+}
+
+impl CoordinatorPurchaseAuthorityStatus {
+    pub(super) fn new(
+        coordinator: Arc<FindingPurchaseCoordinator>,
+        admission: SignedFindingAdmission,
+    ) -> Self {
+        Self {
+            coordinator,
+            admission,
+        }
+    }
+}
+
+impl super::finding_purchase_verifier::PurchaseAuthorityStatus
+    for CoordinatorPurchaseAuthorityStatus
+{
+    fn require_current(
+        &self,
+        authority: super::finding_purchase_verifier::PurchaseAuthority,
+        now: u64,
+    ) -> Result<(), FindingDenial> {
+        self.coordinator
+            .require_current_purchase_authority(&self.admission, authority, now)
+            .map_err(|error| match error {
+                PurchaseCoordinatorError::AuthorityLifecycle { reason, .. }
+                    if reason == "revocation source could not be resolved" =>
+                {
+                    FindingDenial::unavailable(reason)
+                }
+                PurchaseCoordinatorError::Signing | PurchaseCoordinatorError::Store(_) => {
+                    FindingDenial::unavailable(error.to_string())
+                }
+                other => FindingDenial::stale_or_superseded(other.to_string()),
+            })
     }
 }
 

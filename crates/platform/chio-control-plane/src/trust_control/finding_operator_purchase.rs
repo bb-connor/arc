@@ -668,9 +668,10 @@ impl FindingOperatorPurchaseExecutor {
             )
             .map_err(execution_internal)?,
         ));
-        // Purchase verification needs a per-operation trusted original
-        // purchase authority, which the control plane does not provide yet.
-        // The kernel would deny every purchase-marked grant without it, so
+        // StorePurchaseAuthority needs the kernel's durable admission
+        // operation id and verified admission for this request, which the
+        // kernel derives internally and does not expose before dispatch.
+        // Without them the kernel denies every purchase-marked grant, so
         // refuse here, before dispatch, where the reservation is released.
         drop(kernel);
         Err(FindingPurchaseExecutionError::Unavailable(

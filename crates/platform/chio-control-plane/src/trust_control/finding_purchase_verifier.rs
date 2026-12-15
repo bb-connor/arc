@@ -22,6 +22,13 @@ use chio_open_market::purchase_verification::{
 };
 use chio_security_types::clock::Clock;
 
+mod standing;
+
+pub(super) use self::standing::{
+    authorize_purchase_capture, PurchaseAuthority, PurchaseAuthorityPins,
+    PurchaseAuthorityStatus, RetainedPurchaseOriginal, StorePurchaseAuthority,
+};
+
 /// Classify a pure-verification rejection into the seam's closed denial
 /// vocabulary while retaining the local native cause.
 pub(super) fn purchase_denial_code(error: &PurchaseVerificationError) -> FindingDenialCode {
