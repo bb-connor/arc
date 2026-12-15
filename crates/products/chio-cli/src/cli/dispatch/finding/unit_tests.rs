@@ -5,10 +5,9 @@ use super::finding_challenge::{
 };
 use super::finding_verify::{strict_finding_ingress, AcceptedFinding, CliFindingNonceResolver};
 use crate::cli_entrypoint_support::parse_cli;
+use chio_control_plane::test_keys;
 use chio_core_types::capability::scope::MonetaryAmount;
-use chio_core_types::crypto::{
-    sha256_hex, AuthorityRole, DisjointRoleKeys, Keypair, PublicKey, RoleSigner,
-};
+use chio_core_types::crypto::{sha256_hex, AuthorityRole, DisjointRoleKeys, Keypair, PublicKey};
 use chio_core_types::message::{ExecutionNonce, NonceBinding, SignedExecutionNonce};
 use chio_core_types::receipt::body::{ChioReceipt, ChioReceiptBody};
 use chio_core_types::receipt::decision::{Decision, ToolCallAction};
@@ -85,10 +84,10 @@ fn live_buy_fixture() -> LiveBuyFixture {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_secs();
-    let issuer = Keypair::from_seed(&[71; 32]);
+    let issuer = test_keys::role_signer(71, AuthorityRole::Subject);
     let buyer = Keypair::from_seed(&[72; 32]);
     let kernel = Keypair::from_seed(&[73; 32]);
-    let purchase_authority = Keypair::from_seed(&[74; 32]);
+    let purchase_authority = test_keys::role_signer(74, AuthorityRole::Subject);
     let payload = br#"{"fix":"verified through the public route"}"#;
     let media_type = "application/json";
     let payload_b64 = base64::engine::general_purpose::STANDARD.encode(payload);
@@ -123,13 +122,13 @@ fn live_buy_fixture() -> LiveBuyFixture {
         status_feed_ref: "status:test/live-buy".to_owned(),
         license_ref: None,
         price_hint_ref: None,
-        issuer: issuer.public_key().id(),
+        issuer: test_keys::key_id(71),
         issued_at: now.saturating_sub(60),
         expires_at: now.saturating_add(3_600),
         signature: String::new(),
     };
     finding.finding_id = compute_finding_id(&finding).unwrap();
-    let finding = sign_finding(finding, &role_signer(AuthorityRole::Subject, &issuer)).unwrap();
+    let finding = sign_finding(finding, &issuer).unwrap();
     let raw_finding =
         String::from_utf8(chio_core_types::canonical_json_bytes(&finding).unwrap()).unwrap();
     let payer = buyer.public_key().id().to_hex();
@@ -201,11 +200,7 @@ fn live_buy_fixture() -> LiveBuyFixture {
         payout_destination: "0x1111111111111111111111111111111111111111".to_owned(),
         recorded_at: now,
     };
-    let signed_record = SignedFindingPurchaseRecord::sign(
-        record,
-        &role_signer(AuthorityRole::Subject, &purchase_authority),
-    )
-    .unwrap();
+    let signed_record = SignedFindingPurchaseRecord::sign(record, &purchase_authority).unwrap();
     let result = FindingPurchaseResult {
         schema: chio_control_plane::trust_control::finding_purchase_routes::FINDING_PURCHASE_RESULT_SCHEMA
             .to_owned(),
@@ -470,7 +465,7 @@ fn buy_requires_a_venue_url_and_service_token() {
 
 #[test]
 fn status_subcommand_parses() {
-    let status_operator = Keypair::from_seed(&[91_u8; 32]).public_key().to_text();
+    let status_operator = test_keys::pk1(91);
     let cli = parse_cli([
         "chio",
         "finding",
@@ -525,7 +520,7 @@ fn status_requires_a_venue_url() {
         GOLDEN_FINDING_ID,
         "status-feed/venue-01",
         Path::new("status-operator.json"),
-        &Keypair::from_seed(&[91_u8; 32]).public_key(),
+        &test_keys::public_key(91),
         Path::new("status-service-bond.json"),
         Path::new("status-floor.json"),
         300,
@@ -820,7 +815,7 @@ fn golden_trust_roots() -> String {
         rotation_policy_ref: "rotation/profile-governance".to_owned(),
         revocation_status_ref: "revocations/profile-governance".to_owned(),
     };
-    let status_authority = Keypair::from_seed(&[99_u8; 32]);
+    let status_authority = test_keys::role_signer(99, AuthorityRole::Subject);
     let governance_status = chio_core_types::receipt::lineage::SignedExportEnvelope::sign(
         chio_finding::FindingAuthorityStatus {
             schema: chio_finding::FINDING_AUTHORITY_STATUS_SCHEMA_V1.to_owned(),
@@ -831,7 +826,7 @@ fn golden_trust_roots() -> String {
             revoked_from: None,
             observed_at: 1_784_880_000,
         },
-        &role_signer(AuthorityRole::Subject, &status_authority),
+        &status_authority,
     )
     .unwrap();
     serde_json::to_string(&serde_json::json!({
@@ -852,7 +847,7 @@ fn golden_trust_roots() -> String {
             "signed_statuses": [governance_status],
             "status_authority": {
                 "authority_id": "evidence-status-authority",
-                "key": status_authority.public_key(),
+                "key": test_keys::key_id(99),
                 "key_epoch": 1,
                 "valid_from": 1_700_000_000_u64,
                 "valid_until": 1_900_000_000_u64,
@@ -996,11 +991,6 @@ const CHALLENGE_CHECKPOINT_DIGEST: &str =
 const CHALLENGE_BUNDLE_DIGEST: &str =
     "8888888888888888888888888888888888888888888888888888888888888888";
 
-/// `keypair` as a signer for `role`.
-fn role_signer(role: AuthorityRole, keypair: &Keypair) -> RoleSigner {
-    RoleSigner::new(role, std::sync::Arc::new(keypair.clone()))
-}
-
 /// A fixed body reference from a 64-hex test digest.
 fn body_ref(hex: &str) -> SignedBodyRef {
     match SignedBodyRef::from_hex(hex) {
@@ -1011,12 +1001,12 @@ fn body_ref(hex: &str) -> SignedBodyRef {
 
 /// The issuer key the verified-fix finding golden is signed by.
 fn golden_finding_issuer_key() -> PublicKey {
-    Keypair::from_seed(&[9_u8; 32]).public_key()
+    test_keys::public_key(9)
 }
 
 /// The issuer key of the asserted finding fixture.
 fn asserted_finding_issuer_key() -> PublicKey {
-    Keypair::from_seed(&[10_u8; 32]).public_key()
+    test_keys::public_key(10)
 }
 
 fn challenger_keypair() -> Keypair {
@@ -1278,7 +1268,7 @@ fn accepted_golden_finding() -> AcceptedFinding {
 /// An `asserted` finding has no evidence to invalidate and committed no
 /// recipe to contradict, so only the digest-mismatch class can target it.
 fn accepted_asserted_finding() -> AcceptedFinding {
-    let issuer = Keypair::from_seed(&[10_u8; 32]);
+    let issuer = test_keys::role_signer(10, AuthorityRole::Subject);
     let mut finding = Finding {
         schema: FINDING_SCHEMA_V1.to_string(),
         finding_id: String::new(),
@@ -1301,13 +1291,13 @@ fn accepted_asserted_finding() -> AcceptedFinding {
         status_feed_ref: "finding-status/test".to_string(),
         license_ref: None,
         price_hint_ref: None,
-        issuer: issuer.public_key().id(),
+        issuer: test_keys::key_id(10),
         issued_at: 1_784_880_000,
         expires_at: 1_792_656_000,
         signature: String::new(),
     };
     finding.finding_id = compute_finding_id(&finding).unwrap();
-    let signed = sign_finding(finding, &role_signer(AuthorityRole::Subject, &issuer)).unwrap();
+    let signed = sign_finding(finding, &issuer).unwrap();
     let raw = canonical_json_string(&signed).unwrap();
     strict_finding_ingress(raw, "asserted finding").unwrap()
 }
@@ -1851,13 +1841,7 @@ fn challenge_signs_under_the_challenger_the_document_names() {
             Ok(keys) => keys,
             Err(error) => panic!("challenger enrollment refused: {error}"),
         };
-    verify_signed_challenge(
-        signed,
-        &Keypair::from_seed(&[9_u8; 32]).public_key().id(),
-        Some(&challenger_id),
-        &keys,
-    )
-    .unwrap();
+    verify_signed_challenge(signed, &test_keys::key_id(9), Some(&challenger_id), &keys).unwrap();
 }
 
 #[test]

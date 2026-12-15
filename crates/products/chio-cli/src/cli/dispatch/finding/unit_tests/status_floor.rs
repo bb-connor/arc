@@ -19,7 +19,7 @@ fn authorization() -> chio_finding::FindingStatusOperatorAuthorization {
 
 /// The status operator key the authorization pins.
 fn status_operator_key() -> chio_core_types::crypto::PublicKey {
-    Keypair::from_seed(&[91_u8; 32]).public_key()
+    test_keys::public_key(91)
 }
 
 /// The resolver a status projection verifies the operator's epoch under.
