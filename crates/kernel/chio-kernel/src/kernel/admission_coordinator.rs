@@ -279,6 +279,7 @@ impl DurableAdmissionRuntime {
         let dispatch = authority.dispatch_key();
         let receipt = authority.receipt_key();
         if dispatch.id() == receipt.id() || dispatch.as_bytes() == receipt.as_bytes() {
+            eprintln!("FENCEDX identity dispatch-equals-receipt dispatch={}", dispatch.id());
             return Err(Self::authority_mismatch());
         }
         if matches!(usage, AdmissionAuthorityUse::Fresh)
@@ -287,6 +288,12 @@ impl DurableAdmissionRuntime {
                 || crate::admission_operation::execution_nonce_coordinator_id(dispatch)?
                     != self.claimant_id)
         {
+            eprintln!(
+                "FENCEDX identity coordinator original_dispatch={} installed_dispatch={} claimant={:?}",
+                dispatch.id(),
+                self.installed_dispatch.id(),
+                self.claimant_id
+            );
             return Err(Self::authority_mismatch());
         }
         Ok(authority)

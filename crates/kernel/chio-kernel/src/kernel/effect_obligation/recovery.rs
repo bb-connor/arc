@@ -84,21 +84,27 @@ impl RecoveryBinding {
     ) -> Result<Self, KernelError> {
         let issuer = snapshot
             .current_capability_issuer(&verified.issuer())
-            .ok_or_else(Self::mismatch)?;
-        if !verified.matches_verified_token_body(&request.capability)
-            || !request
-                .capability
-                .verify_signature(&issuer)
-                .map_err(|_| Self::mismatch())?
-        {
+            .ok_or_else(|| {
+                eprintln!("FENCEDX recovery issuer-not-current issuer={}", verified.issuer());
+                Self::mismatch()
+            })?;
+        if !verified.matches_verified_token_body(&request.capability) {
+            eprintln!("FENCEDX recovery body-differs capability={}", request.capability.id);
+            return Err(Self::mismatch());
+        }
+        if !request.capability.verify_signature(&issuer).map_err(|error| {
+            eprintln!("FENCEDX recovery signature-error {error}");
+            Self::mismatch()
+        })? {
+            eprintln!("FENCEDX recovery signature-false");
             return Err(Self::mismatch());
         }
         // A verify-only entry must never substitute for the installed slot.
         let role = AuthorityRole::Receipt;
-        let id = snapshot
-            .authorities()
-            .key_id(role)
-            .ok_or_else(Self::mismatch)?;
+        let id = snapshot.authorities().key_id(role).ok_or_else(|| {
+            eprintln!("FENCEDX recovery no-receipt-slot");
+            Self::mismatch()
+        })?;
         let key = snapshot.resolve(role, &id).ok_or_else(Self::mismatch)?;
         if key.id() != id
             || !snapshot.authorities().slot_keys().any(|(slot, pin)| {

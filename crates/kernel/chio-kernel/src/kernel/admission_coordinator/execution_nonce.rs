@@ -102,6 +102,12 @@ impl ChioKernel {
             nonce_dispatch_key(snapshot)?,
         )?;
         if self.durable_runtime()?.claimant_id != claimant {
+            eprintln!(
+                "FENCEDX identity nonce snapshot_dispatch={} runtime_claimant={:?} snapshot_claimant={:?}",
+                snapshot.dispatch_id(),
+                self.durable_runtime()?.claimant_id,
+                claimant
+            );
             return Err(KernelError::AdmissionRecovery(Box::new(
                 crate::admission_operation::AdmissionRecoveryError::Item {
                     kind: crate::admission_operation::AdmissionRecoveryFailureKind::ContractChanged,

@@ -112,7 +112,15 @@ impl TestAdmissionEnrollment {
         self.entry
             .get()
             .filter(|entry| &entry.binding == binding)
-            .ok_or(AdmissionOperationStoreError::Fenced)
+            .ok_or_else(|| {
+                eprintln!(
+                    "FENCEDX registry registry={:p} want={:?} enrolled={:?}",
+                    self,
+                    binding,
+                    self.entry.get().map(|entry| &entry.binding)
+                );
+                AdmissionOperationStoreError::Fenced
+            })
     }
 
     /// Install this same registry in both slots, then enroll before first begin.

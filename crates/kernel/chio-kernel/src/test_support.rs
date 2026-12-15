@@ -47,8 +47,22 @@ impl RetainedTestOrigins {
         let original = originals
             .get(binding.operation_id().as_str())
             .cloned()
-            .ok_or(AdmissionOperationStoreError::Fenced)?;
+            .ok_or_else(|| {
+                eprintln!(
+                    "FENCEDX custody-missing custody={:p} want={} held={:?}",
+                    self,
+                    binding.operation_id().as_str(),
+                    originals.keys().collect::<Vec<_>>()
+                );
+                AdmissionOperationStoreError::Fenced
+            })?;
         if original.binding() != binding {
+            eprintln!(
+                "FENCEDX custody-binding custody={:p} want={:?} held={:?}",
+                self,
+                binding,
+                original.binding()
+            );
             return Err(AdmissionOperationStoreError::Fenced);
         }
         Ok(original)
