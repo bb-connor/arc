@@ -2,8 +2,9 @@ package main
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"crypto/sha256"
+	"crypto/sha512"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -13,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/cloudflare/circl/sign/mldsa/mldsa87"
 )
 
 // CapabilityToken is the canonical Chio capability token shape. The webhook
@@ -72,21 +75,21 @@ type PromptGrant struct {
 // webhook enforces. There is no default-permissive fallback: an empty config
 // causes every verification to fail.
 type VerifierConfig struct {
-	// TrustedKernelKeys is the set of ed25519 issuer public keys (hex)
-	// whose capability signatures the webhook will trust. The webhook
-	// refuses to admit if this set is empty.
-	TrustedKernelKeys map[string]struct{}
+	// TrustedKernelKeys maps the key id (64 lowercase hex) of each trusted
+	// ML-DSA-87 issuer key to that key. The webhook refuses to admit if this
+	// set is empty, and it never trusts a key the token carries.
+	TrustedKernelKeys map[string]*mldsa87.PublicKey
 	// RequiredScopes is the list of canonical scopes the webhook requires
 	// every admitted capability to cover. Empty -> fail closed.
 	RequiredScopes []string
 }
 
 // NewVerifierConfig builds a VerifierConfig from string slices. It validates
-// that every kernel key is a well-formed ed25519 public key and that no scope
+// that every kernel key is canonical pk1. ML-DSA-87 text and that no scope
 // entry is empty.
 func NewVerifierConfig(trustedKeys, requiredScopes []string) (VerifierConfig, error) {
 	config := VerifierConfig{
-		TrustedKernelKeys: make(map[string]struct{}),
+		TrustedKernelKeys: make(map[string]*mldsa87.PublicKey),
 	}
 
 	for _, raw := range trustedKeys {
@@ -96,14 +99,14 @@ func NewVerifierConfig(trustedKeys, requiredScopes []string) (VerifierConfig, er
 				"webhook configuration: empty trusted kernel key",
 			)
 		}
-		normalized, err := normalizePublicKeyHex(key)
+		publicKey, keyID, err := parsePublicKeyText(key)
 		if err != nil {
 			return VerifierConfig{}, fmt.Errorf(
 				"webhook configuration: invalid trusted kernel key: %w",
 				err,
 			)
 		}
-		config.TrustedKernelKeys[normalized] = struct{}{}
+		config.TrustedKernelKeys[keyID] = publicKey
 	}
 
 	for _, raw := range requiredScopes {
@@ -119,10 +122,10 @@ func NewVerifierConfig(trustedKeys, requiredScopes []string) (VerifierConfig, er
 	return config, nil
 }
 
-// trustsIssuer reports whether the issuer public key is in the trust set.
-func (c VerifierConfig) trustsIssuer(issuer string) bool {
-	_, ok := c.TrustedKernelKeys[issuer]
-	return ok
+// trustedIssuer returns the pinned key for an issuer key id, if any.
+func (c VerifierConfig) trustedIssuer(issuer string) (*mldsa87.PublicKey, bool) {
+	key, ok := c.TrustedKernelKeys[issuer]
+	return key, ok
 }
 
 // AdmissionContext captures the admission parameters a capability must bind to.
@@ -167,20 +170,19 @@ func VerifyCapability(raw string, ctx AdmissionContext, config VerifierConfig, n
 		return fmt.Errorf("webhook denies admission: %w", err)
 	}
 
-	issuer, err := normalizePublicKeyHex(token.Issuer)
-	if err != nil {
+	if !isKeyIDText(token.Issuer) {
 		return fmt.Errorf(
-			"webhook denies admission: capability issuer is invalid: %w",
-			err,
+			"webhook denies admission: capability issuer is invalid: issuer must be a 64-character lowercase hex key id",
 		)
 	}
-	if !config.trustsIssuer(issuer) {
+	issuerKey, trusted := config.trustedIssuer(token.Issuer)
+	if !trusted {
 		return fmt.Errorf(
 			"webhook denies admission: capability issuer is not in the trusted kernel key set",
 		)
 	}
 
-	if err := verifyCapabilitySignature(raw, token.Issuer, token.Signature); err != nil {
+	if err := verifyCapabilitySignature(raw, issuerKey, token.Signature); err != nil {
 		return fmt.Errorf("webhook denies admission: %w", err)
 	}
 
@@ -230,13 +232,17 @@ func parseCapabilityToken(raw string) (CapabilityToken, error) {
 const capabilitySchema = "chio.capability.v1"
 
 // signingWrapperPrefix opens every Chio signing wrapper; byte 23 is 0x00.
-const signingWrapperPrefix = "chio.signing-wrapper.v1\x00"
+const signingWrapperPrefix = "chio.signing-wrapper.v2\x00"
+
+// signingWrapperLen is the prefix, SHA-512 of the schema id and SHA-512 of the
+// canonical body.
+const signingWrapperLen = 152
 
 var capabilityMembers = map[string]struct{}{
 	"schema": {}, "id": {}, "issuer": {}, "subject": {}, "scope": {}, "issued_at": {},
 	"expires_at": {}, "delegation_chain": {}, "aggregate_invocation_budget": {}, "caveats": {},
 	"scope_attenuations": {}, "attenuation_proof": {}, "budget_share_bps": {},
-	"parameter_binding": {}, "root_anchor": {}, "signature": {},
+	"parameter_binding": {}, "root_anchor": {}, "signature": {}, "keys": {},
 }
 
 var rootAnchorMembers = map[string]struct{}{
@@ -252,20 +258,21 @@ var rootAnchorDigest = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 
 const maxRootAnchorInteger = 1<<53 - 1
 
-// signingWrapper returns the 88 bytes a Chio capability signature covers.
+// signingWrapper returns the 152 bytes a Chio capability signature covers.
 func signingWrapper(schemaID string, canonical []byte) []byte {
-	schemaDigest := sha256.Sum256([]byte(schemaID))
-	bodyDigest := sha256.Sum256(canonical)
-	wrapper := make([]byte, 0, 88)
+	schemaDigest := sha512.Sum512([]byte(schemaID))
+	bodyDigest := sha512.Sum512(canonical)
+	wrapper := make([]byte, 0, signingWrapperLen)
 	wrapper = append(wrapper, signingWrapperPrefix...)
 	wrapper = append(wrapper, schemaDigest[:]...)
 	return append(wrapper, bodyDigest[:]...)
 }
 
 // verifyCapabilitySignature reconstructs the canonical signing body from the
-// raw token bytes (the token without its signature) and verifies the ed25519
-// signature over its signing wrapper against the issuer public key.
-func verifyCapabilitySignature(raw, issuerHex, signatureHex string) error {
+// raw token bytes (the token without its signature and its carried key table)
+// and verifies the ML-DSA-87 signature over its signing wrapper against the
+// pinned issuer key.
+func verifyCapabilitySignature(raw string, issuerKey *mldsa87.PublicKey, signatureText string) error {
 	var parsed map[string]any
 	decoder := json.NewDecoder(strings.NewReader(raw))
 	decoder.UseNumber()
@@ -286,6 +293,7 @@ func verifyCapabilitySignature(raw, issuerHex, signatureHex string) error {
 		}
 	}
 	delete(parsed, "signature")
+	delete(parsed, "keys")
 	if parsed["schema"] != capabilitySchema {
 		return fmt.Errorf("malformed capability token: schema must be %q", capabilitySchema)
 	}
@@ -295,16 +303,12 @@ func verifyCapabilitySignature(raw, issuerHex, signatureHex string) error {
 		return fmt.Errorf("malformed capability token: %w", err)
 	}
 
-	publicKey, err := decodeFixedHex(issuerHex, ed25519.PublicKeySize)
-	if err != nil {
-		return fmt.Errorf("capability signature verification failed: %w", err)
-	}
-	signature, err := decodeFixedHex(signatureHex, ed25519.SignatureSize)
+	signature, err := decodeText(signatureText, signatureLabel, mldsa87.SignatureSize)
 	if err != nil {
 		return fmt.Errorf("capability signature verification failed: %w", err)
 	}
 
-	if !ed25519.Verify(ed25519.PublicKey(publicKey), signingWrapper(capabilitySchema, canonical), signature) {
+	if !mldsa87.Verify(issuerKey, signingWrapper(capabilitySchema, canonical), nil, signature) {
 		return fmt.Errorf("capability signature verification failed")
 	}
 	return nil
@@ -549,24 +553,57 @@ func patternCovers(parent, child string) bool {
 	return parent == child
 }
 
-func decodeFixedHex(raw string, size int) ([]byte, error) {
-	trimmed := strings.TrimPrefix(raw, "0x")
-	decoded, err := hex.DecodeString(trimmed)
-	if err != nil {
-		return nil, err
+const (
+	publicKeyLabel = "pk1."
+	signatureLabel = "sig1."
+	keyIDDomain    = "chio.key-id.v1\x00"
+	publicKeyKind  = "pk1\x00"
+)
+
+var unpaddedBase64URL = base64.RawURLEncoding.Strict()
+
+// decodeText accepts only canonical text: the exact length, the lowercase
+// label, unpadded base64url and zero trailing bits.
+func decodeText(text, label string, size int) ([]byte, error) {
+	if len(text) != len(label)+unpaddedBase64URL.EncodedLen(size) {
+		return nil, fmt.Errorf("%s text has the wrong length", label)
 	}
-	if len(decoded) != size {
-		return nil, fmt.Errorf("expected %d bytes, got %d", size, len(decoded))
+	if !strings.HasPrefix(text, label) {
+		return nil, fmt.Errorf("text must start with %s", label)
 	}
-	return decoded, nil
+	raw, err := unpaddedBase64URL.DecodeString(text[len(label):])
+	if err != nil || len(raw) != size {
+		return nil, fmt.Errorf("%s text is not canonical unpadded base64url", label)
+	}
+	return raw, nil
 }
 
-func normalizePublicKeyHex(raw string) (string, error) {
-	decoded, err := decodeFixedHex(raw, ed25519.PublicKeySize)
+// parsePublicKeyText parses canonical pk1. text and returns the key and its key
+// id: SHA-256 over the key-id domain tag, the signing-key kind constant and the
+// key bytes, as 64 lowercase hex characters.
+func parsePublicKeyText(text string) (*mldsa87.PublicKey, string, error) {
+	raw, err := decodeText(text, publicKeyLabel, mldsa87.PublicKeySize)
 	if err != nil {
-		return "", err
+		return nil, "", err
 	}
-	return hex.EncodeToString(decoded), nil
+	var fixed [mldsa87.PublicKeySize]byte
+	copy(fixed[:], raw)
+	var key mldsa87.PublicKey
+	key.Unpack(&fixed)
+	digest := sha256.New()
+	digest.Write([]byte(keyIDDomain))
+	digest.Write([]byte(publicKeyKind))
+	digest.Write(raw)
+	return &key, hex.EncodeToString(digest.Sum(nil)), nil
+}
+
+// isKeyIDText reports whether value is a key id: 64 lowercase hex characters.
+func isKeyIDText(value string) bool {
+	if len(value) != 64 || strings.ToLower(value) != value {
+		return false
+	}
+	_, err := hex.DecodeString(value)
+	return err == nil
 }
 
 func canonicalJSON(value any) ([]byte, error) {
