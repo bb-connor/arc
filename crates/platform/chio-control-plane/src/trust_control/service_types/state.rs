@@ -154,24 +154,6 @@ pub(crate) struct ClusterPeerClientAuth {
     pub(crate) recipient: Arc<str>,
 }
 
-pub(crate) struct RemoteCapabilityAuthority {
-    pub(crate) clock: Arc<dyn chio_security_types::clock::Clock>,
-    pub(crate) client: TrustControlClient,
-    pub(crate) cache: Mutex<AuthorityKeyCache>,
-    pub(crate) refresh_lock: Mutex<()>,
-    pub(crate) pinned_current: Option<PublicKey>,
-    pub(crate) pinned_trusted: Vec<PublicKey>,
-}
-
-pub(crate) struct AuthorityKeyCache {
-    pub(crate) issuer_state: Option<chio_kernel::AuthoritySnapshot>,
-    pub(crate) current: Option<PublicKey>,
-    pub(crate) trusted: Vec<PublicKey>,
-    pub(crate) generation: Option<u64>,
-    pub(crate) rotated_at: Option<u64>,
-    pub(crate) refreshed_at: Instant,
-}
-
 pub(crate) struct RemoteRevocationStore {
     pub(crate) client: TrustControlClient,
 }
