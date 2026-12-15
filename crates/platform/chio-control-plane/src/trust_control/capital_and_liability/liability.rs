@@ -1477,7 +1477,10 @@ fn build_liability_claim_settlement_receipt_artifact(
 #[cfg(test)]
 mod roster_enforcement {
     use super::*;
-    use chio_core::receipt::lineage::SignedExportEnvelope;
+    use std::sync::Arc;
+
+    use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, PublicKey, RoleSigner, Signer};
+    use chio_core::receipt::lineage::{SignedExportEnvelope, SignedExportPayload};
     use chio_kernel::{
         CapitalExecutionRailKind, CreditLossLifecycleSummary, LiabilityClaimSettlementRoleBinding,
     };
@@ -1490,11 +1493,63 @@ mod roster_enforcement {
     const ADJUDICATION_ID_GOLDEN_ANCHOR_A: &str =
         "lca-96d5df5192950bcfbd3d140286c79347d800dce8d945dffd4da9752530e9a038";
 
-    fn sign_export<T: chio_core::receipt::lineage::SignedExportPayload + Clone>(
-        body: T,
-    ) -> SignedExportEnvelope<T> {
-        let kp = Keypair::generate();
-        SignedExportEnvelope::sign(body, &kp).test_unwrap("sign export")
+    const CAPABILITY_SEED: u8 = 41;
+    const ATTESTATION_SEED: u8 = 42;
+    const FACILITY_PROVIDER_SEED: u8 = 43;
+
+    /// The fixture signer for `schema_id`, in the role the schema table
+    /// registers for it. One key per role, pinned by `TestAuthority`.
+    fn role_signer(schema_id: &str) -> RoleSigner {
+        let role = chio_core::crypto::registered_wrapper_schema_role(schema_id)
+            .test_unwrap("fixture schema has a registered role");
+        let seed = if role == AuthorityRole::TrustServiceAttestation {
+            ATTESTATION_SEED
+        } else {
+            CAPABILITY_SEED
+        };
+        RoleSigner::new(role, Arc::new(Keypair::from_seed(&[seed; 32])))
+    }
+
+    fn sign_export<T: SignedExportPayload + Clone>(body: T) -> SignedExportEnvelope<T> {
+        SignedExportEnvelope::sign(body, &role_signer(T::SCHEMA_ID)).test_unwrap("sign export")
+    }
+
+    /// The runtime authority the fixtures are signed under.
+    struct TestAuthority {
+        attestation_signer: RoleSigner,
+        attestation: PublicKey,
+        capital_principals: Vec<PublicKey>,
+    }
+
+    impl TestAuthority {
+        fn new(capital_principals: Vec<PublicKey>) -> Self {
+            let attestation_signer = RoleSigner::new(
+                AuthorityRole::TrustServiceAttestation,
+                Arc::new(Keypair::from_seed(&[ATTESTATION_SEED; 32])),
+            );
+            let attestation = attestation_signer
+                .public_key()
+                .test_unwrap("attestation public key");
+            Self {
+                attestation_signer,
+                attestation,
+                capital_principals,
+            }
+        }
+
+        fn keys(&self) -> LiabilityVerificationKeys<'_> {
+            let capability = DisjointRoleKeys::from_pins([(
+                AuthorityRole::Capability,
+                Keypair::from_seed(&[CAPABILITY_SEED; 32]).public_key(),
+            )])
+            .test_unwrap("capability pins");
+            LiabilityVerificationKeys::new(
+                Box::new(capability),
+                &self.attestation_signer,
+                &self.attestation,
+                &self.capital_principals,
+            )
+        }
     }
 
     fn usd(units: u64) -> MonetaryAmount {
@@ -1505,175 +1560,64 @@ mod roster_enforcement {
     }
 
     fn stub_exposure_report() -> SignedExposureLedgerReport {
-        let kp = Keypair::generate();
-        SignedExposureLedgerReport::sign(
-            ExposureLedgerReport {
-                schema: EXPOSURE_LEDGER_SCHEMA.to_string(),
-                generated_at: 1,
-                filters: ExposureLedgerQuery {
-                    agent_subject: Some("subject-1".to_string()),
-                    ..ExposureLedgerQuery::default()
-                },
-                support_boundary: ExposureLedgerSupportBoundary::default(),
-                summary: ExposureLedgerSummary {
-                    matching_receipts: 1,
-                    returned_receipts: 1,
-                    matching_decisions: 0,
-                    returned_decisions: 0,
-                    active_decisions: 0,
-                    superseded_decisions: 0,
-                    actionable_receipts: 0,
-                    pending_settlement_receipts: 0,
-                    failed_settlement_receipts: 0,
-                    currencies: vec!["USD".to_string()],
-                    mixed_currency_book: false,
-                    truncated_receipts: false,
-                    truncated_decisions: false,
-                },
-                positions: vec![ExposureLedgerCurrencyPosition {
-                    currency: "USD".to_string(),
-                    governed_max_exposure_units: 10_000,
-                    reserved_units: 0,
-                    settled_units: 0,
-                    pending_units: 0,
-                    failed_units: 0,
-                    provisional_loss_units: 0,
-                    recovered_units: 0,
-                    quoted_premium_units: 0,
-                    active_quoted_premium_units: 0,
-                }],
-                receipts: Vec::new(),
-                decisions: Vec::new(),
+        sign_export(ExposureLedgerReport {
+            schema: EXPOSURE_LEDGER_SCHEMA.to_string(),
+            generated_at: 1,
+            filters: ExposureLedgerQuery {
+                agent_subject: Some("subject-1".to_string()),
+                ..ExposureLedgerQuery::default()
             },
-            &kp,
-        )
-        .test_unwrap("sign exposure report")
+            support_boundary: ExposureLedgerSupportBoundary::default(),
+            summary: ExposureLedgerSummary {
+                matching_receipts: 1,
+                returned_receipts: 1,
+                matching_decisions: 0,
+                returned_decisions: 0,
+                active_decisions: 0,
+                superseded_decisions: 0,
+                actionable_receipts: 0,
+                pending_settlement_receipts: 0,
+                failed_settlement_receipts: 0,
+                currencies: vec!["USD".to_string()],
+                mixed_currency_book: false,
+                truncated_receipts: false,
+                truncated_decisions: false,
+            },
+            positions: vec![ExposureLedgerCurrencyPosition {
+                currency: "USD".to_string(),
+                governed_max_exposure_units: 10_000,
+                reserved_units: 0,
+                settled_units: 0,
+                pending_units: 0,
+                failed_units: 0,
+                provisional_loss_units: 0,
+                recovered_units: 0,
+                quoted_premium_units: 0,
+                active_quoted_premium_units: 0,
+            }],
+            receipts: Vec::new(),
+            decisions: Vec::new(),
+        })
     }
 
     fn stub_credit_bond() -> SignedCreditBond {
-        let kp = Keypair::generate();
         let exposure = stub_exposure_report();
-        SignedCreditBond::sign(
-            CreditBondArtifact {
-                schema: CREDIT_BOND_ARTIFACT_SCHEMA.to_string(),
-                bond_id: "bond-1".to_string(),
-                issued_at: 10,
-                expires_at: 1_800_000_000,
-                lifecycle_state: CreditBondLifecycleState::Active,
-                supersedes_bond_id: None,
-                report: CreditBondReport {
-                    schema: CREDIT_BOND_REPORT_SCHEMA.to_string(),
-                    generated_at: 10,
-                    filters: ExposureLedgerQuery {
-                        agent_subject: Some("subject-1".to_string()),
-                        ..ExposureLedgerQuery::default()
-                    },
-                    exposure: exposure.body.summary.clone(),
-                    scorecard: CreditScorecardSummary {
-                        matching_receipts: 1,
-                        returned_receipts: 1,
-                        matching_decisions: 0,
-                        returned_decisions: 0,
-                        currencies: vec!["USD".to_string()],
-                        mixed_currency_book: false,
-                        confidence: CreditScorecardConfidence::High,
-                        band: CreditScorecardBand::Prime,
-                        overall_score: 0.95,
-                        anomaly_count: 0,
-                        probationary: false,
-                    },
-                    disposition: CreditBondDisposition::Hold,
-                    prerequisites: CreditBondPrerequisites {
-                        active_facility_required: false,
-                        active_facility_met: true,
-                        runtime_assurance_met: true,
-                        certification_required: false,
-                        certification_met: true,
-                        currency_coherent: true,
-                    },
-                    support_boundary: CreditBondSupportBoundary::default(),
-                    latest_facility_id: None,
-                    terms: None,
-                    findings: Vec::new(),
-                },
-            },
-            &kp,
-        )
-        .test_unwrap("sign credit bond")
-    }
-
-    fn stub_credit_loss_lifecycle() -> SignedCreditLossLifecycle {
-        let kp = Keypair::generate();
-        SignedCreditLossLifecycle::sign(
-            CreditLossLifecycleArtifact {
-                schema: CREDIT_LOSS_LIFECYCLE_ARTIFACT_SCHEMA.to_string(),
-                event_id: "loss-t1".to_string(),
-                issued_at: 11,
-                bond_id: "bond-1".to_string(),
-                event_kind: CreditLossLifecycleEventKind::Delinquency,
-                projected_bond_lifecycle_state: CreditBondLifecycleState::Active,
-                reserve_control_source_id: None,
-                authority_chain: Vec::new(),
-                execution_window: None,
-                rail: None,
-                observed_execution: None,
-                reconciled_state: None,
-                execution_state: None,
-                appeal_state: None,
-                appeal_window_ends_at: None,
-                description: Some("test loss marker".to_string()),
-                report: CreditLossLifecycleReport {
-                    schema: CREDIT_LOSS_LIFECYCLE_REPORT_SCHEMA.to_string(),
-                    generated_at: 11,
-                    query: CreditLossLifecycleQuery {
-                        bond_id: "bond-1".to_string(),
-                        event_kind: CreditLossLifecycleEventKind::Delinquency,
-                        amount: Some(usd(1_000)),
-                    },
-                    summary: CreditLossLifecycleSummary {
-                        bond_id: "bond-1".to_string(),
-                        facility_id: None,
-                        capability_id: None,
-                        agent_subject: Some("subject-1".to_string()),
-                        tool_server: None,
-                        tool_name: None,
-                        current_bond_lifecycle_state: CreditBondLifecycleState::Active,
-                        projected_bond_lifecycle_state: CreditBondLifecycleState::Active,
-                        current_delinquent_amount: Some(usd(1_000)),
-                        current_recovered_amount: None,
-                        current_written_off_amount: None,
-                        current_released_reserve_amount: None,
-                        current_slashed_reserve_amount: None,
-                        outstanding_delinquent_amount: Some(usd(1_000)),
-                        releaseable_reserve_amount: Some(usd(2_000)),
-                        reserve_control_source_id: None,
-                        execution_state: None,
-                        appeal_state: None,
-                        appeal_window_ends_at: None,
-                        event_amount: Some(usd(1_000)),
-                    },
-                    support_boundary: CreditLossLifecycleSupportBoundary::default(),
-                    findings: Vec::new(),
-                },
-            },
-            &kp,
-        )
-        .test_unwrap("sign credit loss lifecycle")
-    }
-
-    fn stub_risk_package() -> SignedCreditProviderRiskPackage {
-        let kp = Keypair::generate();
-        let exposure = stub_exposure_report();
-        let scorecard = SignedCreditScorecardReport::sign(
-            CreditScorecardReport {
-                schema: CREDIT_SCORECARD_SCHEMA.to_string(),
-                generated_at: 2,
+        sign_export(CreditBondArtifact {
+            schema: CREDIT_BOND_ARTIFACT_SCHEMA.to_string(),
+            bond_id: "bond-1".to_string(),
+            issued_at: 10,
+            expires_at: 1_800_000_000,
+            lifecycle_state: CreditBondLifecycleState::Active,
+            supersedes_bond_id: None,
+            report: CreditBondReport {
+                schema: CREDIT_BOND_REPORT_SCHEMA.to_string(),
+                generated_at: 10,
                 filters: ExposureLedgerQuery {
                     agent_subject: Some("subject-1".to_string()),
                     ..ExposureLedgerQuery::default()
                 },
-                support_boundary: CreditScorecardSupportBoundary::default(),
-                summary: CreditScorecardSummary {
+                exposure: exposure.body.summary.clone(),
+                scorecard: CreditScorecardSummary {
                     matching_receipts: 1,
                     returned_receipts: 1,
                     matching_decisions: 0,
@@ -1686,102 +1630,189 @@ mod roster_enforcement {
                     anomaly_count: 0,
                     probationary: false,
                 },
-                reputation: CreditScorecardReputationContext {
-                    effective_score: 0.95,
-                    probationary: false,
-                    resolved_tier: None,
-                    imported_signal_count: 0,
-                    accepted_imported_signal_count: 0,
+                disposition: CreditBondDisposition::Hold,
+                prerequisites: CreditBondPrerequisites {
+                    active_facility_required: false,
+                    active_facility_met: true,
+                    runtime_assurance_met: true,
+                    certification_required: false,
+                    certification_met: true,
+                    currency_coherent: true,
                 },
-                positions: exposure.body.positions.clone(),
-                probation: CreditScorecardProbationStatus {
-                    probationary: false,
-                    reasons: Vec::new(),
-                    receipt_count: 1,
-                    span_days: 1,
-                    target_receipt_count: 1,
-                    target_span_days: 1,
-                },
-                dimensions: Vec::new(),
-                anomalies: Vec::new(),
+                support_boundary: CreditBondSupportBoundary::default(),
+                latest_facility_id: None,
+                terms: None,
+                findings: Vec::new(),
             },
-            &kp,
-        )
-        .test_unwrap("sign scorecard");
-        SignedCreditProviderRiskPackage::sign(
-            CreditProviderRiskPackage {
-                schema: CREDIT_PROVIDER_RISK_PACKAGE_SCHEMA.to_string(),
-                generated_at: 3,
-                subject_key: "subject-1".to_string(),
-                filters: CreditProviderRiskPackageQuery {
+        })
+    }
+
+    fn stub_credit_loss_lifecycle() -> SignedCreditLossLifecycle {
+        sign_export(CreditLossLifecycleArtifact {
+            schema: CREDIT_LOSS_LIFECYCLE_ARTIFACT_SCHEMA.to_string(),
+            event_id: "loss-t1".to_string(),
+            issued_at: 11,
+            bond_id: "bond-1".to_string(),
+            event_kind: CreditLossLifecycleEventKind::Delinquency,
+            projected_bond_lifecycle_state: CreditBondLifecycleState::Active,
+            reserve_control_source_id: None,
+            authority_chain: Vec::new(),
+            execution_window: None,
+            rail: None,
+            observed_execution: None,
+            reconciled_state: None,
+            execution_state: None,
+            appeal_state: None,
+            appeal_window_ends_at: None,
+            description: Some("test loss marker".to_string()),
+            report: CreditLossLifecycleReport {
+                schema: CREDIT_LOSS_LIFECYCLE_REPORT_SCHEMA.to_string(),
+                generated_at: 11,
+                query: CreditLossLifecycleQuery {
+                    bond_id: "bond-1".to_string(),
+                    event_kind: CreditLossLifecycleEventKind::Delinquency,
+                    amount: Some(usd(1_000)),
+                },
+                summary: CreditLossLifecycleSummary {
+                    bond_id: "bond-1".to_string(),
+                    facility_id: None,
+                    capability_id: None,
                     agent_subject: Some("subject-1".to_string()),
-                    ..CreditProviderRiskPackageQuery::default()
+                    tool_server: None,
+                    tool_name: None,
+                    current_bond_lifecycle_state: CreditBondLifecycleState::Active,
+                    projected_bond_lifecycle_state: CreditBondLifecycleState::Active,
+                    current_delinquent_amount: Some(usd(1_000)),
+                    current_recovered_amount: None,
+                    current_written_off_amount: None,
+                    current_released_reserve_amount: None,
+                    current_slashed_reserve_amount: None,
+                    outstanding_delinquent_amount: Some(usd(1_000)),
+                    releaseable_reserve_amount: Some(usd(2_000)),
+                    reserve_control_source_id: None,
+                    execution_state: None,
+                    appeal_state: None,
+                    appeal_window_ends_at: None,
+                    event_amount: Some(usd(1_000)),
                 },
-                support_boundary: CreditProviderRiskPackageSupportBoundary::default(),
-                exposure,
-                scorecard,
-                facility_report: CreditFacilityReport {
-                    schema: CREDIT_FACILITY_REPORT_SCHEMA.to_string(),
-                    generated_at: 3,
-                    filters: ExposureLedgerQuery {
-                        agent_subject: Some("subject-1".to_string()),
-                        ..ExposureLedgerQuery::default()
-                    },
-                    scorecard: CreditScorecardSummary {
-                        matching_receipts: 1,
-                        returned_receipts: 1,
-                        matching_decisions: 0,
-                        returned_decisions: 0,
-                        currencies: vec!["USD".to_string()],
-                        mixed_currency_book: false,
-                        confidence: CreditScorecardConfidence::High,
-                        band: CreditScorecardBand::Prime,
-                        overall_score: 0.95,
-                        anomaly_count: 0,
-                        probationary: false,
-                    },
-                    disposition: CreditFacilityDisposition::Grant,
-                    prerequisites: CreditFacilityPrerequisites {
-                        minimum_runtime_assurance_tier: RuntimeAssuranceTier::Verified,
-                        runtime_assurance_met: true,
-                        certification_required: false,
-                        certification_met: true,
-                        manual_review_required: false,
-                    },
-                    support_boundary: CreditFacilitySupportBoundary::default(),
-                    terms: None,
-                    findings: Vec::new(),
-                },
-                compliance_score: None,
-                latest_facility: None,
-                runtime_assurance: None,
-                certification: CreditCertificationState {
-                    required: false,
-                    state: None,
-                    artifact_id: None,
-                    checked_at: None,
-                    published_at: None,
-                },
-                recent_loss_history: CreditRecentLossHistory {
-                    summary: CreditRecentLossSummary {
-                        matching_loss_events: 0,
-                        returned_loss_events: 0,
-                        failed_settlement_events: 0,
-                        provisional_loss_events: 0,
-                        recovered_events: 0,
-                    },
-                    entries: Vec::new(),
-                },
-                evidence_refs: Vec::new(),
+                support_boundary: CreditLossLifecycleSupportBoundary::default(),
+                findings: Vec::new(),
             },
-            &kp,
-        )
-        .test_unwrap("sign risk package")
+        })
+    }
+
+    fn stub_risk_package() -> SignedCreditProviderRiskPackage {
+        let exposure = stub_exposure_report();
+        let scorecard = sign_export(CreditScorecardReport {
+            schema: CREDIT_SCORECARD_SCHEMA.to_string(),
+            generated_at: 2,
+            filters: ExposureLedgerQuery {
+                agent_subject: Some("subject-1".to_string()),
+                ..ExposureLedgerQuery::default()
+            },
+            support_boundary: CreditScorecardSupportBoundary::default(),
+            summary: CreditScorecardSummary {
+                matching_receipts: 1,
+                returned_receipts: 1,
+                matching_decisions: 0,
+                returned_decisions: 0,
+                currencies: vec!["USD".to_string()],
+                mixed_currency_book: false,
+                confidence: CreditScorecardConfidence::High,
+                band: CreditScorecardBand::Prime,
+                overall_score: 0.95,
+                anomaly_count: 0,
+                probationary: false,
+            },
+            reputation: CreditScorecardReputationContext {
+                effective_score: 0.95,
+                probationary: false,
+                resolved_tier: None,
+                imported_signal_count: 0,
+                accepted_imported_signal_count: 0,
+            },
+            positions: exposure.body.positions.clone(),
+            probation: CreditScorecardProbationStatus {
+                probationary: false,
+                reasons: Vec::new(),
+                receipt_count: 1,
+                span_days: 1,
+                target_receipt_count: 1,
+                target_span_days: 1,
+            },
+            dimensions: Vec::new(),
+            anomalies: Vec::new(),
+        });
+        sign_export(CreditProviderRiskPackage {
+            schema: CREDIT_PROVIDER_RISK_PACKAGE_SCHEMA.to_string(),
+            generated_at: 3,
+            subject_key: "subject-1".to_string(),
+            filters: CreditProviderRiskPackageQuery {
+                agent_subject: Some("subject-1".to_string()),
+                ..CreditProviderRiskPackageQuery::default()
+            },
+            support_boundary: CreditProviderRiskPackageSupportBoundary::default(),
+            exposure,
+            scorecard,
+            facility_report: CreditFacilityReport {
+                schema: CREDIT_FACILITY_REPORT_SCHEMA.to_string(),
+                generated_at: 3,
+                filters: ExposureLedgerQuery {
+                    agent_subject: Some("subject-1".to_string()),
+                    ..ExposureLedgerQuery::default()
+                },
+                scorecard: CreditScorecardSummary {
+                    matching_receipts: 1,
+                    returned_receipts: 1,
+                    matching_decisions: 0,
+                    returned_decisions: 0,
+                    currencies: vec!["USD".to_string()],
+                    mixed_currency_book: false,
+                    confidence: CreditScorecardConfidence::High,
+                    band: CreditScorecardBand::Prime,
+                    overall_score: 0.95,
+                    anomaly_count: 0,
+                    probationary: false,
+                },
+                disposition: CreditFacilityDisposition::Grant,
+                prerequisites: CreditFacilityPrerequisites {
+                    minimum_runtime_assurance_tier: RuntimeAssuranceTier::Verified,
+                    runtime_assurance_met: true,
+                    certification_required: false,
+                    certification_met: true,
+                    manual_review_required: false,
+                },
+                support_boundary: CreditFacilitySupportBoundary::default(),
+                terms: None,
+                findings: Vec::new(),
+            },
+            compliance_score: None,
+            latest_facility: None,
+            runtime_assurance: None,
+            certification: CreditCertificationState {
+                required: false,
+                state: None,
+                artifact_id: None,
+                checked_at: None,
+                published_at: None,
+            },
+            recent_loss_history: CreditRecentLossHistory {
+                summary: CreditRecentLossSummary {
+                    matching_loss_events: 0,
+                    returned_loss_events: 0,
+                    failed_settlement_events: 0,
+                    provisional_loss_events: 0,
+                    recovered_events: 0,
+                },
+                entries: Vec::new(),
+            },
+            evidence_refs: Vec::new(),
+        })
     }
 
     /// Build a signed adjudication whose adjudicator is NOT on the roster.
-    /// The nested chain just needs to type-check; it is never validated because
-    /// the roster gate fires first.
+    /// Every nested artifact is signed in its registered role, so the chain
+    /// verifies under `TestAuthority` and the roster gate is what refuses it.
     fn sample_signed_off_roster_adjudication() -> SignedLiabilityClaimAdjudication {
         let risk_package = stub_risk_package();
         let provider_policy = LiabilityProviderPolicyReference {
@@ -1961,7 +1992,13 @@ mod roster_enforcement {
             capital_instruction: stub_capital_instruction(),
             note: None,
         };
-        build_liability_claim_payout_instruction_artifact(&request, 1_700_010_900, policy)
+        let authority = TestAuthority::new(Vec::new());
+        build_liability_claim_payout_instruction_artifact(
+            &request,
+            1_700_010_900,
+            policy,
+            &authority.keys(),
+        )
     }
 
     fn stub_payout_receipt_wrapping(
@@ -1993,41 +2030,36 @@ mod roster_enforcement {
     }
 
     fn stub_capital_book() -> SignedCapitalBookReport {
-        let kp = Keypair::generate();
-        SignedCapitalBookReport::sign(
-            CapitalBookReport {
-                schema: CAPITAL_BOOK_REPORT_SCHEMA.to_string(),
-                generated_at: 1_700_000_100,
-                query: CapitalBookQuery {
-                    agent_subject: Some("subject-1".to_string()),
-                    ..CapitalBookQuery::default()
-                },
-                subject_key: "subject-1".to_string(),
-                support_boundary: CapitalBookSupportBoundary::default(),
-                summary: CapitalBookSummary {
-                    matching_receipts: 0,
-                    returned_receipts: 0,
-                    matching_facilities: 0,
-                    returned_facilities: 0,
-                    matching_bonds: 0,
-                    returned_bonds: 0,
-                    matching_loss_events: 0,
-                    returned_loss_events: 0,
-                    currencies: vec!["USD".to_string()],
-                    mixed_currency_book: false,
-                    funding_sources: 0,
-                    ledger_events: 0,
-                    truncated_receipts: false,
-                    truncated_facilities: false,
-                    truncated_bonds: false,
-                    truncated_loss_events: false,
-                },
-                sources: Vec::new(),
-                events: Vec::new(),
+        sign_export(CapitalBookReport {
+            schema: CAPITAL_BOOK_REPORT_SCHEMA.to_string(),
+            generated_at: 1_700_000_100,
+            query: CapitalBookQuery {
+                agent_subject: Some("subject-1".to_string()),
+                ..CapitalBookQuery::default()
             },
-            &kp,
-        )
-        .test_unwrap("sign capital book")
+            subject_key: "subject-1".to_string(),
+            support_boundary: CapitalBookSupportBoundary::default(),
+            summary: CapitalBookSummary {
+                matching_receipts: 0,
+                returned_receipts: 0,
+                matching_facilities: 0,
+                returned_facilities: 0,
+                matching_bonds: 0,
+                returned_bonds: 0,
+                matching_loss_events: 0,
+                returned_loss_events: 0,
+                currencies: vec!["USD".to_string()],
+                mixed_currency_book: false,
+                funding_sources: 0,
+                ledger_events: 0,
+                truncated_receipts: false,
+                truncated_facilities: false,
+                truncated_bonds: false,
+                truncated_loss_events: false,
+            },
+            sources: Vec::new(),
+            events: Vec::new(),
+        })
     }
 
     fn build_settlement_instruction_with_policy(
@@ -2035,7 +2067,7 @@ mod roster_enforcement {
         policy: &RosterPolicy,
     ) -> Result<LiabilityClaimSettlementInstructionArtifact, CliError> {
         let payout_receipt = stub_payout_receipt_wrapping(adjudication);
-        let kp = Keypair::generate();
+        let kp = Keypair::from_seed(&[FACILITY_PROVIDER_SEED; 32]);
         let facility_provider_id = kp.public_key().id().to_hex();
         let request = LiabilityClaimSettlementInstructionIssueRequest {
             payout_receipt,
@@ -2075,11 +2107,13 @@ mod roster_enforcement {
         };
         let capital_authority =
             TrustedCapitalAuthority::new(vec![kp.public_key()]).test_unwrap("capital authority");
+        let authority = TestAuthority::new(capital_authority.keys().to_vec());
         build_liability_claim_settlement_instruction_artifact(
             &request,
             1_700_011_100,
             policy,
             &capital_authority,
+            &authority.keys(),
         )
     }
 
@@ -2130,6 +2164,8 @@ mod roster_enforcement {
             roster_anchor: "anchor-b".to_string(),
         };
         let off_roster = sample_signed_off_roster_adjudication();
+        let authority = TestAuthority::new(Vec::new());
+        let keys = authority.keys();
         // Build a request whose adjudicator IS on the roster so the gate passes.
         let on_roster_dispute = off_roster.body.dispute.clone();
         // request_base uses rule-a; request_rule_b uses rule-b but same anchor.
@@ -2145,15 +2181,27 @@ mod roster_enforcement {
             decision_rule_ref: Some("rule.full-settlement.v1".to_string()),
             ..request_base.clone()
         };
-        let artifact_anchor_a =
-            build_liability_claim_adjudication_artifact(&request_base, 1_700_010_800, &policy_a)
-                .test_unwrap("build with anchor-a");
-        let artifact_anchor_b =
-            build_liability_claim_adjudication_artifact(&request_base, 1_700_010_800, &policy_b)
-                .test_unwrap("build with anchor-b");
-        let artifact_rule_b =
-            build_liability_claim_adjudication_artifact(&request_rule_b, 1_700_010_800, &policy_a)
-                .test_unwrap("build with rule-b");
+        let artifact_anchor_a = build_liability_claim_adjudication_artifact(
+            &request_base,
+            1_700_010_800,
+            &policy_a,
+            &keys,
+        )
+        .test_unwrap("build with anchor-a");
+        let artifact_anchor_b = build_liability_claim_adjudication_artifact(
+            &request_base,
+            1_700_010_800,
+            &policy_b,
+            &keys,
+        )
+        .test_unwrap("build with anchor-b");
+        let artifact_rule_b = build_liability_claim_adjudication_artifact(
+            &request_rule_b,
+            1_700_010_800,
+            &policy_a,
+            &keys,
+        )
+        .test_unwrap("build with rule-b");
 
         // Varying roster_anchor must change the id.
         assert_ne!(
