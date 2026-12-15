@@ -420,7 +420,6 @@ fn corpus_path() -> PathBuf {
 }
 
 #[test]
-#[ignore = "pq-cutover-wave-8: tests/bindings/fixtures/protocol-primitives-v1.json"]
 fn protocol_primitives_receipt_cases_are_current() {
     let path = corpus_path();
     let committed = fs::read_to_string(&path).unwrap();
