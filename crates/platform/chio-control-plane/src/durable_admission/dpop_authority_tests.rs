@@ -13,10 +13,20 @@ use serde_json::json;
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 fn unattached_kernel(
-    runtime: &DurableAdmissionRuntime,
+    _runtime: &DurableAdmissionRuntime,
     clock: Arc<dyn Clock>,
 ) -> Result<ChioKernel, Box<dyn std::error::Error>> {
-    let inputs = crate::kernel_builder::tests::inputs(crate::test_keys::durable_kernel_keypair())?;
+    kernel_from_inputs(
+        crate::kernel_builder::tests::inputs(crate::test_keys::durable_kernel_keypair())?,
+        clock,
+    )
+}
+
+/// A kernel with no durable store attached, installed with `inputs`.
+pub(super) fn kernel_from_inputs(
+    inputs: crate::kernel_builder::KernelAuthorityInputs,
+    clock: Arc<dyn Clock>,
+) -> Result<ChioKernel, Box<dyn std::error::Error>> {
     Ok(ChioKernel::new_with_clock(
         KernelConfig {
             authorities: inputs.authorities,

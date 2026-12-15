@@ -320,6 +320,7 @@ fn write_authority_seed_file(path: &Path, keypair: &Keypair) -> Result<(), CliEr
     reason = "Test and proof fixtures deliberately fail on violated setup invariants."
 )]
 mod tests {
+    use std::sync::Arc;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     use super::*;

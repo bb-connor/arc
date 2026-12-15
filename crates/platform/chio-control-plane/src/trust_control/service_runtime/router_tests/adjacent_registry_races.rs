@@ -398,22 +398,16 @@ async fn issued_token(
 
 /// The pinned Subject signer of every registry policy in these tests.
 fn policy_pins() -> std::sync::Arc<chio_core::crypto::DisjointRoleKeys> {
-    std::sync::Arc::new(
-        chio_core::crypto::DisjointRoleKeys::from_pins([(
-            chio_core::crypto::AuthorityRole::Subject,
-            Keypair::from_seed(&[41; 32]).public_key(),
-        )])
-        .test_unwrap(),
-    )
+    std::sync::Arc::new(crate::test_keys::pins(&[(
+        chio_core::crypto::AuthorityRole::Subject,
+        41,
+    )]))
 }
 
 fn policy(policy_id: &str) -> Result<SignedPassportVerifierPolicy, Box<dyn std::error::Error>> {
     let now = chio_test_support::clock::unix_seconds();
     Ok(chio_credentials::create_signed_passport_verifier_policy(
-        &chio_core::crypto::RoleSigner::new(
-            chio_core::crypto::AuthorityRole::Subject,
-            std::sync::Arc::new(Keypair::from_seed(&[41; 32])),
-        ),
+        &crate::test_keys::role_signer(41, chio_core::crypto::AuthorityRole::Subject),
         policy_id,
         "verifier",
         now,

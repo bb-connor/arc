@@ -10,10 +10,7 @@ fn finding_challenge_governance_charter_must_be_issued_inside_the_pinned_window(
         .case_governance_policies
         .get_mut()
         .map_err(|_| "governance-policy index lock is poisoned")?
-        .insert(
-            signed_envelope_sha256(&governance.charter)?,
-            historical_policy,
-        );
+        .insert(governance.charter.body_ref()?, historical_policy);
     let live = deployment.coordinator(FindingDisputeLockDisposition::Forfeited)?;
     let ready = ready_to_uphold(&deployment, &live)?;
     let coordinator = deployment.coordinator(FindingDisputeLockDisposition::Forfeited)?;
@@ -53,29 +50,23 @@ fn finding_challenge_governance_charter_must_be_issued_inside_the_pinned_window(
 /// key after the split, no longer verifies one.
 #[test]
 fn governance_case_signed_by_the_capability_key_is_refused() -> TestResult {
-    use chio_core::crypto::{AuthorityRole, RoleSigner};
     let config = market_config();
     let case = governance()?.sanction_case;
     case.clone().verify(&config)?;
 
-    let capability = keypair(70);
-    assert!(SignedGenericGovernanceCase::sign(
-        case.body.clone(),
-        &RoleSigner::new(AuthorityRole::Capability, Arc::new(capability.clone())),
-    )
-    .is_err());
+    let capability = 70;
+    assert!(SignedGenericGovernanceCase::sign(case.body.clone(), &capability_signer(capability))
+        .is_err());
     let forged = SignedGenericGovernanceCase::sign(
         case.body.clone(),
-        &RoleSigner::new(AuthorityRole::GovernanceAuthority, Arc::new(capability)),
+        &role_signer(capability, AuthorityRole::GovernanceAuthority),
     )?;
     assert!(forged.verify(&config).is_err());
 
+    // The governance root, seed 1, signs verifier profiles as `Subject`.
     let by_root = SignedGenericGovernanceCase::sign(
         case.body,
-        &RoleSigner::new(
-            AuthorityRole::GovernanceAuthority,
-            Arc::new(governance_root_keypair()),
-        ),
+        &role_signer(1, AuthorityRole::GovernanceAuthority),
     )?;
     assert!(by_root.verify(&config).is_err());
     Ok(())
@@ -86,26 +77,24 @@ fn governance_case_signed_by_the_capability_key_is_refused() -> TestResult {
 /// neither an unenrolled key nor a `Subject` authority verifies one.
 #[test]
 fn penalty_signed_by_the_capability_key_is_refused() -> TestResult {
-    use chio_core::crypto::{AuthorityRole, RoleSigner};
     let config = market_config();
     let penalty = fixture_slash_penalty()?;
     penalty.clone().verify(&config)?;
 
-    let capability = keypair(70);
-    assert!(SignedOpenMarketPenalty::sign(
-        penalty.body.clone(),
-        &RoleSigner::new(AuthorityRole::Capability, Arc::new(capability.clone())),
-    )
-    .is_err());
+    let capability = 70;
+    assert!(
+        SignedOpenMarketPenalty::sign(penalty.body.clone(), &capability_signer(capability))
+            .is_err()
+    );
     let forged = SignedOpenMarketPenalty::sign(
         penalty.body.clone(),
-        &RoleSigner::new(AuthorityRole::GovernanceAuthority, Arc::new(capability)),
+        &role_signer(capability, AuthorityRole::GovernanceAuthority),
     )?;
     assert!(forged.verify(&config).is_err());
 
     let by_evaluator = SignedOpenMarketPenalty::sign(
         penalty.body,
-        &RoleSigner::new(AuthorityRole::GovernanceAuthority, Arc::new(keypair(31))),
+        &role_signer(31, AuthorityRole::GovernanceAuthority),
     )?;
     assert!(by_evaluator.verify(&config).is_err());
     Ok(())

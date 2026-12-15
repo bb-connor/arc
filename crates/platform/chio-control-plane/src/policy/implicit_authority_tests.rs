@@ -1,6 +1,6 @@
 use super::load_policy;
 use chio_core::capability::{scope::ChioScope, token::CapabilityToken};
-use chio_core::{Keypair, PublicKey};
+use chio_core::PublicKey;
 use chio_kernel::{
     ChioKernel, KernelError, NestedFlowBridge, ToolCallRequest, ToolCallResponse,
     ToolServerConnection, Verdict,
@@ -60,12 +60,17 @@ impl Fixture {
         let loaded = load_policy(&path)?;
         let defaults = loaded.default_capabilities.clone();
         let policy_hash = loaded.identity.runtime_hash.clone();
-        let issuer = Keypair::generate();
-        let subject = Keypair::generate().public_key();
-        let mut kernel = crate::build_kernel(loaded, &issuer);
+        // Receipt seed 71 matches the test receipt trust; the Capability
+        // slot holds seed 43 (kernel_builder test inputs).
+        let subject = crate::test_keys::public_key(63);
+        let mut kernel = crate::build_kernel(
+            loaded,
+            crate::kernel_builder::tests::inputs(crate::test_keys::keypair(71))?,
+        )?;
         crate::configure_receipt_store(
             &mut kernel,
             Some(&directory.path().join("receipts.sqlite3")),
+            Some(&crate::trust_control::TrustServiceConfig::test_receipt_trust()),
             None,
             None,
         )?;
@@ -79,8 +84,8 @@ impl Fixture {
         kernel.register_tool_server(Box::new(ReadServer(Arc::clone(&invocations))));
         let capabilities = crate::issue_default_capabilities(&kernel, &subject, &defaults)?;
         for capability in &capabilities {
-            assert!(capability.verify_integrity_embedded_key()?);
-            assert_eq!(capability.subject, subject);
+            assert!(capability.verify_signature(&crate::test_keys::public_key(43))?);
+            assert_eq!(capability.subject, subject.id());
         }
         Ok(Self {
             kernel,

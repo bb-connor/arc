@@ -3,7 +3,6 @@
 use super::*;
 use axum::body::Body;
 use axum::http::{header::AUTHORIZATION, Request};
-use chio_core::crypto::Keypair;
 use chio_core::receipt::body::ChioReceipt;
 use chio_store_sqlite::receipt_query_snapshot::{
     ReceiptQuerySnapshotConfig, ReceiptQuerySnapshotState, ReceiptQuerySnapshots,
@@ -30,8 +29,11 @@ impl Drop for Fixture {
 async fn fixture() -> Result<Fixture, Box<dyn std::error::Error>> {
     let directory = chio_test_support::private_tempdir()?;
     let path = directory.path().join("receipts.db");
-    let store = Arc::new(SqliteReceiptStore::open(&path)?);
-    let signer = Keypair::from_seed(&[61; 32]);
+    let store = Arc::new(SqliteReceiptStore::open(
+        &path,
+        TrustServiceConfig::test_receipt_trust(),
+    )?);
+    let signer = super::receipt_store_ownership_tests::receipt_signer();
     let template = super::receipt_store_ownership_tests::signed_receipt(&signer)?.body();
     for (id, tenant) in [
         ("receipt-tenant-a", "tenant-a"),
@@ -158,7 +160,9 @@ async fn tenant_credential_reads_only_its_tenant_on_receipt_query_and_tool_list(
 async fn tenant_credential_reads_only_its_tenant_on_agent_receipts() -> TestResult {
     let fixture = fixture().await?;
     let subject =
-        super::receipt_store_ownership_tests::signed_receipt(&Keypair::from_seed(&[61; 32]))?
+        super::receipt_store_ownership_tests::signed_receipt(
+            &super::receipt_store_ownership_tests::receipt_signer(),
+        )?
             .body()
             .signer
             .to_hex();

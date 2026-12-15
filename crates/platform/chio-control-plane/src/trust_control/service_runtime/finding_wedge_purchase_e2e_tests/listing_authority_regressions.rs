@@ -8,10 +8,11 @@ fn coordinator_with_listing(
         authority.finding_market_store(),
         authority.admission_operation_store(),
         authority.tool_outcome_store(),
-        keypair(16),
-        &keypair(16).public_key(),
-        keypair(17),
-        &keypair(17).public_key(),
+        shared_role_signer(16, AuthorityRole::Subject),
+        &public_key(16),
+        shared_role_signer(17, AuthorityRole::Subject),
+        &public_key(17),
+        shared_role_signer(RESERVATION_SEED, AuthorityRole::FindingPool),
         authority_status,
         &authority_pin(37, "authority-status"),
         &market_config().status_feed_operator,
@@ -185,19 +186,19 @@ async fn wedge_purchase_exact_replay_ignores_later_listing_retirement() -> TestR
 #[test]
 fn listing_signed_by_the_capability_key_is_refused() -> TestResult {
     let web = MarketWeb::build(RevealCase::honest())?;
-    let capability = keypair(70);
-    let body = listing_body(capability.public_key().id(), &web.finding)?;
+    const CAPABILITY_SEED: u8 = 70;
+    let body = listing_body(key_id(CAPABILITY_SEED), &web.finding)?;
     assert!(SignedGenericListing::sign(
         body.clone(),
-        &RoleSigner::new(AuthorityRole::Capability, Arc::new(capability.clone())),
+        &role_signer(CAPABILITY_SEED, AuthorityRole::Capability),
     )
     .is_err());
 
     let forged = SignedGenericListing::sign(
         body,
-        &RoleSigner::new(AuthorityRole::Subject, Arc::new(capability.clone())),
+        &role_signer(CAPABILITY_SEED, AuthorityRole::Subject),
     )?;
-    let namespace = build_namespace(capability.public_key().id())?;
+    let namespace = build_namespace(key_id(CAPABILITY_SEED))?;
     assert!(market_config().verify_listing(&forged, &namespace).is_err());
     Ok(())
 }
@@ -211,7 +212,7 @@ fn listing_signed_by_a_key_other_than_the_recorded_namespace_owner_is_refused() 
     let config = market_config();
     config.verify_listing(&web.listing, &web.namespace)?;
 
-    let other_party = keypair(31);
+    let other_party = role_signer(BUYER_SEED, AuthorityRole::Subject);
     let claimed = build_listing(&other_party, &web.finding)?;
     assert!(config.verify_listing(&claimed, &web.namespace).is_err());
     Ok(())
@@ -223,9 +224,9 @@ fn listing_signed_by_a_key_other_than_the_recorded_namespace_owner_is_refused() 
 #[test]
 fn listing_signed_by_a_key_outside_the_seller_set_is_refused() -> TestResult {
     let web = MarketWeb::build(RevealCase::honest())?;
-    let outsider = keypair(71);
-    let listing = build_listing(&outsider, &web.finding)?;
-    let namespace = build_namespace(outsider.public_key().id())?;
+    const OUTSIDER_SEED: u8 = 71;
+    let listing = build_listing(&role_signer(OUTSIDER_SEED, AuthorityRole::Subject), &web.finding)?;
+    let namespace = build_namespace(key_id(OUTSIDER_SEED))?;
     assert!(market_config()
         .verify_listing(&listing, &namespace)
         .is_err());
@@ -233,7 +234,7 @@ fn listing_signed_by_a_key_outside_the_seller_set_is_refused() -> TestResult {
     // A namespace record no governance authority signed names nothing.
     let unsigned_namespace = SignedGenericNamespace::sign(
         web.namespace.body.clone(),
-        &RoleSigner::new(AuthorityRole::GovernanceAuthority, Arc::new(keypair(72))),
+        &role_signer(72, AuthorityRole::GovernanceAuthority),
     )?;
     assert!(market_config()
         .verify_listing(&web.listing, &unsigned_namespace)
@@ -255,7 +256,7 @@ fn listing_source_artifact_digest_is_the_source_body_digest() -> TestResult {
     );
     let mut unsigned = web.finding.clone();
     unsigned.signature = String::new();
-    let resigned = sign_finding(unsigned, &keypair(3))?;
+    let resigned = sign_finding(unsigned, &role_signer(3, AuthorityRole::Subject))?;
     assert_eq!(compute_finding_id(&resigned)?, body_digest);
 
     let now = unix_timestamp_now().unwrap_or_else(|error| panic!("trusted fixture clock: {error}"));
@@ -268,7 +269,7 @@ fn listing_source_artifact_digest_is_the_source_body_digest() -> TestResult {
     body.compatibility.source_artifact_sha256 = digest_of(&web.finding)?;
     whole_artifact.listing.listing = SignedGenericListing::sign(
         body,
-        &RoleSigner::new(AuthorityRole::Subject, Arc::new(web.operator.clone())),
+        &role_signer(LISTING_SEED, AuthorityRole::Subject),
     )?;
     assert!(matches!(
         whole_artifact.verify_at(&config, now),

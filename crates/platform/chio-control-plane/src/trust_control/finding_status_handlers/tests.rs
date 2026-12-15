@@ -2,7 +2,7 @@ use super::*;
 use std::fs;
 use std::sync::Arc;
 
-use crate::test_keys::{key_id, keypair, pk1, public_key, role_signer, schema_signer};
+use crate::test_keys::{key_id, keypair, pins, pk1, role_signer, schema_signer};
 use chio_core::crypto::AuthorityRole;
 use chio_core::receipt::lineage::SignedBodyRef;
 use chio_kernel::finding_purchase::{FindingStatusProofContextView, FindingStatusProofVerifier};
@@ -377,12 +377,8 @@ fn retained_finding_rejects_a_self_authorized_voluntary_source(
     );
     let finding: chio_finding::Finding = serde_json::from_str(raw)?;
     // The fixture README names the test-only issuer seed.
-    let issuer = public_key(9);
-    let issuer_keys = chio_core::crypto::DisjointRoleKeys::from_pins([(
-        chio_core::crypto::AuthorityRole::Subject,
-        issuer.clone(),
-    )])?;
-    let artifact_ref = chio_finding::verify_finding(&finding, &issuer.id(), &issuer_keys)?;
+    let issuer_keys = pins(&[(AuthorityRole::Subject, 9)]);
+    let artifact_ref = chio_finding::verify_finding(&finding, &key_id(9), &issuer_keys)?;
     authority.finding_market_store().put_finding(
         &chio_store_sqlite::FindingRecordInput {
             finding_id: &finding.finding_id,
@@ -678,7 +674,7 @@ fn root_projection_rejects_stale_or_substituted_epoch_authority(
         .test_expect_err("substitute epoch operator must reject");
     assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
 
-    epoch.operator_key = operator.authority.public_key.clone();
+    epoch.operator_key = key_id(OPERATOR_SEED).to_hex();
     epoch.valid_until = NOW;
     let response = require_current_epoch(&operator, &bond, 300, &epoch, NOW)
         .test_expect_err("stale epoch must reject");
