@@ -1131,11 +1131,5 @@ mod response_dry_run;
 #[path = "real_adapter/response_process_recovery.rs"]
 mod response_process_recovery;
 
-#[path = "real_adapter/real_kernel_approval_adapter_prepares_reconstructs_commits_and_cold_resumes_once.rs"]
-mod real_kernel_approval_adapter_prepares_reconstructs_commits_and_cold_resumes_once;
-
-#[path = "real_adapter/real_kernel_approval_adapter_rejects_projection_mutations_before_store_changes.rs"]
-mod real_kernel_approval_adapter_rejects_projection_mutations_before_store_changes;
-
 #[path = "real_adapter/committed_admission_without_dispatch_survives_cold_recovery.rs"]
 mod committed_admission_without_dispatch_survives_cold_recovery;

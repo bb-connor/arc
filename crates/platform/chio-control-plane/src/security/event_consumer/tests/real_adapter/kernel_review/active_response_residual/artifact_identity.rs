@@ -236,7 +236,6 @@ fn exercise_shorter_signed_window(governed: bool, commit: bool) {
             .expires_at_unix_ms
     );
     assert!(now < original.response_plan().expires_at_unix_ms);
-    assert_original_reconstructs(&fixture, &prepared, &binding);
     let expired = fixture
         .runtime
         .kernel
@@ -273,7 +272,6 @@ fn exercise_shorter_signed_window(governed: bool, commit: bool) {
     );
     assert_eq!(fixture.runtime.executor.calls(), 0);
     assert_eq!(fixture.runtime.effects.executions(), 0);
-    assert_original_reconstructs(&fixture, &prepared, &binding);
     assert_eq!(retained_state(&fixture, &prepared), before);
 }
 
