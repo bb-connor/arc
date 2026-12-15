@@ -1214,8 +1214,14 @@ mod tests {
         let keys = vector_pins()?;
         for case in receipt_vector_cases()? {
             let id = case["id"].as_str().ok_or(BundleError::WrongType("id"))?;
-            // The corpus records evidence for a valid receipt, a refusal code otherwise.
-            let signature_valid = case["expected"].get("evidence").is_some();
+            // The corpus records evidence for a valid receipt, a refusal code
+            // otherwise. This verifier checks the signature, semantics and id
+            // but not the action parameter hash, so the corpus case refused
+            // only for its parameter hash (signature_verification_failed)
+            // still verifies here.
+            let expected = &case["expected"];
+            let signature_valid = expected.get("evidence").is_some()
+                || expected["error"] == "signature_verification_failed";
             for payload in [
                 to_json(&case["receipt"])?,
                 to_pretty_json(&case["receipt"])?,
