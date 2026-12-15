@@ -203,74 +203,115 @@ impl Archive {
         policy: &KeyLogPolicy,
         evidence: &CheckpointEquivocationEvidence,
     ) -> Result<()> {
-        // Apply the same authentication rules as reopen before making a
-        // rejected candidate part of the durable audit record.
-        for head in [&evidence.first, &evidence.conflicting] {
-            ensure_local_checkpoint(head, policy)?;
-            verify_checkpoint_evidence(head, policy)?;
+        persist_evidence(connection, policy, evidence, self.conflict_table())
+    }
+
+    /// Record a conflict a sealed head resolved: the verifier dropped the
+    /// unsealed branch. Unlike [`Self::persist_conflict`] it does not halt.
+    pub(crate) fn persist_dropped_branch(
+        self,
+        connection: &Connection,
+        policy: &KeyLogPolicy,
+        evidence: &CheckpointEquivocationEvidence,
+    ) -> Result<()> {
+        persist_evidence(connection, policy, evidence, self.dropped_table()?)
+    }
+
+    fn dropped_table(self) -> Result<&'static str> {
+        match self {
+            Self::Verifier => Ok("verifier_dropped_branches"),
+            Self::Witness => Err(KeyringError::StateInvariant(
+                "a witness holds no dropped branches",
+            )),
         }
-        validate_pair(evidence)?;
-        let bytes = canonical_json_bytes(evidence)?;
-        // A bounded response can produce an oversized pair with a retained
-        // checkpoint. Typed callers can also bypass wire-only witness checks.
-        if !matches!(crate::from_bounded_json::<CheckpointEquivocationEvidence>(&bytes),
-            Ok(ref checked) if checked == evidence)
-        {
-            return Err(KeyringError::StateInvariant(
-                "conflict evidence cannot round trip",
-            ));
-        }
-        let hash = sha256(&bytes).to_string();
-        let table = self.conflict_table();
-        connection.execute(
-            &format!(
-                "INSERT INTO {table} (conflict_hash, canonical_evidence) VALUES (?1, ?2) \
-                 ON CONFLICT(conflict_hash) DO NOTHING"
-            ),
-            params![hash, bytes],
-        )?;
-        // Even on a duplicate the durable row must contain precisely the
-        // evidence checked above. A suppressed write is not a recorded fork.
-        let retained: Option<bool> = connection
-            .query_row(
-                &format!("SELECT canonical_evidence = ?2 FROM {table} WHERE conflict_hash = ?1"),
-                params![hash, bytes],
-                |row| row.get(0),
-            )
-            .optional()?;
-        if retained != Some(true) {
-            return Err(KeyringError::StateInvariant(
-                "conflict evidence was not retained",
-            ));
-        }
-        Ok(())
     }
 
     pub(crate) fn load_conflicts(
         self,
         connection: &Connection,
     ) -> Result<Vec<CheckpointEquivocationEvidence>> {
-        let mut statement = connection.prepare(&format!(
-            "SELECT conflict_hash, CASE WHEN length(canonical_evidence) <= ?1 \
-             THEN canonical_evidence END FROM {} ORDER BY conflict_hash",
-            self.conflict_table()
-        ))?;
-        let limit = i64::try_from(crate::MAX_CANONICAL_RECORD_BYTES)
-            .map_err(|_| KeyringError::NumericRange)?;
-        let mut rows = statement.query([limit])?;
-        let mut conflicts = Vec::new();
-        while let Some(row) = rows.next()? {
-            let bytes = row.get_ref(1)?.as_blob().map_err(|_| {
-                KeyringError::StateInvariant("invalid or oversized conflict evidence")
-            })?;
-            let expected = sha256(bytes).to_string();
-            if row.get_ref(0)?.as_str().ok() != Some(expected.as_str()) {
-                return Err(KeyringError::StateInvariant(
-                    "conflict evidence hash mismatch",
-                ));
-            }
-            conflicts.push(crate::from_bounded_json(bytes)?);
-        }
-        Ok(conflicts)
+        load_evidence(connection, self.conflict_table())
     }
+
+    pub(crate) fn load_dropped_branches(
+        self,
+        connection: &Connection,
+    ) -> Result<Vec<CheckpointEquivocationEvidence>> {
+        load_evidence(connection, self.dropped_table()?)
+    }
+}
+
+fn persist_evidence(
+    connection: &Connection,
+    policy: &KeyLogPolicy,
+    evidence: &CheckpointEquivocationEvidence,
+    table: &str,
+) -> Result<()> {
+    // Apply the same authentication rules as reopen before making a
+    // rejected candidate part of the durable audit record.
+    for head in [&evidence.first, &evidence.conflicting] {
+        ensure_local_checkpoint(head, policy)?;
+        verify_checkpoint_evidence(head, policy)?;
+    }
+    validate_pair(evidence)?;
+    let bytes = canonical_json_bytes(evidence)?;
+    // A bounded response can produce an oversized pair with a retained
+    // checkpoint. Typed callers can also bypass wire-only witness checks.
+    if !matches!(crate::from_bounded_json::<CheckpointEquivocationEvidence>(&bytes),
+        Ok(ref checked) if checked == evidence)
+    {
+        return Err(KeyringError::StateInvariant(
+            "conflict evidence cannot round trip",
+        ));
+    }
+    let hash = sha256(&bytes).to_string();
+    connection.execute(
+        &format!(
+            "INSERT INTO {table} (conflict_hash, canonical_evidence) VALUES (?1, ?2) \
+             ON CONFLICT(conflict_hash) DO NOTHING"
+        ),
+        params![hash, bytes],
+    )?;
+    // Even on a duplicate the durable row must contain precisely the
+    // evidence checked above. A suppressed write is not a recorded fork.
+    let retained: Option<bool> = connection
+        .query_row(
+            &format!("SELECT canonical_evidence = ?2 FROM {table} WHERE conflict_hash = ?1"),
+            params![hash, bytes],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if retained != Some(true) {
+        return Err(KeyringError::StateInvariant(
+            "conflict evidence was not retained",
+        ));
+    }
+    Ok(())
+}
+
+fn load_evidence(
+    connection: &Connection,
+    table: &str,
+) -> Result<Vec<CheckpointEquivocationEvidence>> {
+    let mut statement = connection.prepare(&format!(
+        "SELECT conflict_hash, CASE WHEN length(canonical_evidence) <= ?1 \
+         THEN canonical_evidence END FROM {table} ORDER BY conflict_hash"
+    ))?;
+    let limit = i64::try_from(crate::MAX_CANONICAL_RECORD_BYTES)
+        .map_err(|_| KeyringError::NumericRange)?;
+    let mut rows = statement.query([limit])?;
+    let mut conflicts = Vec::new();
+    while let Some(row) = rows.next()? {
+        let bytes = row.get_ref(1)?.as_blob().map_err(|_| {
+            KeyringError::StateInvariant("invalid or oversized conflict evidence")
+        })?;
+        let expected = sha256(bytes).to_string();
+        if row.get_ref(0)?.as_str().ok() != Some(expected.as_str()) {
+            return Err(KeyringError::StateInvariant(
+                "conflict evidence hash mismatch",
+            ));
+        }
+        conflicts.push(crate::from_bounded_json(bytes)?);
+    }
+    Ok(conflicts)
 }

@@ -980,12 +980,6 @@
       "schemaFile": "spec/schemas/chio-econsim/v1/scenario-result.schema.json"
     },
     {
-      "schema": "chio.econsim.qualification-matrix.v1",
-      "artifactKind": "economic_simulation_qualification_matrix",
-      "introducedBy": "economic-wind-tunnel-v1",
-      "schemaFile": "spec/schemas/chio-econsim/v1/qualification-matrix.schema.json"
-    },
-    {
       "schema": "chio.correlated-finding.v1",
       "artifactKind": "correlated_finding",
       "introducedBy": "active-defense-v1",
@@ -2957,13 +2951,6 @@
       "schemaFile": "spec/schemas/chio-wire/v1/receipt/http-receipt.schema.json"
     },
     {
-      "schema": "chio.idp-key-snapshot.v1",
-      "artifactKind": "idp_key_snapshot",
-      "introducedBy": "root-authority-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/root_authority/idp-key-snapshot.schema.json",
-      "payloadSchemaFile": "spec/schemas/chio-wire/v1/root_authority/idp-key-snapshot-body.schema.json"
-    },
-    {
       "schema": "chio.key-binding-certificate.v1",
       "artifactKind": "key_binding_certificate",
       "introducedBy": "signing-wrapper-v1",
@@ -3627,12 +3614,6 @@
       "introducedBy": "swarm-authority-v1",
       "schemaFile": "spec/schemas/chio-swarm/v1/terminal-graph-receipt.schema.json",
       "payloadSchemaFile": "spec/schemas/chio-wire/v1/swarm/swarm-terminal-graph-receipt-body.schema.json"
-    },
-    {
-      "schema": "chio.tee-bless-audit.v1",
-      "artifactKind": "tee_bless_audit",
-      "introducedBy": "signing-wrapper-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/runtime/tee-bless-audit.schema.json"
     },
     {
       "schema": "chio.tee-capture-frame.v1",

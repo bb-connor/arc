@@ -20,7 +20,10 @@ fn activated_authority(
     directory: &std::path::Path,
 ) -> (chio_store_sqlite::SqliteAuthorityStore, DpopReplayAuthority) {
     let authority = durable_admission_authority(directory);
-    let durable = DurableAdmissionStores::serving(&authority);
+    let durable = DurableAdmissionStores::serving(
+        &authority,
+        crate::proxy::test_custody::original_admission_custody(),
+    );
     let operations = authority.admission_operation_store();
     let source = chio_kernel::dpop::DpopNonceStore::with_clock(
         8,
@@ -103,7 +106,10 @@ impl DpopFixture {
     fn without_caller_executor(signer: Keypair) -> Self {
         let directory = tempfile::tempdir().test_unwrap();
         let (authority, domain) = activated_authority(directory.path());
-        let durable = DurableAdmissionStores::serving(&authority);
+        let durable = DurableAdmissionStores::serving(
+            &authority,
+            crate::proxy::test_custody::original_admission_custody(),
+        );
         let budget = Arc::clone(&durable.budget_store);
         let state = mediated_test_state_with_durable_admission(
             signer,
@@ -240,7 +246,7 @@ fn mediation_refuses_configured_dpop_without_durable_admission() {
     let signer = Keypair::generate();
     let fixture = DpopFixture::new(signer.clone());
     let error = build_mediation_kernel(
-        &signer,
+        &crate::proxy::test_custody::signers_with_capability(&signer),
         MediationBudget::Configured(Arc::new(InMemoryBudgetStore::new())),
         MediationPolicy {
             dpop_replay_authority: Some(&fixture.domain),
@@ -263,7 +269,7 @@ fn evaluator_refuses_configured_dpop_without_durable_admission() {
     let fixture = DpopFixture::new(signer.clone());
     let error = RequestEvaluator::new_with_durable_stores_and_admission(
         Vec::new(),
-        signer,
+        test_custody::signers().http_authority_signers(),
         chio_core_types::sha256_hex(b"dpop-http-policy"),
         Arc::new(InMemoryApprovalStore::new()),
         Vec::new(),

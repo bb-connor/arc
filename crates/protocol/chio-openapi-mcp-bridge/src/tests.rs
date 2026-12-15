@@ -5,25 +5,51 @@ use chio_core::capability::{
     scope::{ChioScope, Operation, ToolGrant},
     token::CapabilityToken,
 };
+use chio_core::crypto::{AuthorityRole, Keypair, RoleSigner};
 use chio_kernel::{
-    ChioKernel, KernelConfig, RuntimeAdmissionContext, RuntimeAdmissionDecision,
-    RuntimeAdmissionHook, ToolCallRequest, Verdict, DEFAULT_CHECKPOINT_BATCH_SIZE,
-    DEFAULT_MAX_STREAM_DURATION_SECS, DEFAULT_MAX_STREAM_TOTAL_BYTES,
+    AuthorityProfile, ChioKernel, KernelAuthorities, KernelAuthoritiesSpec, KernelConfig,
+    RuntimeAdmissionContext, RuntimeAdmissionDecision, RuntimeAdmissionHook, ToolCallRequest,
+    Verdict, DEFAULT_CHECKPOINT_BATCH_SIZE, DEFAULT_MAX_STREAM_DURATION_SECS,
+    DEFAULT_MAX_STREAM_TOTAL_BYTES,
 };
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
-fn valid_test_public_key() -> String {
-    chio_core::Keypair::from_seed(&[17u8; 32])
-        .public_key()
-        .to_hex()
+/// The Manifest-role signer the petstore fixtures register.
+const PETSTORE_MANIFEST_SEED: [u8; 32] = [17u8; 32];
+
+/// Manifest-role signer and its registered public key for `seed`.
+fn manifest_signer(seed: [u8; 32]) -> (PublicKey, RoleSigner) {
+    let keypair = Keypair::from_seed(&seed);
+    let public_key = keypair.public_key();
+    (
+        public_key,
+        RoleSigner::new(AuthorityRole::Manifest, Arc::new(keypair)),
+    )
+}
+
+fn role_signer(role: AuthorityRole) -> RoleSigner {
+    RoleSigner::new(role, Arc::new(Keypair::generate()))
 }
 
 fn test_kernel_config() -> KernelConfig {
-    let keypair = chio_core::Keypair::generate();
+    let authorities = KernelAuthorities::new(
+        KernelAuthoritiesSpec {
+            receipt: role_signer(AuthorityRole::Receipt),
+            dispatch: role_signer(AuthorityRole::Dispatch),
+            capability: role_signer(AuthorityRole::Capability),
+            checkpoint: None,
+            finding_pool: None,
+            exempt_dsse: None,
+        },
+        AuthorityProfile::Local,
+    )
+    .unwrap_or_else(|error| panic!("test kernel authorities: {error}"));
     KernelConfig {
-        ca_public_keys: vec![keypair.public_key()],
-        keypair,
+        authorities: Arc::new(authorities),
+        verify_only_keys: Default::default(),
+        capability_issuers: Default::default(),
+        capability_trust_roots: Default::default(),
         max_delegation_depth: 8,
         policy_hash: "test-policy".to_string(),
         allow_sampling: false,
@@ -43,7 +69,7 @@ fn test_kernel_config() -> KernelConfig {
 
 fn capability_for_tool(
     kernel: &ChioKernel,
-    subject: &chio_core::Keypair,
+    subject: &Keypair,
     server_id: &str,
     tool_name: &str,
 ) -> CapabilityToken {
@@ -185,7 +211,7 @@ fn petstore_config() -> BridgeConfig {
         server_id: "petstore-bridge".to_string(),
         server_name: "Petstore Bridge".to_string(),
         server_version: "1.0.0".to_string(),
-        public_key: valid_test_public_key(),
+        signer_public_key: manifest_signer(PETSTORE_MANIFEST_SEED).0,
         base_url: "https://api.example.com".to_string(),
         egress_contract: None,
     }
@@ -278,18 +304,19 @@ fn flow_spec() -> (String, Value) {
 
 fn admit_bridge(
     bridge: &OpenApiMcpBridge,
-    keypair: &chio_core::Keypair,
+    seed: [u8; 32],
     topology: chio_manifest::RuntimeToolTopology,
 ) -> chio_manifest::VerifiedManifestRegistry {
-    admit_manifest(bridge.manifest(), keypair, topology)
+    admit_manifest(bridge.manifest(), seed, topology)
 }
 
 fn admit_manifest(
     manifest: &chio_manifest::ToolManifest,
-    keypair: &chio_core::Keypair,
+    seed: [u8; 32],
     topology: chio_manifest::RuntimeToolTopology,
 ) -> chio_manifest::VerifiedManifestRegistry {
-    let signed = chio_manifest::sign_manifest(manifest, keypair)
+    let (registered_key, signer) = manifest_signer(seed);
+    let signed = chio_manifest::sign_manifest(manifest, &signer)
         .unwrap_or_else(|error| panic!("sign bridge manifest: {error}"));
     let policies = signed
         .manifest
@@ -331,7 +358,13 @@ fn admit_manifest(
         .collect::<BTreeMap<_, _>>();
     let mut registry = chio_manifest::VerifiedManifestRegistry::default();
     registry
-        .register(signed, &keypair.public_key(), &policies, &topologies)
+        .register(
+            signed,
+            &manifest.server_id,
+            &registered_key,
+            &policies,
+            &topologies,
+        )
         .unwrap_or_else(|error| panic!("admit bridge manifest: {error}"));
     registry
 }
@@ -341,19 +374,15 @@ fn admitted_flow_bridge() -> (
     chio_manifest::VerifiedManifestRegistry,
     Value,
 ) {
-    let keypair = chio_core::Keypair::from_seed(&[23_u8; 32]);
+    let seed = [23_u8; 32];
     let mut config = petstore_config();
     config.server_id = "flow-api".to_string();
     config.server_name = "Flow API Bridge".to_string();
-    config.public_key = keypair.public_key().to_hex();
+    config.signer_public_key = manifest_signer(seed).0;
     let (spec, expected_flow) = flow_spec();
     let bridge = OpenApiMcpBridge::from_spec(&spec, config)
         .unwrap_or_else(|error| panic!("build flow bridge: {error}"));
-    let registry = admit_bridge(
-        &bridge,
-        &keypair,
-        chio_manifest::RuntimeToolTopology::remote(),
-    );
+    let registry = admit_bridge(&bridge, seed, chio_manifest::RuntimeToolTopology::remote());
     (bridge, registry, expected_flow)
 }
 
@@ -424,11 +453,10 @@ fn bridge_route_bindings_match_operations() {
 
 #[test]
 fn registry_bound_mcp_tools_list_entries() {
-    let keypair = chio_core::Keypair::from_seed(&[17_u8; 32]);
     let bridge = OpenApiMcpBridge::from_spec(PETSTORE_SPEC, petstore_config()).unwrap();
     let registry = admit_bridge(
         &bridge,
-        &keypair,
+        PETSTORE_MANIFEST_SEED,
         chio_manifest::RuntimeToolTopology::remote(),
     );
     let mcp_tools = bridge.registry_bound_mcp_tools(&registry).unwrap();
@@ -491,18 +519,18 @@ fn registry_bound_mcp_export_preserves_canonical_openapi_flow() {
 
 #[test]
 fn registry_bound_mcp_export_rejects_same_name_different_manifest() {
-    let keypair = chio_core::Keypair::from_seed(&[24_u8; 32]);
+    let seed = [24_u8; 32];
     let (spec, _) = flow_spec();
     let mut config = petstore_config();
     config.server_id = "flow-api".to_string();
-    config.public_key = keypair.public_key().to_hex();
+    config.signer_public_key = manifest_signer(seed).0;
     let bridge = OpenApiMcpBridge::from_spec(&spec, config)
         .unwrap_or_else(|error| panic!("build flow bridge: {error}"));
     let mut different_manifest = bridge.manifest_clone();
     different_manifest.tools[0].description = "Different admitted tool".to_string();
     let registry = admit_manifest(
         &different_manifest,
-        &keypair,
+        seed,
         chio_manifest::RuntimeToolTopology::remote(),
     );
 
@@ -739,9 +767,10 @@ async fn bridge_invocation_runtime_admission_denies_before_http_dispatch() {
         })
     }));
     let owned = OwnedBridgeToolServer::from_bridge(bridge);
-    let mut kernel = ChioKernel::new(test_kernel_config());
+    let mut kernel = ChioKernel::new(test_kernel_config())
+        .unwrap_or_else(|error| panic!("build test kernel: {error}"));
     kernel.set_runtime_admission_hook(Arc::new(DenyingOpenApiRuntimeAdmissionHook));
-    let subject = chio_core::Keypair::generate();
+    let subject = Keypair::generate();
     let capability = capability_for_tool(&kernel, &subject, "petstore-bridge", "listPets");
     kernel.register_tool_server(Box::new(owned));
 
@@ -751,7 +780,7 @@ async fn bridge_invocation_runtime_admission_denies_before_http_dispatch() {
             capability,
             tool_name: "listPets".to_string(),
             server_id: "petstore-bridge".to_string(),
-            agent_id: subject.public_key().to_hex(),
+            agent_id: subject.public_key().id().to_hex(),
             arguments: json!({"limit": 5}),
             dpop_proof: None,
             execution_nonce: None,
@@ -809,11 +838,10 @@ fn bridge_error_display_kernel() {
 
 #[test]
 fn bridge_registry_bound_mcp_tools_list_has_annotations() {
-    let keypair = chio_core::Keypair::from_seed(&[17_u8; 32]);
     let bridge = OpenApiMcpBridge::from_spec(PETSTORE_SPEC, petstore_config()).unwrap();
     let registry = admit_bridge(
         &bridge,
-        &keypair,
+        PETSTORE_MANIFEST_SEED,
         chio_manifest::RuntimeToolTopology::remote(),
     );
     let tools = bridge.registry_bound_mcp_tools(&registry).unwrap();
@@ -1255,4 +1283,34 @@ fn owned_bridge_tool_server_reports_read_only_classification() {
     assert!(!server.tool_is_read_only("createPet"));
     assert!(!server.tool_is_read_only("deletePet"));
     assert!(!server.tool_is_read_only("unknownTool"));
+}
+
+#[test]
+fn manifest_names_the_configured_manifest_signer() {
+    let config = petstore_config();
+    let expected = config.signer_public_key.id();
+    let bridge = OpenApiMcpBridge::from_spec(PETSTORE_SPEC, config).unwrap();
+    assert_eq!(bridge.manifest().signer, expected);
+}
+
+#[test]
+fn signer_public_key_text_is_pk1_and_hex_is_refused() {
+    let (public_key, _) = manifest_signer(PETSTORE_MANIFEST_SEED);
+    let parsed = PublicKey::from_text(&public_key.to_text())
+        .unwrap_or_else(|error| panic!("pk1 text must parse: {error}"));
+    assert_eq!(parsed, public_key);
+
+    let hex: String = public_key
+        .as_bytes()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    assert!(
+        PublicKey::from_text(&hex).is_err(),
+        "a hex public key must be refused"
+    );
+    assert!(
+        PublicKey::from_text(&public_key.id().to_hex()).is_err(),
+        "a hex key id must be refused"
+    );
 }

@@ -59,7 +59,6 @@ fn every_projected_root_column_mutation_refuses_open() -> TestResult {
             "UPDATE root_exchange_roots SET provider_identity_digest = '{}'",
             hex(0x35)
         ),
-        format!("UPDATE root_exchange_roots SET key_snapshot_digest = '{}'", hex(0x36)),
         format!("UPDATE root_exchange_roots SET context_digest = '{}'", hex(0x37)),
         "UPDATE root_exchange_roots SET minted_at = minted_at - 1".to_string(),
         "UPDATE root_exchange_roots SET delegation_context = CAST(delegation_context || x'20' AS BLOB)"
@@ -92,7 +91,7 @@ fn committed_root_without_global_commit_refuses_open_and_keeps_rows() -> TestRes
              SELECT 'cap-forged', root_policy_rule_id, tag_key_id, subject_tag, tenant_tag,
                     replay_key_digest, replay_bound_at + 1, client_id, artifact_digest,
                     request_digest, expires_at, anchor_kind, holder, root_policy_digest,
-                    provider_identity_digest, key_snapshot_digest, '{}', delegation_context,
+                    provider_identity_digest, '{}', delegation_context,
                     root_capability, minted_at, authorization_projection_digest
              FROM root_exchange_roots WHERE capability_id = 'cap-1';",
             hex(0x39)
@@ -276,11 +275,6 @@ fn retained_bytes_mutated_under_their_digest_refuse_open() -> TestResult {
             "root_exchange_provider_identities_immutable",
             "UPDATE root_exchange_provider_identities SET identity = x'7b7d';",
             RetainedArtifact::ProviderIdentity,
-        ),
-        (
-            "root_exchange_key_snapshots_immutable",
-            "UPDATE root_exchange_key_snapshots SET snapshot = x'7b7d';",
-            RetainedArtifact::KeySnapshot,
         ),
         (
             "root_exchange_policies_immutable",

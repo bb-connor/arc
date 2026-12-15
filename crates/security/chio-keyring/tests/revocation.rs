@@ -7,7 +7,8 @@ use std::sync::Arc;
 
 use chio_core_types::sha256;
 use chio_keyring::{
-    KeyLogOperation, KeyLogState, KeyStatus, KeyStatusVerification, KeyringError, LogPosition,
+    DroppedCheckpoints, KeyLogOperation, KeyLogState, KeyStatus, KeyStatusVerification,
+    KeyringError, LogPosition,
     SignedKeyLogCheckpoint, SignedKeyLogEvent, SqliteKeyLogStore,
     SqlitePinnedKeyLogVerifier, StatusSeal,
 };
@@ -1083,7 +1084,6 @@ fn durable_revocation_refuses_after_and_accepts_before_at_the_verifier() {
 }
 
 #[test]
-#[ignore = "w2a B1: the archive-verified result under a retained seal is a later l8b step"]
 fn forged_unsealed_revoke_does_not_change_the_verdict_under_an_earlier_sealed_head() {
     // The head at sequence 1 (position 2) is sealed under a delegated
     // key. The unsealed `Revoke` at position 3 cannot change the verdict
@@ -1121,7 +1121,6 @@ fn sealed_branch(directory: &tempfile::TempDir) -> (Deactivated, Arc<SqliteKeyLo
 }
 
 #[test]
-#[ignore = "w2a B1: the sealed-branch rule in apply_sync is a later l8b step"]
 fn provisional_revocation_omitted_from_the_next_sealed_root_lapses() {
     // B1: a sealed head at sequence 2 whose root omits the `Revoke` wins.
     // The verifier drops its unsealed branch and re-syncs the sealed one.
@@ -1133,8 +1132,9 @@ fn provisional_revocation_omitted_from_the_next_sealed_root_lapses() {
     verifier
         .import_seal(&seal_evidence(&head(&sealed, 2)))
         .test_unwrap();
+    let base = verifier.pin().test_unwrap();
     verifier
-        .apply_sync(&sealed.synchronization_response(None).test_unwrap())
+        .apply_sync(&sealed.synchronization_response(base.as_ref()).test_unwrap())
         .test_unwrap();
     let state = verifier.witnessed_state().test_unwrap().test_unwrap();
     assert_eq!(
@@ -1147,21 +1147,50 @@ fn provisional_revocation_omitted_from_the_next_sealed_root_lapses() {
 }
 
 #[test]
-#[ignore = "w2a B1: the sealed-branch rule in apply_sync is a later l8b step"]
 fn sealed_head_dropping_a_provisional_revoke_reports_the_dropped_range() {
-    // B1: dropping the unsealed branch persists the equivocation evidence
-    // and moves the pin back to the last common head, sequence 1.
+    // B1: dropping the unsealed branch persists the equivocation evidence,
+    // returns the dropped range and moves the pin back to the last common
+    // head, sequence 1. The resolved conflict does not halt the verifier.
     let log = Deactivated::new(KeyLogOperation::Revoke);
     let directory = private_tempdir().test_unwrap();
     let store = durable(&log, &trusted_temp_path(&directory, "keylog.sqlite"));
     let verifier = synced_verifier(&directory, &log, &store);
     let (_, sealed) = sealed_branch(&directory);
-    verifier
+    let dropped = verifier
         .import_seal(&seal_evidence(&head(&sealed, 2)))
         .test_unwrap();
-    assert_eq!(verifier.conflicts().test_unwrap().len(), 1);
+    assert_eq!(
+        dropped,
+        Some(DroppedCheckpoints {
+            first_sequence: 2,
+            last_sequence: 2,
+        })
+    );
+    assert_eq!(verifier.dropped_branches().test_unwrap().len(), 1);
+    assert!(verifier.conflicts().test_unwrap().is_empty());
     assert_eq!(
         verifier
+            .pin()
+            .test_unwrap()
+            .test_unwrap()
+            .checkpoint_sequence,
+        1
+    );
+    assert!(verifier.witnessed_state().test_unwrap().is_some());
+
+    // The dropped-branch record is durable: a restart reads it back.
+    let recorded = verifier.dropped_branches().test_unwrap();
+    drop(verifier);
+    let reopened = SqlitePinnedKeyLogVerifier::open(
+        trusted_temp_path(&directory, "verifier.sqlite"),
+        log.fixture.policy(),
+        Arc::new(FixedClock(5_050)),
+    )
+    .test_unwrap();
+    assert_eq!(reopened.dropped_branches().test_unwrap(), recorded);
+    assert!(reopened.conflicts().test_unwrap().is_empty());
+    assert_eq!(
+        reopened
             .pin()
             .test_unwrap()
             .test_unwrap()
@@ -1171,7 +1200,78 @@ fn sealed_head_dropping_a_provisional_revoke_reports_the_dropped_range() {
 }
 
 #[test]
-#[ignore = "w2a B1: the sealed-branch rule in apply_sync is a later l8b step"]
+fn sealed_head_diverging_before_its_sequence_halts_and_drops_nothing() {
+    // The sealed branch at sequence 2 holds another rotation at sequence 1,
+    // so it leaves the retained log before the sealed sequence. Dropping
+    // only sequence 2 would keep the other branch's rotation: the verifier
+    // halts with the named error, records the conflict and drops nothing.
+    let log = Deactivated::new(KeyLogOperation::Revoke);
+    let directory = private_tempdir().test_unwrap();
+    let store = durable(&log, &trusted_temp_path(&directory, "keylog.sqlite"));
+    let verifier = synced_verifier(&directory, &log, &store);
+    let pin = verifier.pin().test_unwrap();
+    let fixture = LogFixture::new();
+    let genesis = fixture.genesis();
+    let rotation = fixture.rotation(&genesis, 2_100);
+    let deactivation = fixture.deactivation(
+        &rotation,
+        "event.deactivate",
+        &fixture.old.public_key(),
+        KeyLogOperation::Revoke,
+        &fixture.new,
+        4_000,
+    );
+    let other = Deactivated {
+        fixture,
+        genesis,
+        rotation,
+        deactivation,
+    };
+    let diverged = durable(&other, &trusted_temp_path(&directory, "diverged.sqlite"));
+    // Signatures are randomized, so compare the signed bodies.
+    assert_eq!(head(&diverged, 0).body, head(&store, 0).body);
+    assert_ne!(head(&diverged, 1).body, head(&store, 1).body);
+    assert!(matches!(
+        verifier.import_seal(&seal_evidence(&head(&diverged, 2))),
+        Err(KeyringError::SealedBranchDivergesEarlier)
+    ));
+    assert_eq!(verifier.pin().test_unwrap(), pin);
+    assert!(verifier.dropped_branches().test_unwrap().is_empty());
+    assert_eq!(verifier.conflicts().test_unwrap().len(), 1);
+    // The persisted conflict halts the next sync.
+    assert!(matches!(
+        verifier.apply_sync(&diverged.synchronization_response(None).test_unwrap()),
+        Err(KeyringError::EquivocationDetected)
+    ));
+}
+
+#[test]
+fn seal_over_a_checkpoint_the_verifier_cannot_verify_drops_nothing() {
+    // The sealed branch's head arrives without its checkpoint, then with a
+    // checkpoint stripped of its witness quorum: both are refused, and the
+    // retained unsealed branch, pin and conflict records are unchanged.
+    let log = Deactivated::new(KeyLogOperation::Revoke);
+    let directory = private_tempdir().test_unwrap();
+    let store = durable(&log, &trusted_temp_path(&directory, "keylog.sqlite"));
+    let verifier = synced_verifier(&directory, &log, &store);
+    let pin = verifier.pin().test_unwrap();
+    let (_, sealed) = sealed_branch(&directory);
+    let sealed_head = head(&sealed, 2);
+    let mut bare = seal_evidence(&sealed_head);
+    bare.checkpoint = None;
+    let mut unwitnessed = seal_evidence(&sealed_head);
+    if let Some(checkpoint) = unwitnessed.checkpoint.as_mut() {
+        checkpoint.witness_signatures.clear();
+    }
+    for evidence in [bare, unwitnessed] {
+        assert!(verifier.import_seal(&evidence).is_err());
+        assert_eq!(verifier.pin().test_unwrap(), pin);
+        assert!(verifier.dropped_branches().test_unwrap().is_empty());
+        assert!(verifier.conflicts().test_unwrap().is_empty());
+    }
+}
+
+#[test]
 fn sealed_head_conflicting_with_an_earlier_sealed_head_halts() {
     // B1: two sealed heads for one sequence halt with equivocation; a
     // sealed head is never discarded.

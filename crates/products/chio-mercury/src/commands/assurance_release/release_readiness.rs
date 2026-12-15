@@ -3,11 +3,12 @@ use super::export_trust_network;
 
 pub(in crate::commands) fn export_release_readiness(
     output: &Path,
+    authorities: &MercuryAuthorities,
 ) -> Result<MercuryReleaseReadinessExportSummary, CliError> {
     ensure_empty_directory(output)?;
 
     let trust_network_dir = output.join("trust-network");
-    let trust_network = export_trust_network(&trust_network_dir)?;
+    let trust_network = export_trust_network(&trust_network_dir, authorities)?;
     let workflow_id = trust_network.workflow_id.clone();
 
     let profile = build_release_readiness_profile(&workflow_id)?;

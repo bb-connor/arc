@@ -6,11 +6,12 @@ use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use chio_control_plane::evidence_export;
-use chio_core::crypto::Keypair;
+use chio_core::crypto::{AuthorityRole, Keypair};
 use chio_core::receipt::{
     body::ChioReceipt, body::ChioReceiptBody, decision::Decision, decision::ToolCallAction,
 };
 use chio_kernel::build_checkpoint;
+use chio_kernel_core::evidence_verify::CheckpointSigner;
 use chio_mercury_core::{
     sample_mercury_bundle_manifest, sample_mercury_receipt_metadata, MercuryBundleReference,
     MercurySupervisedLiveCapture, MercurySupervisedLiveCoverageState,
@@ -21,14 +22,16 @@ use chio_store_sqlite::SqliteReceiptStore;
 
 #[path = "cli/evidence_fixture.rs"]
 mod evidence_fixture;
-use evidence_fixture::{export_fixture_package, kernel_trust_file, mercury_receipt_with_ts};
+use evidence_fixture::{
+    export_fixture_package, kernel_trust_file, mercury_command, mercury_receipt_with_ts,
+    operator_trust_file, pin, receipt_trust, role_signer, CHECKPOINT_SEED, RECEIPT_SEED,
+};
 
 #[path = "cli/signed_reader.rs"]
 mod signed_reader;
 
 #[path = "cli/trust.rs"]
 mod trust;
-use trust::run_kernel_trust_file;
 
 fn unique_path(prefix: &str, suffix: &str) -> PathBuf {
     let nonce = SystemTime::now()
@@ -78,8 +81,7 @@ fn write_degraded_supervised_live_capture(path: &Path) {
 fn mercury_pilot_export_writes_primary_and_rollback_corpus() {
     let output_dir = unique_path("chio-mercury-pilot", "");
 
-    let output = Command::new(env!("CARGO_BIN_EXE_mercury"))
-        .current_dir(workspace_root())
+    let output = mercury_command()
         .arg("--json")
         .arg("pilot")
         .arg("export")
@@ -159,8 +161,7 @@ fn mercury_supervised_live_export_preserves_source_continuity_and_verifies() {
     let output_dir = unique_path("chio-mercury-supervised-live-export", "");
     write_supervised_live_capture(&capture_path, MercurySupervisedLiveMode::Mirrored);
 
-    let output = Command::new(env!("CARGO_BIN_EXE_mercury"))
-        .current_dir(workspace_root())
+    let output = mercury_command()
         .arg("--json")
         .arg("supervised-live")
         .arg("export")
@@ -219,9 +220,8 @@ fn mercury_supervised_live_export_preserves_source_continuity_and_verifies() {
         "workflow-release-control"
     );
 
-    let trust = run_kernel_trust_file(&output_dir.join("supervised-live-summary.json"));
-    let proof_verify = Command::new(env!("CARGO_BIN_EXE_mercury"))
-        .current_dir(workspace_root())
+    let trust = operator_trust_file();
+    let proof_verify = mercury_command()
         .arg("--json")
         .arg("verify")
         .arg("--input")
@@ -240,8 +240,7 @@ fn mercury_supervised_live_export_preserves_source_continuity_and_verifies() {
         serde_json::from_slice(&proof_verify.stdout).expect("proof report json");
     assert_eq!(proof_report["packageKind"], "proof");
 
-    let inquiry_verify = Command::new(env!("CARGO_BIN_EXE_mercury"))
-        .current_dir(workspace_root())
+    let inquiry_verify = mercury_command()
         .arg("--json")
         .arg("verify")
         .arg("--input")
@@ -270,8 +269,7 @@ fn mercury_supervised_live_export_fails_closed_when_monitoring_is_degraded() {
     let output_dir = unique_path("chio-mercury-supervised-live-degraded-export", "");
     write_degraded_supervised_live_capture(&capture_path);
 
-    let output = Command::new(env!("CARGO_BIN_EXE_mercury"))
-        .current_dir(workspace_root())
+    let output = mercury_command()
         .arg("supervised-live")
         .arg("export")
         .arg("--input")
@@ -302,8 +300,7 @@ fn mercury_supervised_live_export_fails_closed_when_monitoring_is_degraded() {
 fn mercury_supervised_live_qualify_writes_reviewer_package_and_report() {
     let output_dir = unique_path("chio-mercury-supervised-live-qualification", "");
 
-    let output = Command::new(env!("CARGO_BIN_EXE_mercury"))
-        .current_dir(workspace_root())
+    let output = mercury_command()
         .arg("--json")
         .arg("supervised-live")
         .arg("qualify")
@@ -354,8 +351,7 @@ fn mercury_supervised_live_qualify_writes_reviewer_package_and_report() {
 fn mercury_downstream_review_export_writes_case_management_drop_and_assurance_packages() {
     let output_dir = unique_path("chio-mercury-downstream-review-export", "");
 
-    let output = Command::new(env!("CARGO_BIN_EXE_mercury"))
-        .current_dir(workspace_root())
+    let output = mercury_command()
         .arg("--json")
         .arg("downstream-review")
         .arg("export")
@@ -429,8 +425,7 @@ fn mercury_downstream_review_export_writes_case_management_drop_and_assurance_pa
 fn mercury_downstream_review_validate_writes_validation_report_and_decision() {
     let output_dir = unique_path("chio-mercury-downstream-review-validate", "");
 
-    let output = Command::new(env!("CARGO_BIN_EXE_mercury"))
-        .current_dir(workspace_root())
+    let output = mercury_command()
         .arg("--json")
         .arg("downstream-review")
         .arg("validate")
@@ -481,8 +476,7 @@ fn mercury_downstream_review_validate_writes_validation_report_and_decision() {
 fn mercury_governance_workbench_export_writes_decision_package_and_review_packages() {
     let output_dir = unique_path("chio-mercury-governance-workbench-export", "");
 
-    let output = Command::new(env!("CARGO_BIN_EXE_mercury"))
-        .current_dir(workspace_root())
+    let output = mercury_command()
         .arg("--json")
         .arg("governance-workbench")
         .arg("export")
@@ -544,8 +538,7 @@ fn mercury_governance_workbench_export_writes_decision_package_and_review_packag
 fn mercury_governance_workbench_validate_writes_validation_report_and_decision() {
     let output_dir = unique_path("chio-mercury-governance-workbench-validate", "");
 
-    let output = Command::new(env!("CARGO_BIN_EXE_mercury"))
-        .current_dir(workspace_root())
+    let output = mercury_command()
         .arg("--json")
         .arg("governance-workbench")
         .arg("validate")
@@ -600,8 +593,7 @@ fn mercury_governance_workbench_validate_writes_validation_report_and_decision()
 fn mercury_assurance_suite_export_writes_population_packages_and_investigation_exports() {
     let output_dir = unique_path("chio-mercury-assurance-suite-export", "");
 
-    let output = Command::new(env!("CARGO_BIN_EXE_mercury"))
-        .current_dir(workspace_root())
+    let output = mercury_command()
         .arg("--json")
         .arg("assurance-suite")
         .arg("export")
@@ -683,8 +675,7 @@ fn mercury_assurance_suite_export_writes_population_packages_and_investigation_e
 fn mercury_assurance_suite_validate_writes_validation_report_and_decision() {
     let output_dir = unique_path("chio-mercury-assurance-suite-validate", "");
 
-    let output = Command::new(env!("CARGO_BIN_EXE_mercury"))
-        .current_dir(workspace_root())
+    let output = mercury_command()
         .arg("--json")
         .arg("assurance-suite")
         .arg("validate")
@@ -741,8 +732,7 @@ fn mercury_assurance_suite_validate_writes_validation_report_and_decision() {
 fn mercury_embedded_oem_export_writes_partner_bundle_and_manifest() {
     let output_dir = unique_path("chio-mercury-embedded-oem-export", "");
 
-    let output = Command::new(env!("CARGO_BIN_EXE_mercury"))
-        .current_dir(workspace_root())
+    let output = mercury_command()
         .arg("--json")
         .arg("embedded-oem")
         .arg("export")
@@ -811,8 +801,7 @@ fn mercury_embedded_oem_export_writes_partner_bundle_and_manifest() {
 fn mercury_embedded_oem_validate_writes_validation_report_and_decision() {
     let output_dir = unique_path("chio-mercury-embedded-oem-validate", "");
 
-    let output = Command::new(env!("CARGO_BIN_EXE_mercury"))
-        .current_dir(workspace_root())
+    let output = mercury_command()
         .arg("--json")
         .arg("embedded-oem")
         .arg("validate")
@@ -875,8 +864,7 @@ fn mercury_embedded_oem_validate_writes_validation_report_and_decision() {
 fn mercury_trust_network_export_writes_shared_exchange_bundle() {
     let output_dir = unique_path("chio-mercury-trust-network-export", "");
 
-    let output = Command::new(env!("CARGO_BIN_EXE_mercury"))
-        .current_dir(workspace_root())
+    let output = mercury_command()
         .arg("--json")
         .arg("trust-network")
         .arg("export")
@@ -952,8 +940,7 @@ fn mercury_trust_network_export_writes_shared_exchange_bundle() {
 fn mercury_trust_network_validate_writes_validation_report_and_decision() {
     let output_dir = unique_path("chio-mercury-trust-network-validate", "");
 
-    let output = Command::new(env!("CARGO_BIN_EXE_mercury"))
-        .current_dir(workspace_root())
+    let output = mercury_command()
         .arg("--json")
         .arg("trust-network")
         .arg("validate")
@@ -1021,8 +1008,7 @@ fn mercury_trust_network_validate_writes_validation_report_and_decision() {
 fn mercury_release_readiness_export_writes_partner_delivery_bundle() {
     let output_dir = unique_path("chio-mercury-release-readiness-export", "");
 
-    let output = Command::new(env!("CARGO_BIN_EXE_mercury"))
-        .current_dir(workspace_root())
+    let output = mercury_command()
         .arg("--json")
         .arg("release-readiness")
         .arg("export")
@@ -1094,8 +1080,7 @@ fn mercury_release_readiness_export_writes_partner_delivery_bundle() {
 fn mercury_release_readiness_validate_writes_validation_report_and_decision() {
     let output_dir = unique_path("chio-mercury-release-readiness-validate", "");
 
-    let output = Command::new(env!("CARGO_BIN_EXE_mercury"))
-        .current_dir(workspace_root())
+    let output = mercury_command()
         .arg("--json")
         .arg("release-readiness")
         .arg("validate")
@@ -1156,8 +1141,7 @@ fn mercury_release_readiness_validate_writes_validation_report_and_decision() {
 fn mercury_controlled_adoption_export_writes_adoption_bundle() {
     let output_dir = unique_path("chio-mercury-controlled-adoption-export", "");
 
-    let output = Command::new(env!("CARGO_BIN_EXE_mercury"))
-        .current_dir(workspace_root())
+    let output = mercury_command()
         .arg("--json")
         .arg("controlled-adoption")
         .arg("export")
@@ -1231,8 +1215,7 @@ fn mercury_controlled_adoption_export_writes_adoption_bundle() {
 fn mercury_controlled_adoption_validate_writes_validation_report_and_decision() {
     let output_dir = unique_path("chio-mercury-controlled-adoption-validate", "");
 
-    let output = Command::new(env!("CARGO_BIN_EXE_mercury"))
-        .current_dir(workspace_root())
+    let output = mercury_command()
         .arg("--json")
         .arg("controlled-adoption")
         .arg("validate")
@@ -1291,8 +1274,7 @@ fn mercury_controlled_adoption_validate_writes_validation_report_and_decision() 
 fn mercury_reference_distribution_export_writes_reference_bundle() {
     let output_dir = unique_path("chio-mercury-reference-distribution-export", "");
 
-    let output = Command::new(env!("CARGO_BIN_EXE_mercury"))
-        .current_dir(workspace_root())
+    let output = mercury_command()
         .arg("--json")
         .arg("reference-distribution")
         .arg("export")
@@ -1370,8 +1352,7 @@ fn mercury_reference_distribution_export_writes_reference_bundle() {
 fn mercury_reference_distribution_validate_writes_validation_report_and_decision() {
     let output_dir = unique_path("chio-mercury-reference-distribution-validate", "");
 
-    let output = Command::new(env!("CARGO_BIN_EXE_mercury"))
-        .current_dir(workspace_root())
+    let output = mercury_command()
         .arg("--json")
         .arg("reference-distribution")
         .arg("validate")
@@ -1434,8 +1415,7 @@ fn mercury_reference_distribution_validate_writes_validation_report_and_decision
 fn mercury_broader_distribution_export_writes_governed_bundle() {
     let output_dir = unique_path("chio-mercury-broader-distribution-export", "");
 
-    let output = Command::new(env!("CARGO_BIN_EXE_mercury"))
-        .current_dir(workspace_root())
+    let output = mercury_command()
         .arg("--json")
         .arg("broader-distribution")
         .arg("export")
@@ -1534,8 +1514,7 @@ fn mercury_broader_distribution_export_writes_governed_bundle() {
 fn mercury_broader_distribution_validate_writes_validation_report_and_decision() {
     let output_dir = unique_path("chio-mercury-broader-distribution-validate", "");
 
-    let output = Command::new(env!("CARGO_BIN_EXE_mercury"))
-        .current_dir(workspace_root())
+    let output = mercury_command()
         .arg("--json")
         .arg("broader-distribution")
         .arg("validate")
@@ -1604,8 +1583,7 @@ fn mercury_broader_distribution_validate_writes_validation_report_and_decision()
 fn mercury_selective_account_activation_export_writes_controlled_bundle() {
     let output_dir = unique_path("chio-mercury-selective-account-activation-export", "");
 
-    let output = Command::new(env!("CARGO_BIN_EXE_mercury"))
-        .current_dir(workspace_root())
+    let output = mercury_command()
         .arg("--json")
         .arg("selective-account-activation")
         .arg("export")
@@ -1690,8 +1668,7 @@ fn mercury_selective_account_activation_export_writes_controlled_bundle() {
 fn mercury_selective_account_activation_validate_writes_validation_report_and_decision() {
     let output_dir = unique_path("chio-mercury-selective-account-activation-validate", "");
 
-    let output = Command::new(env!("CARGO_BIN_EXE_mercury"))
-        .current_dir(workspace_root())
+    let output = mercury_command()
         .arg("--json")
         .arg("selective-account-activation")
         .arg("validate")
@@ -1757,8 +1734,7 @@ fn mercury_selective_account_activation_validate_writes_validation_report_and_de
 fn mercury_delivery_continuity_export_writes_outcome_bundle() {
     let output_dir = unique_path("chio-mercury-delivery-continuity-export", "");
 
-    let output = Command::new(env!("CARGO_BIN_EXE_mercury"))
-        .current_dir(workspace_root())
+    let output = mercury_command()
         .arg("--json")
         .arg("delivery-continuity")
         .arg("export")
@@ -1851,8 +1827,7 @@ fn mercury_delivery_continuity_export_writes_outcome_bundle() {
 fn mercury_delivery_continuity_validate_writes_validation_report_and_decision() {
     let output_dir = unique_path("chio-mercury-delivery-continuity-validate", "");
 
-    let output = Command::new(env!("CARGO_BIN_EXE_mercury"))
-        .current_dir(workspace_root())
+    let output = mercury_command()
         .arg("--json")
         .arg("delivery-continuity")
         .arg("validate")
@@ -1916,8 +1891,7 @@ fn mercury_delivery_continuity_validate_writes_validation_report_and_decision() 
 fn mercury_renewal_qualification_export_writes_outcome_review_bundle() {
     let output_dir = unique_path("chio-mercury-renewal-qualification-export", "");
 
-    let output = Command::new(env!("CARGO_BIN_EXE_mercury"))
-        .current_dir(workspace_root())
+    let output = mercury_command()
         .arg("--json")
         .arg("renewal-qualification")
         .arg("export")
@@ -2005,8 +1979,7 @@ fn mercury_renewal_qualification_export_writes_outcome_review_bundle() {
 fn mercury_renewal_qualification_validate_writes_validation_report_and_decision() {
     let output_dir = unique_path("chio-mercury-renewal-qualification-validate", "");
 
-    let output = Command::new(env!("CARGO_BIN_EXE_mercury"))
-        .current_dir(workspace_root())
+    let output = mercury_command()
         .arg("--json")
         .arg("renewal-qualification")
         .arg("validate")
@@ -2070,8 +2043,7 @@ fn mercury_renewal_qualification_validate_writes_validation_report_and_decision(
 fn mercury_second_account_expansion_export_writes_portfolio_review_bundle() {
     let output_dir = unique_path("chio-mercury-second-account-expansion-export", "");
 
-    let output = Command::new(env!("CARGO_BIN_EXE_mercury"))
-        .current_dir(workspace_root())
+    let output = mercury_command()
         .arg("--json")
         .arg("second-account-expansion")
         .arg("export")
@@ -2166,8 +2138,7 @@ fn mercury_second_account_expansion_export_writes_portfolio_review_bundle() {
 fn mercury_second_account_expansion_validate_writes_validation_report_and_decision() {
     let output_dir = unique_path("chio-mercury-second-account-expansion-validate", "");
 
-    let output = Command::new(env!("CARGO_BIN_EXE_mercury"))
-        .current_dir(workspace_root())
+    let output = mercury_command()
         .arg("--json")
         .arg("second-account-expansion")
         .arg("validate")
@@ -2231,8 +2202,7 @@ fn mercury_second_account_expansion_validate_writes_validation_report_and_decisi
 fn mercury_portfolio_program_export_writes_program_review_bundle() {
     let output_dir = unique_path("chio-mercury-portfolio-program-export", "");
 
-    let output = Command::new(env!("CARGO_BIN_EXE_mercury"))
-        .current_dir(workspace_root())
+    let output = mercury_command()
         .arg("--json")
         .arg("portfolio-program")
         .arg("export")
@@ -2331,8 +2301,7 @@ fn mercury_portfolio_program_export_writes_program_review_bundle() {
 fn mercury_portfolio_program_validate_writes_validation_report_and_decision() {
     let output_dir = unique_path("chio-mercury-portfolio-program-validate", "");
 
-    let output = Command::new(env!("CARGO_BIN_EXE_mercury"))
-        .current_dir(workspace_root())
+    let output = mercury_command()
         .arg("--json")
         .arg("portfolio-program")
         .arg("validate")
@@ -2396,8 +2365,7 @@ fn mercury_portfolio_program_validate_writes_validation_report_and_decision() {
 fn mercury_second_portfolio_program_export_writes_portfolio_reuse_bundle() {
     let output_dir = unique_path("chio-mercury-second-portfolio-program-export", "");
 
-    let output = Command::new(env!("CARGO_BIN_EXE_mercury"))
-        .current_dir(workspace_root())
+    let output = mercury_command()
         .arg("--json")
         .arg("second-portfolio-program")
         .arg("export")
@@ -2504,8 +2472,7 @@ fn mercury_second_portfolio_program_export_writes_portfolio_reuse_bundle() {
 fn mercury_second_portfolio_program_validate_writes_validation_report_and_decision() {
     let output_dir = unique_path("chio-mercury-second-portfolio-program-validate", "");
 
-    let output = Command::new(env!("CARGO_BIN_EXE_mercury"))
-        .current_dir(workspace_root())
+    let output = mercury_command()
         .arg("--json")
         .arg("second-portfolio-program")
         .arg("validate")
@@ -2569,8 +2536,7 @@ fn mercury_second_portfolio_program_validate_writes_validation_report_and_decisi
 fn mercury_third_program_export_writes_multi_program_reuse_bundle() {
     let output_dir = unique_path("chio-mercury-third-program-export", "");
 
-    let output = Command::new(env!("CARGO_BIN_EXE_mercury"))
-        .current_dir(workspace_root())
+    let output = mercury_command()
         .arg("--json")
         .arg("third-program")
         .arg("export")
@@ -2648,8 +2614,7 @@ fn mercury_third_program_export_writes_multi_program_reuse_bundle() {
 fn mercury_third_program_validate_writes_validation_report_and_decision() {
     let output_dir = unique_path("chio-mercury-third-program-validate", "");
 
-    let output = Command::new(env!("CARGO_BIN_EXE_mercury"))
-        .current_dir(workspace_root())
+    let output = mercury_command()
         .arg("--json")
         .arg("third-program")
         .arg("validate")
@@ -2707,8 +2672,7 @@ fn mercury_third_program_validate_writes_validation_report_and_decision() {
 fn mercury_program_family_export_writes_shared_review_package() {
     let output_dir = unique_path("chio-mercury-program-family-export", "");
 
-    let output = Command::new(env!("CARGO_BIN_EXE_mercury"))
-        .current_dir(workspace_root())
+    let output = mercury_command()
         .arg("--json")
         .arg("program-family")
         .arg("export")
@@ -2787,8 +2751,7 @@ fn mercury_program_family_export_writes_shared_review_package() {
 fn mercury_program_family_validate_writes_validation_report_and_decision() {
     let output_dir = unique_path("chio-mercury-program-family-validate", "");
 
-    let output = Command::new(env!("CARGO_BIN_EXE_mercury"))
-        .current_dir(workspace_root())
+    let output = mercury_command()
         .arg("--json")
         .arg("program-family")
         .arg("validate")
@@ -2846,8 +2809,7 @@ fn mercury_program_family_validate_writes_validation_report_and_decision() {
 fn mercury_portfolio_revenue_boundary_export_writes_commercial_review_bundle() {
     let output_dir = unique_path("chio-mercury-portfolio-revenue-boundary-export", "");
 
-    let output = Command::new(env!("CARGO_BIN_EXE_mercury"))
-        .current_dir(workspace_root())
+    let output = mercury_command()
         .arg("--json")
         .arg("portfolio-revenue-boundary")
         .arg("export")
@@ -2928,8 +2890,7 @@ fn mercury_portfolio_revenue_boundary_export_writes_commercial_review_bundle() {
 fn mercury_portfolio_revenue_boundary_validate_writes_validation_report_and_decision() {
     let output_dir = unique_path("chio-mercury-portfolio-revenue-boundary-validate", "");
 
-    let output = Command::new(env!("CARGO_BIN_EXE_mercury"))
-        .current_dir(workspace_root())
+    let output = mercury_command()
         .arg("--json")
         .arg("portfolio-revenue-boundary")
         .arg("validate")

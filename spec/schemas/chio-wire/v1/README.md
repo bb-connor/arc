@@ -44,9 +44,8 @@ Directory layout:
   signed `chio.settlement-closure.v1` (`settlement-closure.schema.json`).
 - `root_authority/` - anchored-root artifacts: `root_anchor` and the shared
   definitions (`root-anchor.schema.json`), the delegation context, the signed
-  root policy, the enterprise provider identity projection, the signed
-  identity-provider key snapshot, the verifier trust file, and the signed
-  caller revocation request. Valid and invalid instances live under
+  root policy, the enterprise provider identity projection, the verifier
+  trust file, and the signed caller revocation request. Valid and invalid instances live under
   `root_authority/examples/`; `scripts/check-root-authority-schema-examples.py`
   checks them, each invalid instance against the error path and keyword in
   `examples/invalid-expectations.json`.
@@ -241,15 +240,10 @@ Signed-artifact bodies generated from recorded examples by
 - `chio.fiscal.proposal-admission.v1`: `fiscal/fiscal-proposal-admission-body.schema.json`
 - `chio.fiscal.proposal.v1`: `fiscal/fiscal-proposal-body.schema.json`
 - `chio.fiscal.schedule.v1`: `fiscal/fiscal-schedule-body.schema.json`
-- `chio.frost.authorization-slot-checkpoint.v1`: `frost/frost-authorization-slot-checkpoint-body.schema.json`
-- `chio.frost.dkg-round2-sealed.v1`: `frost/frost-dkg-round2-sealed-body.schema.json`
-- `chio.frost.epoch-checkpoint.v1`: `frost/frost-epoch-checkpoint-body.schema.json`
-- `chio.frost.roster.v1`: `frost/frost-roster-body.schema.json`
 - `chio.governance-receipt.v1`: `federation/governance-receipt-body.schema.json`
 - `chio.governed-approval-token.v1`: `capability/governed-approval-token-body.schema.json`
 - `chio.guard.decision.v1`: `transaction/guard-decision-body.schema.json`
 - `chio.http-receipt.v1`: `receipt/http-receipt.schema.json`
-- `chio.idp-key-snapshot.v1`: `root_authority/idp-key-snapshot-body.schema.json`
 - `chio.key-binding-certificate.v1`: `trust/key-binding-certificate.schema.json`
 - `chio.key-log.checkpoint.v1`: `security/key-log-checkpoint-body.schema.json`
 - `chio.key-log.witness-statement.v1`: `security/witness-statement.schema.json`
@@ -355,7 +349,6 @@ Signed-artifact bodies generated from recorded examples by
 - `chio.swarm.route-plan-receipt.v1`: `swarm/swarm-route-plan-receipt-body.schema.json`
 - `chio.swarm.task-graph.v1`: `swarm/swarm-task-graph-body.schema.json`
 - `chio.swarm.terminal-graph-receipt.v1`: `swarm/swarm-terminal-graph-receipt-body.schema.json`
-- `chio.tee-bless-audit.v1`: `runtime/tee-bless-audit.schema.json`
 - `chio.tee-capture-frame.v1`: `runtime/tee-capture-frame.schema.json`
 - `chio.threshold-approval-proposal.v1`: `capability/threshold-approval-proposal-body.schema.json`
 - `chio.trace-observation.v1`: `provenance/trace-observation.schema.json`

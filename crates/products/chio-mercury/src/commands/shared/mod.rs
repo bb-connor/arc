@@ -1,3 +1,4 @@
+mod authorities;
 mod builders;
 mod population_configs;
 #[cfg(test)]
@@ -5,6 +6,9 @@ mod tests;
 mod types;
 mod utils;
 
+#[cfg(test)]
+pub(crate) use authorities::tests as authority_fixtures;
+pub(crate) use authorities::{MercuryAuthorities, MercuryPins};
 pub(super) use builders::{
     build_assurance_disclosure_profile, build_assurance_investigation_package,
     build_assurance_package, build_assurance_review_package, build_broader_distribution_profile,
@@ -12,8 +16,8 @@ pub(super) use builders::{
     build_inquiry_package, build_proof_package, build_reference_distribution_profile,
     build_release_readiness_profile, build_trust_network_profile,
     collect_assurance_investigation_inputs, mercury_verify_error, populate_mercury_receipt_store,
-    run_kernel_key_set, trusted_kernel_key_set, write_verification_report, AssurancePackageArgs,
-    AssuranceReviewPackageArgs, GovernanceReviewPackageArgs,
+    write_verification_report, AssurancePackageArgs, AssuranceReviewPackageArgs,
+    GovernanceReviewPackageArgs,
 };
 pub(super) use population_configs::assurance_suite_population_configs;
 pub(super) use types::{

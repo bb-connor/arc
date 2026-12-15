@@ -498,7 +498,6 @@ Wrapper schema ids, one per signed artifact type:
 | `PasskeyCapability` | `chio.passkey-capability.v1` |
 | `DisclosureCryptoContextReport` | `chio.disclosure.crypto-context-report.v1` |
 | `DkgPackage` transport signature | `chio.frost.dkg-package.v1` |
-| `TeeBlessAuditEntry` | `chio.tee-bless-audit.v1` |
 | tool-server ack | `chio.runtime.tool-server-ack-signature.v1` |
 | public settlement proof bundle | `chio.web3-settlement-proof-bundle.v1` |
 | checkpoint statement | `chio.checkpoint_statement.v1` |
@@ -509,7 +508,6 @@ Wrapper schema ids, one per signed artifact type:
 | trust-market artifacts | the registered schema id of each trust-market artifact |
 | agent-web envelope | `chio.agent-web-proof-envelope.v1` |
 | Root policy | `chio.root-policy.v1` |
-| Identity-provider key snapshot | `chio.idp-key-snapshot.v1` |
 | Settlement closure | `chio.settlement-closure.v1` |
 | Caller revocation request | `chio.revocation-request.v1` |
 | Evidence export commitment (`SignedExportEnvelope` payload) | `chio.evidence_export_commitment.v1` |
@@ -5794,19 +5792,18 @@ The current generic registry claim is intentionally bounded:
 
 ### 12.1 Economic simulation qualification artifacts
 
-The `chio.econsim.scenario-result.v1` and
-`chio.econsim.qualification-matrix.v1` schemas describe deterministic,
-synthetic campaigns against named production economy validators. The v1 matrix
-enumerates sybil pricing, bid integrity, credit exposure, oracle divergence,
+The `chio.econsim.scenario-result.v1` schema describes deterministic,
+synthetic campaigns against named production economy validators. The runner
+covers sybil pricing, bid integrity, credit exposure, oracle divergence,
 cumulative approval, and settlement retry classes. Each result binds its seed,
 corpus digest, exact assertion scope, and explicit limits.
 
-An econsim matrix is self-signed internal qualification. Its signature binds
-the runner's assertion and recorded provenance, but does not independently
-prove what executed. Econsim artifacts are not runtime wire messages, external
-evidence, underwriting inputs, insurance facts, or capability claims. A
-missing production target or unresolved High or Critical finding prevents the
-runner from emitting a signed matrix.
+The runner aggregates results into an unsigned local diagnostic report. The
+signed `chio.econsim.qualification-matrix.v1` artifact is retired and is not
+a registered signing schema. Econsim output is not a runtime wire message,
+external evidence, an underwriting input, an insurance fact, or a capability
+claim. A missing production target or an unresolved High or Critical finding
+still prevents the runner from writing a report.
 
 ## 13. Observability Contract
 
