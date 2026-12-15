@@ -79,7 +79,8 @@ fn token_body(
             grants: vec![ToolGrant {
                 server_id: "shell".to_string(),
                 tool_name: "bash".to_string(),
-                operations: vec![Operation::Invoke],
+                // Every fixture token may be a delegation parent.
+                operations: vec![Operation::Invoke, Operation::Delegate],
                 constraints: vec![],
                 max_invocations: None,
                 max_cost_per_invocation: None,
@@ -488,6 +489,10 @@ fn replication_rejects_signed_capability_downgrade_conflict_and_mismatch(
     assert!(store.upsert_capability_snapshot(&downgrade).is_err());
 
     let mut conflicting_body = token.body();
+    // A capability-scoped aggregate budget cannot sit on a delegable scope.
+    for grant in &mut conflicting_body.scope.grants {
+        grant.operations.retain(|operation| *operation != Operation::Delegate);
+    }
     conflicting_body.aggregate_invocation_budget = Some(AggregateInvocationBudget {
         scope: AggregateInvocationScope::Capability,
         max_invocations: 2,

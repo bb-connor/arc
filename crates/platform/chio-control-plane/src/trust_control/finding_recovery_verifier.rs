@@ -201,20 +201,6 @@ pub struct MarketFindingRecoveryVerifier {
 }
 
 impl MarketFindingRecoveryVerifier {
-    #[cfg(test)]
-    #[must_use]
-    pub(super) fn new(
-        authorities: RecoveryVerificationAuthorities,
-        store: SqliteFindingRecoveryStore,
-        original: Arc<dyn TrustedRecoveryAuthority>,
-    ) -> Self {
-        Self {
-            authorities,
-            store,
-            original,
-        }
-    }
-
     fn delivery(&self) -> Result<OriginalDelivery<'_>, FindingDenial> {
         let delivery = self.original.delivery()?;
         let authority = &self.authorities.purchase;

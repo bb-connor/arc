@@ -18,7 +18,7 @@ fn durable_production_planner_reloads_the_exact_batch_after_restart() {
         let planner = DurableAttestedFindingBatchPlanner::new(
             Arc::clone(&store) as Arc<dyn AttestedFindingBatchStore>,
             store as Arc<dyn AttestedFindingResponseOutboxStore>,
-            Arc::new(TestFindingAuthority::new(&findings)),
+            Arc::new(FixtureFindingAuthority::new(&findings)),
             Arc::clone(&policy) as Arc<dyn AttestedFindingResponsePolicyPlanner>,
             Arc::clone(&coordinator) as Arc<dyn AttestedFindingResponseCoordinator>,
             Arc::new(FixedClock(10_002)),
@@ -38,7 +38,7 @@ fn durable_production_planner_reloads_the_exact_batch_after_restart() {
     let reopened = DurableAttestedFindingBatchPlanner::new(
         Arc::clone(&reopened_store) as Arc<dyn AttestedFindingBatchStore>,
         reopened_store as Arc<dyn AttestedFindingResponseOutboxStore>,
-        Arc::new(TestFindingAuthority::new(&findings)),
+        Arc::new(FixtureFindingAuthority::new(&findings)),
         Arc::clone(&policy) as Arc<dyn AttestedFindingResponsePolicyPlanner>,
         Arc::clone(&coordinator) as Arc<dyn AttestedFindingResponseCoordinator>,
         Arc::new(FixedClock(10_002)),

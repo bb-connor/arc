@@ -1,14 +1,23 @@
 #[path = "../../../security/chio-quarantine/tests/response_support/simulation.rs"]
 mod support;
 
-use chio_core::{receipt::body::ChioReceipt, Keypair, Signer};
+use chio_control_plane::test_keys;
+use chio_core::receipt::body::ChioReceipt;
 use chio_kernel::response_simulation_report::{
     verify_response_simulation_receipt, ResponseSimulationReport,
 };
 use chio_response_model::simulation::evaluate_response_simulation;
 use chio_security_types::{ports::*, response_simulation::*};
 use chio_store_sqlite::{security_state::SqliteSecurityStateStore, SqliteReceiptStore};
+use chio_test_support::prelude::TestResultOk;
 use support::{fixture, TestResult};
+
+/// The dry-run report's Receipt key.
+const RECEIPT_SEED: u8 = 71;
+
+fn receipt_trust() -> chio_kernel::receipt_store::ReceiptTrustSource {
+    test_keys::receipt_trust(&[test_keys::public_key(RECEIPT_SEED)]).test_expect("test key fixture")
+}
 
 fn signed_report() -> TestResult<(ResponseSimulationReport, ChioReceipt, chio_core::PublicKey)> {
     let (plan, snapshot) = fixture(Some(4000))?;
@@ -27,9 +36,11 @@ fn signed_report() -> TestResult<(ResponseSimulationReport, ChioReceipt, chio_co
         plan,
         snapshot,
     };
-    let signer = Keypair::from_seed(&[71; 32]);
-    let receipt = ChioReceipt::sign(report.receipt_body(signer.public_key()?)?, &signer)?;
-    Ok((report, receipt, signer.public_key()?))
+    let receipt = ChioReceipt::sign(
+        report.receipt_body(test_keys::public_key(RECEIPT_SEED))?,
+        &test_keys::keypair(RECEIPT_SEED),
+    )?;
+    Ok((report, receipt, test_keys::public_key(RECEIPT_SEED)))
 }
 
 #[test]
@@ -38,10 +49,10 @@ fn response_dry_run_signed_report_round_trips_real_receipt_store_and_restart() -
     let path = directory.path().join("receipts.sqlite");
     let (report, receipt, signer) = signed_report()?;
     let evidence_id = report.evidence_id()?;
-    let store = SqliteReceiptStore::open(&path)?;
+    let store = SqliteReceiptStore::open(&path, receipt_trust())?;
     store.append_indexed_security_evidence(&evidence_id, &receipt)?;
     drop(store);
-    let store = SqliteReceiptStore::open(&path)?;
+    let store = SqliteReceiptStore::open(&path, receipt_trust())?;
     let retained = store
         .load_indexed_security_evidence(&evidence_id)?
         .ok_or("report missing after restart")?;
@@ -62,7 +73,7 @@ fn response_dry_run_signed_report_round_trips_real_receipt_store_and_restart() -
 fn response_dry_run_verification_refuses_tampering_wrong_trust_and_configuration() -> TestResult {
     let (report, mut receipt, signer) = signed_report()?;
     let id = report.evidence_id()?;
-    let backend = Keypair::from_seed(&[71; 32]);
+    let backend = test_keys::keypair(RECEIPT_SEED);
     for substitution in ["receipt_kind", "model_result", "execution_mode"] {
         let mut body = receipt.body();
         // Re-sign with a freshly derived id, without adding a signing nonce
@@ -82,7 +93,7 @@ fn response_dry_run_verification_refuses_tampering_wrong_trust_and_configuration
             _ => unreachable!(),
         }
         let rebound = ChioReceipt::sign(body, &backend)?;
-        assert!(rebound.verify_integrity_embedded_key()?);
+        assert!(rebound.verify_signature(&test_keys::public_key(RECEIPT_SEED))?);
         let error =
             verify_response_simulation_receipt(&rebound, &id, &signer, report.configuration_digest)
                 .err()
@@ -93,7 +104,7 @@ fn response_dry_run_verification_refuses_tampering_wrong_trust_and_configuration
             "{substitution}"
         );
     }
-    let wrong_signer = Keypair::from_seed(&[72; 32]).public_key();
+    let wrong_signer = test_keys::public_key(72);
     for (key, config) in [
         (&wrong_signer, report.configuration_digest),
         (&signer, Digest32::new([12; 32])),

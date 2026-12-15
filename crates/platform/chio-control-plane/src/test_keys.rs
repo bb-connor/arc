@@ -49,6 +49,7 @@ pub fn shared_role_signer(seed: u8, role: AuthorityRole) -> Arc<RoleSigner> {
     Arc::new(role_signer(seed, role))
 }
 
+#[cfg(test)]
 /// The role signer for the role a wrapper schema registers.
 pub fn schema_signer(seed: u8, schema: &str) -> RoleSigner {
     let role = chio_core::crypto::registered_wrapper_schema_role(schema)
@@ -66,6 +67,7 @@ pub fn tsa_signer() -> RoleSigner {
     role_signer(TSA_SEED, AuthorityRole::TrustServiceAttestation)
 }
 
+#[cfg(test)]
 /// Disjoint role pins over seeded keys. A repeated seed panics, as a test
 /// configuration error.
 pub fn pins(entries: &[(AuthorityRole, u8)]) -> DisjointRoleKeys {
@@ -77,12 +79,65 @@ pub fn pins(entries: &[(AuthorityRole, u8)]) -> DisjointRoleKeys {
     .unwrap_or_else(|error| panic!("test pins are not disjoint: {error}"))
 }
 
+#[cfg(test)]
 /// Write a pinned key file (`signerPublicKeys`) for the given seeds.
 pub fn write_pinned_key_file(path: &std::path::Path, seeds: &[u8]) {
     let keys: Vec<String> = seeds.iter().map(|seed| pk1(*seed)).collect();
     let body = serde_json::json!({ "signerPublicKeys": keys });
     std::fs::write(path, body.to_string())
         .unwrap_or_else(|error| panic!("write pinned key file: {error}"));
+}
+
+/// The error a fallible test-key fixture returns. Callers in tests decide
+/// how a broken fixture fails; this module never panics on their behalf.
+pub type TestKeysError = Box<dyn std::error::Error + Send + Sync>;
+
+/// A fixed Receipt trust source that trusts exactly `keys` as Receipt keys,
+/// for opening a receipt store whose writers sign with them.
+///
+/// # Errors
+/// Refuse a repeated key or an empty set.
+pub fn receipt_trust(
+    keys: &[PublicKey],
+) -> Result<chio_kernel::receipt_store::ReceiptTrustSource, TestKeysError> {
+    let pins = DisjointRoleKeys::from_pins(
+        keys.iter()
+            .cloned()
+            .map(|key| (AuthorityRole::Receipt, key)),
+    )?;
+    let trusted = chio_kernel::receipt_store::TrustedKernelKeys::new(keys.iter().cloned(), &pins)?;
+    Ok(chio_kernel::receipt_store::ReceiptTrustSource::fixed(
+        trusted,
+    ))
+}
+
+/// A security receipt authority enrolled for `seed`'s Receipt key.
+///
+/// # Errors
+/// Refuse an enrollment whose signer does not hold the pinned key.
+pub fn security_receipt_authority(
+    seed: u8,
+) -> Result<Arc<crate::security::SecurityReceiptAuthority>, TestKeysError> {
+    let authority = crate::security::SecurityReceiptAuthority::new(
+        shared_role_signer(seed, AuthorityRole::Receipt),
+        public_key(seed),
+    )?;
+    Ok(Arc::new(authority))
+}
+
+/// Write the authority seed file a seed-file trust service reads, holding
+/// `seed`'s key, and return that keypair. The file is written private and
+/// atomically, as an operator provisions it; tests never generate a seed.
+///
+/// # Errors
+/// Refuse a write that does not complete.
+pub fn write_authority_seed_file(
+    path: &std::path::Path,
+    seed: u8,
+) -> Result<Keypair, TestKeysError> {
+    let keypair = keypair(seed);
+    crate::write_private_file_atomically(path, format!("{}\n", keypair.seed_hex()).as_bytes())?;
+    Ok(keypair)
 }
 
 /// Kernel installation inputs whose Receipt slot signs with `receipt`

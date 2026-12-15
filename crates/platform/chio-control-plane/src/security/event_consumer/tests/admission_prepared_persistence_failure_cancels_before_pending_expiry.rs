@@ -26,7 +26,7 @@ fn admission_prepared_persistence_failure_cancels_before_pending_expiry() {
     let planner = DurableAttestedFindingBatchPlanner::new(
         Arc::clone(&store) as Arc<dyn AttestedFindingBatchStore>,
         outbox_store,
-        Arc::new(TestFindingAuthority::new(&findings)),
+        Arc::new(FixtureFindingAuthority::new(&findings)),
         Arc::new(GovernedRecoveryPolicy {
             artifacts_unavailable: false,
         }),

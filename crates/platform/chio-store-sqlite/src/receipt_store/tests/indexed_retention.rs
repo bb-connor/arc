@@ -198,17 +198,18 @@ fn indexed_retention_rejects_missing_corrupt_and_replaced_archive_payloads() -> 
         }
         let read = store.load_indexed_security_evidence(&id);
         let retry = store.append_indexed_security_evidence(&id, &receipt);
-        // The claim log retains signed canonical bytes separately from the
-        // payload table. A missing/corrupt payload fails at point read; replacing
-        // the whole archive also invalidates the checkpoint prefix proof.
+        // Replacing the whole archive invalidates the checkpoint prefix proof.
+        // A deleted or corrupt payload row no longer backs its archived claim,
+        // so the prefix verification refuses that claim by the receipt id.
         let expected_error = |error: &ReceiptStoreError, reading: bool| match (fault, error) {
-            ("missing", ReceiptStoreError::ReadBoundary(message)) => {
-                message == "indexed security receipt is absent from its authenticated archive"
-            }
-            ("corrupt", ReceiptStoreError::Conflict(message)) => {
-                message.contains("indexed archived security receipt")
-                    && message.contains("failed to decode")
-            }
+            (
+                "missing" | "corrupt",
+                ReceiptStoreError::ReceiptTrust(
+                    chio_kernel::receipt_store::ReceiptTrustError::UnverifiedReceiptInSignedArtifact {
+                        receipt_id,
+                    },
+                ),
+            ) => receipt_id == &receipt.id,
             ("replacement", ReceiptStoreError::Conflict(message)) if reading => {
                 message == "claim receipt log has a gap in checkpoint signer binding 1..=1"
             }

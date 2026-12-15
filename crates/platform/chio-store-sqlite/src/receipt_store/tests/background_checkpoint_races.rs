@@ -771,7 +771,7 @@ fn archived_peer_checkpoint_winner_is_authenticated_before_adoption(
     )?;
     let mut winner = loser.clone();
     winner.body.issued_at = loser.body.issued_at.saturating_add(1_000);
-    winner.signature = keypair.sign_wrapped(
+    winner.signature = checkpoint_test_keypair().sign_wrapped(
         chio_core::receipt::checkpoint::CHECKPOINT_SCHEMA,
         &chio_core::CanonicalBytes::from_serializable(&winner.body)?,
     )?;
@@ -848,8 +848,8 @@ fn archived_peer_checkpoint_winner_is_authenticated_before_adoption(
 
     // Replace the persisted winner and all of its live projections with a
     // checkpoint signed by an attacker. Its range, receipt Merkle root,
-    // predecessor link, and chain root remain authentic, so only archived
-    // checkpoint identity and receipt-signer binding distinguish it.
+    // predecessor link, and chain root remain authentic. Its signer is not a
+    // pinned Checkpoint key, so the statement itself is refused.
     let attacker = Keypair::from_seed(&[0x5d; 32]);
     let mut forged = winner.clone();
     forged.body.signer = attacker.public_key().id();
@@ -928,21 +928,21 @@ fn archived_peer_checkpoint_winner_is_authenticated_before_adoption(
     );
     let live_forged_row =
         load_persisted_checkpoint_row(&connection, 2)?.ok_or("forged checkpoint 2 missing")?;
-    assert_eq!(
-        parse_persisted_checkpoint_row(live_forged_row.clone(), &test_checkpoints())?,
-        forged
-    );
-    validate_checkpoint_projection_rows(&connection, &live_forged_row, &forged, &test_checkpoints())?;
+    // Only pinned Checkpoint keys sign checkpoints. The attacker is not one,
+    // so its statement is refused before any archive comparison.
+    assert_untrusted_checkpoint_signer(parse_persisted_checkpoint_row(
+        live_forged_row.clone(),
+        &test_checkpoints(),
+    ));
+    // Archive trust is withdrawn: the watermark falls back to full live
+    // verification.
     assert_eq!(
         trusted_retention_watermark(&connection, test_trusted(), &test_checkpoints())?,
-        0,
-        "live/archive checkpoint identity mismatch must withdraw trust"
+        0
     );
 
-    // Replace the archived checkpoint row too. Exact row identity and the
-    // authentic Merkle root now pass, but the untouched archived receipts are
-    // still signed by the original key. Full archived claim-log validation
-    // must therefore keep the watermark untrusted.
+    // Replace the archived checkpoint row too. Exact row identity now
+    // matches, and the signer refusal still withdraws archive trust.
     let archive_connection = rusqlite::Connection::open(&archive)?;
     assert_eq!(
         archive_connection.execute(
@@ -957,10 +957,11 @@ fn archived_peer_checkpoint_winner_is_authenticated_before_adoption(
         .ok_or("archived forged checkpoint 2 missing")?;
     assert_eq!(archived_forged_row, live_forged_row);
     drop(archive_connection);
+    // Archive trust is withdrawn: the watermark falls back to full live
+    // verification.
     assert_eq!(
         trusted_retention_watermark(&connection, test_trusted(), &test_checkpoints())?,
-        0,
-        "attacker-signed checkpoint must not authenticate original-key archived receipts"
+        0
     );
 
     let error = insert_background_checkpoint_guarded(
@@ -981,14 +982,12 @@ fn archived_peer_checkpoint_winner_is_authenticated_before_adoption(
                 .contains("gap in checkpoint signer binding"),
         "unexpected archived-winner rejection: {error:?}"
     );
-    assert_eq!(
-        parse_persisted_checkpoint_row(
-            load_persisted_checkpoint_row(&connection, 2)?
-                .ok_or("persisted forged checkpoint 2 missing after rejection")?,
-                &test_checkpoints(),
-        )?,
-        forged
-    );
+    // The rejected insert left the forged row in place, still refused.
+    assert_untrusted_checkpoint_signer(parse_persisted_checkpoint_row(
+        load_persisted_checkpoint_row(&connection, 2)?
+            .ok_or("persisted forged checkpoint 2 missing after rejection")?,
+        &test_checkpoints(),
+    ));
     for trigger in [
         "kernel_checkpoints_reject_update",
         "checkpoint_tree_heads_reject_update",
@@ -1009,4 +1008,14 @@ fn archived_peer_checkpoint_winner_is_authenticated_before_adoption(
     temp_dir.close()?;
     let _ = fs::remove_file(archive);
     Ok(())
+}
+
+/// The exact refusal for a checkpoint signed by a key no Checkpoint pin holds.
+#[track_caller]
+fn assert_untrusted_checkpoint_signer<T: std::fmt::Debug>(outcome: Result<T, ReceiptStoreError>) {
+    assert!(
+        matches!(&outcome, Err(ReceiptStoreError::Conflict(message))
+            if message == "checkpoint integrity failure: checkpoint signer is not a trusted checkpoint key"),
+        "unexpected outcome for an unpinned checkpoint signer: {outcome:?}"
+    );
 }

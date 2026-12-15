@@ -4,12 +4,15 @@
 use std::cell::RefCell;
 use std::sync::Arc;
 
-use chio_kernel::admission_operation::{
-    AdmissionAuthorityUse, AdmissionOperationBindingV1, AdmissionOperationStoreError,
-    OriginalAdmissionAuthorities, OriginalAdmissionAuthority, OriginalToolEnrollment,
-    OriginalToolRotationGuard,
+use std::collections::BTreeMap;
+use std::sync::Mutex;
+
+use super::{
+    AdmissionAuthorityUse, OriginalAdmissionAuthorities, OriginalAdmissionAuthority,
+    OriginalToolEnrollment, OriginalToolRotationGuard,
 };
-use chio_kernel::{OriginalToolRecoveries, OriginalToolRecovery};
+use crate::admission_operation::{AdmissionOperationBindingV1, AdmissionOperationStoreError};
+use crate::{OriginalToolRecoveries, OriginalToolRecovery};
 
 /// Independent, insert-only host custody for verified tool admissions.
 ///
@@ -186,6 +189,124 @@ impl OriginalToolRecoveries for RetainedToolOrigins {
         usage: AdmissionAuthorityUse,
     ) -> StoreResult<OriginalToolRecovery> {
         self.pair(binding, usage).map(|(_, recovery)| recovery)
+    }
+}
+
+/// Durable record of every binding whose original was ever retained.
+///
+/// The original itself is a live allocation and never leaves the process. The
+/// fence is what survives a restart: a reserved binding stays reserved, so after
+/// a restart its operation is fenced and unavailable, never replaced.
+pub trait FenceStore: Send + Sync {
+    /// Atomically and durably reserve `binding` once.
+    ///
+    /// # Errors
+    /// Refuse a binding reserved before, in this or any earlier process, and
+    /// refuse when the reservation cannot be made durable.
+    fn reserve(&self, binding: &AdmissionOperationBindingV1) -> StoreResult<()>;
+}
+
+/// In-process custody of retained originals over a durable [`FenceStore`].
+///
+/// Each binding is reserved in the fence before its original is installed, so
+/// an original can be installed at most once across restarts. A lookup only
+/// ever returns the exact allocation installed by this process; a binding
+/// reserved by an earlier process has no original here and is fenced.
+pub struct InProcessToolCustody {
+    fence: Arc<dyn FenceStore>,
+    originals: Arc<Mutex<BTreeMap<String, Arc<OriginalToolEnrollment>>>>,
+}
+
+impl InProcessToolCustody {
+    #[must_use]
+    pub fn new(fence: Arc<dyn FenceStore>) -> Self {
+        Self {
+            fence,
+            originals: Arc::new(Mutex::new(BTreeMap::new())),
+        }
+    }
+
+    fn originals(
+        &self,
+    ) -> StoreResult<std::sync::MutexGuard<'_, BTreeMap<String, Arc<OriginalToolEnrollment>>>> {
+        self.originals.lock().map_err(|_| {
+            AdmissionOperationStoreError::Unavailable("tool custody lock poisoned".into())
+        })
+    }
+}
+
+impl IndependentToolCustody for InProcessToolCustody {
+    fn insert_once(
+        &self,
+        enrollment: Arc<OriginalToolEnrollment>,
+    ) -> StoreResult<Arc<OriginalToolEnrollment>> {
+        let binding = enrollment.binding();
+        binding.validate()?;
+        let key = binding.operation_id().as_str().to_owned();
+        let mut originals = self.originals()?;
+        if originals.contains_key(&key) {
+            return Err(AdmissionOperationStoreError::Fenced);
+        }
+        // Durable first: a crash after this leaves the binding fenced, never
+        // open for a replacement original.
+        self.fence.reserve(binding)?;
+        originals.insert(key, Arc::clone(&enrollment));
+        Ok(enrollment)
+    }
+
+    fn lookup(
+        &self,
+        binding: &AdmissionOperationBindingV1,
+    ) -> StoreResult<Arc<OriginalToolEnrollment>> {
+        binding.validate()?;
+        let originals = self.originals()?;
+        let original = originals
+            .get(binding.operation_id().as_str())
+            .cloned()
+            .ok_or(AdmissionOperationStoreError::Fenced)?;
+        if original.binding() != binding {
+            return Err(AdmissionOperationStoreError::Fenced);
+        }
+        Ok(original)
+    }
+
+    fn acquire_rotation_lease(
+        &self,
+        expected: &Arc<OriginalToolEnrollment>,
+    ) -> StoreResult<(
+        Arc<OriginalToolEnrollment>,
+        Arc<dyn OriginalToolRotationGuard>,
+    )> {
+        let current = self.lookup(expected.binding())?;
+        same_allocation(expected, &current)?;
+        let lease: Arc<dyn OriginalToolRotationGuard> = Arc::new(CustodyLease {
+            originals: Arc::clone(&self.originals),
+            original: Arc::clone(&current),
+        });
+        Ok((current, lease))
+    }
+}
+
+// The lease holds while custody still holds this exact allocation. The
+// kernel's own fresh-use fence excludes local authority publication.
+struct CustodyLease {
+    originals: Arc<Mutex<BTreeMap<String, Arc<OriginalToolEnrollment>>>>,
+    original: Arc<OriginalToolEnrollment>,
+}
+
+impl OriginalToolRotationGuard for CustodyLease {
+    fn require_current(&self, binding: &AdmissionOperationBindingV1) -> StoreResult<()> {
+        let originals = self.originals.lock().map_err(|_| {
+            AdmissionOperationStoreError::Unavailable("tool custody lock poisoned".into())
+        })?;
+        match originals.get(binding.operation_id().as_str()) {
+            Some(current)
+                if Arc::ptr_eq(current, &self.original) && current.binding() == binding =>
+            {
+                Ok(())
+            }
+            _ => Err(AdmissionOperationStoreError::Fenced),
+        }
     }
 }
 

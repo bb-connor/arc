@@ -162,10 +162,24 @@ fn selected_report_projection_corruption_is_not_a_successful_report(
         external.execute(&format!("UPDATE chio_tool_receipts SET {replacement}"), [])?;
         ensure_transparency_projection_guards(&external)?;
         let result = store.query_receipt_analytics(&admin_query());
-        assert!(
-            matches!(result, Err(ReceiptStoreError::Conflict(_))),
-            "selected {replacement} corruption produced {result:?}"
-        );
+        if replacement == "receipt_id = 'different-id'" {
+            // The row key no longer names the signed body, so the trust
+            // check refuses it under the body's own id.
+            assert!(
+                matches!(
+                    &result,
+                    Err(ReceiptStoreError::ReceiptTrust(
+                        chio_kernel::receipt_store::ReceiptTrustError::StoredReceiptIdMismatch { receipt_id }
+                    )) if receipt_id == &receipt.id
+                ),
+                "selected {replacement} corruption produced {result:?}"
+            );
+        } else {
+            assert!(
+                matches!(result, Err(ReceiptStoreError::Conflict(_))),
+                "selected {replacement} corruption produced {result:?}"
+            );
+        }
     }
     Ok(())
 }

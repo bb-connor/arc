@@ -1695,7 +1695,7 @@ impl FindingPurchaseCoordinator {
             authoritative_payment_operation_id: reservation
                 .authoritative_payment_operation_id
                 .clone(),
-            buyer: buyer.clone(),
+            buyer,
             payer: buyer,
             finding_id: reservation.finding_id.clone(),
             listing_id: reservation.listing_id.clone(),
