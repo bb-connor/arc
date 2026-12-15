@@ -1,3 +1,4 @@
+use crate::fixture_trust_pins::{public_settlement_key_env, seed_keys};
 use chio_core_types::{
     receipt::body::{ChioReceipt, ChioReceiptBody},
     receipt::decision::{Decision, ToolCallAction},
@@ -8,212 +9,44 @@ use chio_core_types::{
 use chio_test_support::prelude::*;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 #[path = "support_public_settlement_env.rs"]
 mod support_public_settlement_env;
 use support_public_settlement_env::set_public_settlement_fixture_env;
 
-pub(crate) const STANDARD_WEBHOOKS_VERIFIER_SECRET: &str =
-    "chio-agent-web-standard-webhooks-fixture-secret-v1";
-const STANDARD_WEBHOOKS_FIXTURE_TIMESTAMP: u64 = 1_770_508_800;
-const TEST_SIGNATURE_SEED: [u8; 32] = [7; 32];
-const COLLECT_SIGNATURE_SEED: [u8; 32] = [11; 32];
+const TEST_SIGNATURE_SEED: [u8; 32] = [chio_proof_room::fixture_seeds::SOURCE_PASSPORT_ISSUER; 32];
+const COLLECT_SIGNATURE_SEED: [u8; 32] = [chio_proof_room::fixture_seeds::BUNDLE_ISSUER; 32];
 const PROOF_ROOM_DSSE_PAYLOAD_TYPE: &str = "application/vnd.chio.proof-room.bundle.v1+json";
-const PUBLIC_SETTLEMENT_BUNDLE_SIGNATURE_SEED: [u8; 32] = [9; 32];
-const PROOF_ROOM_SHIPPED_BUNDLE_SIGNER_KEYS: &str = concat!(
-    "ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c,",
-    "66be7e332c7a453332bd9d0a7f7db055f5c5ef1a06ada66d98b39fb6810c473a"
-);
-const AGENT_WEB_FIXTURE_TRUSTED_KERNEL_KEYS: &str = concat!(
-    "43046bfe4092b3e94994eada15dcc20d8aaa07b658fd3954eb8e0efb8bdca5de,",
-    "4508a07aa941707f3eb2db94c8897a80b2c1197476b6de213ac273df7d86c4ff,",
-    "bed7d2ab668da3efad613998f06f7abf7875f3a6b7677a9f3ce947d77d7760a6,",
-    "204040e364c10f2bec9c1fe500a1cd4c247c89d650a01ed7e82caba867877c21,",
-    "fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565"
-);
-const AGENT_WEB_FIXTURE_TRUSTED_SIDECAR_KEYS: &str =
-    "d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737";
-const SWARM_FIXTURE_TRUSTED_WITNESS_KEYS: &str =
-    "43046bfe4092b3e94994eada15dcc20d8aaa07b658fd3954eb8e0efb8bdca5de";
-const TRANSACTION_FIXTURE_TRUSTED_ROOT_KEYS: &str = concat!(
-    "ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c,",
-    "66be7e332c7a453332bd9d0a7f7db055f5c5ef1a06ada66d98b39fb6810c473a,",
-    "68f4b6017d0f876a55c80a82b8388a54aad264d367269e2de8be079c935b5f96"
-);
-const RUNTIME_FIXTURE_TRUSTED_ROOT_KEYS: &str =
-    "5b8649c0cfcdbe78a5ff962edfa48914dfd45af22afe358de1f4dd7e4567d5ca";
-const PROOF_ROOM_FIXTURE_TRUSTED_RECEIPT_KERNEL_KEYS: &str = concat!(
-    "31debe55d37c722768b137131caa6087080b2e0b60b94bd785d14575cfa498bc,",
-    "e8da63a40ca687c87cfce05cb24a786c7e75cc49c70db5573f026f1c6a86ceaa,",
-    "a6d2455ea3a5771aba9fcb037924114c92f9f325049f6b4269e739d9048bb869"
-);
-const ENTERPRISE_FIXTURE_TRUSTED_RECEIPT_KERNEL_KEYS: &str = concat!(
-    "31debe55d37c722768b137131caa6087080b2e0b60b94bd785d14575cfa498bc,",
-    "e8da63a40ca687c87cfce05cb24a786c7e75cc49c70db5573f026f1c6a86ceaa,",
-    "a6d2455ea3a5771aba9fcb037924114c92f9f325049f6b4269e739d9048bb869"
-);
-const ENTERPRISE_FIXTURE_TRUSTED_APPROVAL_KEYS: &str =
-    "f95c6a5dff031fac7b1a6a54b6610caeb83b39f7e8a66be16ff5faa4a511ed2d";
-const ENTERPRISE_FIXTURE_TRUSTED_RISK_COMPTROLLER_KEYS: &str =
-    "3f0dda81e6abbcc5f17c359df8517177769d2dfff3d4ce942e7ce9a82dfb0db2";
-const COMMERCE_FIXTURE_TRUSTED_PROVIDER_KEYS: &str =
-    "1398f62c6d1a457c51ba6a4b5f3dbd2f69fca93216218dc8997e416bd17d93ca";
-const COMMERCE_FIXTURE_TRUSTED_EVENT_AUTHORITY_RECEIPT_KERNEL_KEYS: &str =
-    "ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c";
-const COMMERCE_FIXTURE_TRUSTED_PAYMENT_SIGNER_KEYS: &str =
-    "ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c";
-const TRUST_MARKET_FIXTURE_TRUSTED_AUTHORITY_KEYS: &str =
-    "cf1b37e85dc00aee94f10108b37f151e2a37b3ae2a0cae77521f83488db9c4d7";
-const PUBLIC_SETTLEMENT_FIXTURE_TRUSTED_CAPITAL_SIGNER_KEYS: &str =
-    "fd1724385aa0c75b64fb78cd602fa1d991fdebf76b13c58ed702eac835e9f618";
-const PUBLIC_SETTLEMENT_FIXTURE_TRUSTED_BUNDLE_SIGNER_KEYS: &str =
-    "fd1724385aa0c75b64fb78cd602fa1d991fdebf76b13c58ed702eac835e9f618";
-const PUBLIC_SETTLEMENT_FIXTURE_TRUSTED_ANCHOR_KERNEL_KEYS: &str =
-    "ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c";
-const PUBLIC_SETTLEMENT_FIXTURE_TRUSTED_BENEFICIARY_IDENTITY_KEYS: &str =
-    "91a28a0b74381593a4d9469579208926afc8ad82c8839b7644359b9eba9a4b3a";
-const PUBLIC_SETTLEMENT_FIXTURE_TRUSTED_ORACLE_KEYS: &str =
-    "d9bf2148748a85c89da5aad8ee0b0fc2d105fd39d41a4c796536354f0ae2900c";
+const PROOF_ROOM_SHIPPED_BUNDLE_SIGNER_KEYS: &[u8] = &[chio_proof_room::fixture_seeds::BUNDLE_DSSE];
+const SWARM_FIXTURE_TRUSTED_WITNESS_KEYS: &[u8] = &[31];
+const PROOF_ROOM_FIXTURE_TRUSTED_RECEIPT_KERNEL_KEYS: &[u8] = &[23, 29, 53];
 const PUBLIC_SETTLEMENT_FIXTURE_TRUSTED_CONTRACT_PACKAGE_ID: &str = "chio.official-web3-contracts";
 const PUBLIC_SETTLEMENT_FIXTURE_TRUSTED_REVIEWED_MANIFEST_HASH: &str =
     "0x454a9a92b54a835a2776750196b171501bff6e5c02df1a192616194fc0a095cc";
-const PUBLIC_SETTLEMENT_FIXTURE_TRUSTED_ROOT_REGISTRY_RUNTIME_CODEHASH: &str =
-    "0xfc5d76d87b02096c6ae32ce644a2b98ca0bdf3c56700ad16731fad2062e6bd7f";
-const PUBLIC_SETTLEMENT_FIXTURE_TRUSTED_IDENTITY_REGISTRY_RUNTIME_CODEHASH: &str =
-    "0xd4f87cc63c00d0640c8f232c8fac5e5cb99bc6cf185ef912225e07fa438614cc";
 const PUBLIC_SETTLEMENT_FIXTURE_TRUSTED_ESCROW_RUNTIME_CODEHASH: &str =
     "0x03d8f545c330922a33db6473430c50eafd527e04474f31abee2dc1f8c6ab2d36";
 const PUBLIC_SETTLEMENT_FIXTURE_TRUSTED_BOND_VAULT_RUNTIME_CODEHASH: &str =
     "0x17f7936469584b38404765ac44bd7e2384337983e4bc6448a3500d0637711f09";
 const PUBLIC_SETTLEMENT_FIXTURE_INDEPENDENT_CHAIN_HEAD_JSON: &str =
     "{\"chain_id\":\"eip155:8453\",\"observed_block_number\":12345678,\"observed_block_hash\":\"0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"latest_block_number\":12345701}";
-const DISCLOSURE_FIXTURE_TRUSTED_SIGNER_KEYS: &str =
-    "e8da63a40ca687c87cfce05cb24a786c7e75cc49c70db5573f026f1c6a86ceaa";
-
-pub(crate) fn chio_with_agent_web_fixture_secret() -> std::process::Command {
-    let mut command = chio_with_transaction_fixture_roots();
-    let (verifier_now, max_age_seconds) = standard_webhooks_clock_env();
-    command.env(
-        "CHIO_AGENT_WEB_STANDARD_WEBHOOKS_SECRET",
-        STANDARD_WEBHOOKS_VERIFIER_SECRET,
-    );
-    command.env(
-        "CHIO_AGENT_WEB_STANDARD_WEBHOOKS_NOW_UNIX_SECONDS",
-        verifier_now,
-    );
-    command.env(
-        "CHIO_AGENT_WEB_STANDARD_WEBHOOKS_MAX_AGE_SECONDS",
-        max_age_seconds,
-    );
-    command.env(
-        "CHIO_AGENT_WEB_TRUSTED_KERNEL_KEYS",
-        AGENT_WEB_FIXTURE_TRUSTED_KERNEL_KEYS,
-    );
-    command.env(
-        "CHIO_AGENT_WEB_TRUSTED_ENVELOPE_SIDECAR_KEYS",
-        AGENT_WEB_FIXTURE_TRUSTED_SIDECAR_KEYS,
-    );
-    command
-}
-
-pub(crate) fn chio_with_agent_web_fixture_trust_without_webhooks_secret() -> std::process::Command {
-    let mut command = chio_with_transaction_fixture_roots();
-    let (verifier_now, max_age_seconds) = standard_webhooks_clock_env();
-    command.env(
-        "CHIO_AGENT_WEB_TRUSTED_KERNEL_KEYS",
-        AGENT_WEB_FIXTURE_TRUSTED_KERNEL_KEYS,
-    );
-    command.env(
-        "CHIO_AGENT_WEB_TRUSTED_ENVELOPE_SIDECAR_KEYS",
-        AGENT_WEB_FIXTURE_TRUSTED_SIDECAR_KEYS,
-    );
-    command.env(
-        "CHIO_AGENT_WEB_STANDARD_WEBHOOKS_NOW_UNIX_SECONDS",
-        verifier_now,
-    );
-    command.env(
-        "CHIO_AGENT_WEB_STANDARD_WEBHOOKS_MAX_AGE_SECONDS",
-        max_age_seconds,
-    );
-    command.env_remove("CHIO_AGENT_WEB_STANDARD_WEBHOOKS_SECRET");
-    command
-}
-
-fn standard_webhooks_clock_env() -> (String, String) {
-    let host_now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .test_expect("host clock is after Unix epoch")
-        .as_secs();
-    let verifier_now = host_now.saturating_add(60);
-    let max_age_seconds = verifier_now
-        .saturating_sub(STANDARD_WEBHOOKS_FIXTURE_TIMESTAMP)
-        .saturating_add(300);
-    (verifier_now.to_string(), max_age_seconds.to_string())
-}
-
-pub(crate) fn chio_with_trust_market_fixture_authority() -> std::process::Command {
-    let mut command = chio_with_transaction_fixture_roots();
-    command.env(
-        "CHIO_TRUST_MARKET_TRUSTED_AUTHORITY_KEYS",
-        TRUST_MARKET_FIXTURE_TRUSTED_AUTHORITY_KEYS,
-    );
-    command
-}
 
 pub(crate) fn chio_with_transaction_fixture_roots() -> std::process::Command {
     let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_chio"));
     command.env(
         "CHIO_PROOF_ROOM_TRUSTED_BUNDLE_SIGNER_KEYS",
-        PROOF_ROOM_SHIPPED_BUNDLE_SIGNER_KEYS,
+        seed_keys(PROOF_ROOM_SHIPPED_BUNDLE_SIGNER_KEYS),
     );
     command.env(
         "CHIO_TRANSACTION_TRUSTED_ROOT_KEYS",
-        TRANSACTION_FIXTURE_TRUSTED_ROOT_KEYS,
-    );
-    command.env(
-        "CHIO_RUNTIME_TRUSTED_ROOT_KEYS",
-        RUNTIME_FIXTURE_TRUSTED_ROOT_KEYS,
+        seed_keys(chio_proof_room::fixture_seeds::TRANSACTION_TRUSTED_ROOTS),
     );
     command.env(
         "CHIO_PROOF_ROOM_TRUSTED_RECEIPT_KERNEL_KEYS",
-        PROOF_ROOM_FIXTURE_TRUSTED_RECEIPT_KERNEL_KEYS,
-    );
-    command.env(
-        "CHIO_ENTERPRISE_TRUSTED_APPROVAL_KEYS",
-        ENTERPRISE_FIXTURE_TRUSTED_APPROVAL_KEYS,
-    );
-    command.env(
-        "CHIO_ENTERPRISE_TRUSTED_RISK_COMPTROLLER_KEYS",
-        ENTERPRISE_FIXTURE_TRUSTED_RISK_COMPTROLLER_KEYS,
-    );
-    command.env(
-        "CHIO_ENTERPRISE_TRUSTED_RECEIPT_KERNEL_KEYS",
-        ENTERPRISE_FIXTURE_TRUSTED_RECEIPT_KERNEL_KEYS,
-    );
-    command.env(
-        "CHIO_COMMERCE_TRUSTED_PROVIDER_KEYS",
-        COMMERCE_FIXTURE_TRUSTED_PROVIDER_KEYS,
-    );
-    command.env(
-        "CHIO_COMMERCE_TRUSTED_EVENT_AUTHORITY_RECEIPT_KERNEL_KEYS",
-        COMMERCE_FIXTURE_TRUSTED_EVENT_AUTHORITY_RECEIPT_KERNEL_KEYS,
-    );
-    command.env(
-        "CHIO_COMMERCE_TRUSTED_PAYMENT_SIGNER_KEYS",
-        COMMERCE_FIXTURE_TRUSTED_PAYMENT_SIGNER_KEYS,
-    );
-    command.env(
-        "CHIO_DISCLOSURE_TRUSTED_LINEAGE_SIGNER_KEYS",
-        DISCLOSURE_FIXTURE_TRUSTED_SIGNER_KEYS,
-    );
-    command.env(
-        "CHIO_DISCLOSURE_TRUSTED_CRYPTO_CONTEXT_REPORT_SIGNER_KEYS",
-        DISCLOSURE_FIXTURE_TRUSTED_SIGNER_KEYS,
+        seed_keys(PROOF_ROOM_FIXTURE_TRUSTED_RECEIPT_KERNEL_KEYS),
     );
     command.env(
         "CHIO_SWARM_TRUSTED_WITNESS_KEYS",
-        SWARM_FIXTURE_TRUSTED_WITNESS_KEYS,
+        seed_keys(SWARM_FIXTURE_TRUSTED_WITNESS_KEYS),
     );
     set_public_settlement_fixture_env(&mut command);
     command
@@ -246,27 +79,9 @@ pub(crate) fn enterprise_fixture_path(case_name: &str) -> PathBuf {
     ))
 }
 
-pub(crate) fn agent_web_fixture_path(case_name: &str) -> PathBuf {
-    workspace_root().join(format!(
-        "fixtures/proof-room/agent-web/{case_name}/transaction-passport.json"
-    ))
-}
-
-pub(crate) fn trust_market_fixture_path(case_name: &str) -> PathBuf {
-    workspace_root().join(format!(
-        "fixtures/proof-room/trust-market/{case_name}/transaction-passport.json"
-    ))
-}
-
 pub(crate) fn public_settlement_fixture_path(case_name: &str) -> PathBuf {
     workspace_root().join(format!(
         "fixtures/proof-room/public-settlement/{case_name}/transaction-passport.json"
-    ))
-}
-
-pub(crate) fn commerce_fixture_path(case_name: &str) -> PathBuf {
-    workspace_root().join(format!(
-        "fixtures/proof-room/commerce-payments/{case_name}/transaction-passport.json"
     ))
 }
 
@@ -344,7 +159,7 @@ pub(crate) fn copy_dir_all(source: &std::path::Path, destination: &std::path::Pa
 
 pub(crate) fn add_disclosure_crypto_context_report(bundle_dir: &std::path::Path) {
     let crypto_context_report_path = bundle_dir.join("crypto-context-report.json");
-    let mut crypto_context_report = serde_json::json!({
+    let crypto_context_report = serde_json::json!({
         "schema": "chio.disclosure.crypto-context-report.v1",
         "id": "crypto-context-report-valid",
         "context_id": "crypto-context-valid",
@@ -360,7 +175,6 @@ pub(crate) fn add_disclosure_crypto_context_report(bundle_dir: &std::path::Path)
         "rejected_checks": [],
         "disclosed_fields": ["capability_id", "tool_name"]
     });
-    sign_disclosure_crypto_context_report(&mut crypto_context_report);
     let crypto_context_report_bytes =
         serde_json::to_vec(&crypto_context_report).test_expect("serialize crypto report");
     std::fs::write(&crypto_context_report_path, &crypto_context_report_bytes)
@@ -418,404 +232,6 @@ pub(crate) fn add_disclosure_crypto_context_report(bundle_dir: &std::path::Path)
     set_passport_digest(bundle_dir, "evidence_graph_sha256", evidence_graph_digest);
 }
 
-pub(crate) fn add_disclosure_crypto_verification_context(bundle_dir: &std::path::Path) {
-    let verification_context_path = bundle_dir.join("verification-context.json");
-    let verification_context = serde_json::json!({
-        "schema": "chio.crypto.verification-context.v1",
-        "context_id": "crypto-context-valid",
-        "artifact_ref": "disclosure-capsule-valid",
-        "proof_mechanism": "bbs",
-        "issuer": "did:chio:issuer-bbs",
-        "issuer_key_ref": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-        "key_state": {
-            "schema": "chio.trust.key-state.v1",
-            "key_ref": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-            "status": "active",
-            "epoch": 7,
-            "valid_from": 1766000000,
-            "valid_until": 1766000900
-        },
-        "algorithm": "bbs-bls12381-sha256",
-        "suite": "BBS_BLS12381G1_XMD:SHA-256_SSWU_RO_",
-        "hash_algorithm": "sha-256",
-        "canonicalization": "jcs",
-        "signature_ref": "bbs-proof",
-        "verification_time": 1766000100,
-        "revocation_snapshot": {
-            "schema": "chio.trust.revocation-snapshot.v1",
-            "snapshot_ref": "revocation-snapshot-buyer-auditor",
-            "status": "fresh",
-            "issued_at": 1766000050,
-            "expires_at": 1766000350
-        },
-        "audience": "https://auditor.example/chio",
-        "nonce_hex": "6e6f6e63652d63727970746f2d636f6e74657874",
-        "nonce_replay_status": "fresh",
-        "holder_binding_ref": "holder:buyer-agent",
-        "holder_binding_status": "bound",
-        "transparency_state": "anchored",
-        "presentation_created_at": 1766000080
-    });
-    let verification_context_bytes =
-        serde_json::to_vec(&verification_context).test_expect("serialize verification context");
-    std::fs::write(&verification_context_path, &verification_context_bytes)
-        .test_expect("write verification context");
-    let verification_context_digest = chio_core::sha256_hex(&verification_context_bytes);
-
-    let evidence_graph_path = bundle_dir.join("evidence-graph.json");
-    let mut evidence_graph: serde_json::Value = serde_json::from_slice(
-        &std::fs::read(&evidence_graph_path).test_expect("read evidence graph"),
-    )
-    .test_expect("parse evidence graph");
-    let nodes = evidence_graph["nodes"]
-        .as_array_mut()
-        .test_expect("evidence graph nodes");
-    nodes.retain(|node| {
-        node.get("role").and_then(serde_json::Value::as_str) != Some("crypto-verification-context")
-    });
-    nodes.push(serde_json::json!({
-        "id": "crypto-verification-context",
-        "schema": "chio.crypto.verification-context.v1",
-        "path": "verification-context.json",
-        "sha256": verification_context_digest,
-        "role": "crypto-verification-context"
-    }));
-    let evidence_graph_bytes =
-        serde_json::to_vec(&evidence_graph).test_expect("serialize evidence graph");
-    std::fs::write(&evidence_graph_path, &evidence_graph_bytes).test_expect("write evidence graph");
-    let evidence_graph_digest = chio_core::sha256_hex(&evidence_graph_bytes);
-    set_passport_digest(bundle_dir, "evidence_graph_sha256", evidence_graph_digest);
-}
-
-pub(crate) fn add_valid_disclosure_selective_disclosure_proof(bundle_dir: &std::path::Path) {
-    let capsule_bytes =
-        std::fs::read(bundle_dir.join("capsule.json")).test_expect("read disclosure capsule");
-    let capsule_digest = chio_core::sha256_hex(&capsule_bytes);
-    let keypair = chio_selective_disclosure::generate_bbs_keypair(
-        b"chio-proof-verify-bbs-key-material-0001",
-        b"chio-proof-verify",
-    )
-    .test_expect("generate bbs keypair");
-    let projection = chio_selective_disclosure::Projection {
-        version: chio_selective_disclosure::PROJECTION_VERSION_RECEIPT_V1.to_string(),
-        subject_sha256_hex: capsule_digest,
-        messages: vec![
-            chio_selective_disclosure::ProjectionMessage {
-                index: 0,
-                field: "capability_id".to_string(),
-                encoding: "S".to_string(),
-                bytes_hex: hex::encode(b"cap-disclosure-valid"),
-                wholesale_only: false,
-            },
-            chio_selective_disclosure::ProjectionMessage {
-                index: 1,
-                field: "tool_name".to_string(),
-                encoding: "S".to_string(),
-                bytes_hex: hex::encode(b"read_refund_case"),
-                wholesale_only: false,
-            },
-            chio_selective_disclosure::ProjectionMessage {
-                index: 2,
-                field: "amount".to_string(),
-                encoding: "S".to_string(),
-                bytes_hex: hex::encode(b"100"),
-                wholesale_only: true,
-            },
-        ],
-    };
-    let signed = chio_selective_disclosure::sign_projection(&projection, &keypair)
-        .test_expect("sign disclosure projection");
-    let proof = chio_selective_disclosure::derive_selective_disclosure_proof(
-        &signed,
-        &projection,
-        &keypair,
-        &chio_selective_disclosure::DisclosureSet(vec![0, 1]),
-        b"nonce-crypto-context",
-    )
-    .test_expect("derive selective disclosure proof");
-    let proof_bytes = serde_json::to_vec(&proof).test_expect("serialize disclosure proof");
-    std::fs::write(
-        bundle_dir.join("selective-disclosure-proof.json"),
-        &proof_bytes,
-    )
-    .test_expect("write disclosure proof");
-    let proof_digest = chio_core::sha256_hex(&proof_bytes);
-    let transparency_leaf_hash = chio_core::sha256_hex(proof.subject_sha256_hex.as_bytes());
-    let transparency_inclusion = serde_json::json!({
-        "schema": chio_selective_disclosure::TRANSPARENCY_INCLUSION_PROOF_SCHEMA_V1,
-        "proof_id": "transparency-inclusion-proof-disclosure-valid",
-        "log_id": "transparency-log-fixture",
-        "artifact_ref": proof.subject_sha256_hex.clone(),
-        "root_hash": transparency_leaf_hash.clone(),
-        "leaf_hash": transparency_leaf_hash,
-        "tree_size": 1,
-        "leaf_index": 0,
-        "checkpoint": "transparency-log-fixture:1",
-        "inclusion_path": [],
-        "verified_at": 1766000100
-    });
-    write_json(
-        &bundle_dir.join("transparency-inclusion-proof.json"),
-        &transparency_inclusion,
-    );
-    let transparency_inclusion_digest = chio_core::sha256_hex(
-        &std::fs::read(bundle_dir.join("transparency-inclusion-proof.json"))
-            .test_expect("read transparency inclusion proof"),
-    );
-    let mut projection_manifest =
-        chio_selective_disclosure::bbs_projection_manifest_from_projection(&projection);
-    let capsule: serde_json::Value =
-        serde_json::from_slice(&capsule_bytes).test_expect("parse disclosure capsule");
-    if capsule
-        .get("hidden_predicates")
-        .and_then(serde_json::Value::as_array)
-        .into_iter()
-        .flatten()
-        .any(|predicate| {
-            predicate
-                .get("predicate_id")
-                .and_then(serde_json::Value::as_str)
-                == Some("amount_lte_100")
-        })
-    {
-        projection_manifest.hidden_predicates.push(
-            chio_selective_disclosure::BbsProjectionHiddenPredicate {
-                predicate_id: "amount_lte_100".to_string(),
-                field: "amount".to_string(),
-                operator: "<=".to_string(),
-                value_sha256: Some(
-                    "ad57366865126e55649ecb23ae1d48887544976efea46a48eb5d85a6eeb4d306".to_string(),
-                ),
-            },
-        );
-    }
-    let projection_manifest_bytes =
-        serde_json::to_vec(&projection_manifest).test_expect("serialize BBS projection manifest");
-    std::fs::write(
-        bundle_dir.join("bbs-projection-manifest.json"),
-        &projection_manifest_bytes,
-    )
-    .test_expect("write BBS projection manifest");
-    let projection_manifest_digest = chio_core::sha256_hex(&projection_manifest_bytes);
-
-    let privacy_profile_path = bundle_dir.join("privacy-profile.json");
-    let mut privacy_profile: serde_json::Value = serde_json::from_slice(
-        &std::fs::read(&privacy_profile_path).test_expect("read privacy profile"),
-    )
-    .test_expect("parse privacy profile");
-    privacy_profile["allowed_issuer_keys"] =
-        serde_json::json!([keypair.issuer_fingerprint.clone()]);
-    let privacy_profile_bytes =
-        serde_json::to_vec(&privacy_profile).test_expect("serialize privacy profile");
-    std::fs::write(&privacy_profile_path, &privacy_profile_bytes)
-        .test_expect("write privacy profile");
-    let privacy_profile_digest = chio_core::sha256_hex(&privacy_profile_bytes);
-
-    let verification_context_path = bundle_dir.join("verification-context.json");
-    let mut verification_context: serde_json::Value = serde_json::from_slice(
-        &std::fs::read(&verification_context_path).test_expect("read verification context"),
-    )
-    .test_expect("parse verification context");
-    verification_context["issuer_key_ref"] =
-        serde_json::Value::String(keypair.issuer_fingerprint.clone());
-    verification_context["key_state"]["key_ref"] =
-        serde_json::Value::String(keypair.issuer_fingerprint.clone());
-    verification_context["nonce_hex"] = serde_json::Value::String(proof.proof_nonce_hex.clone());
-    let verification_context_bytes =
-        serde_json::to_vec(&verification_context).test_expect("serialize verification context");
-    std::fs::write(&verification_context_path, &verification_context_bytes)
-        .test_expect("write verification context");
-    let verification_context_digest = chio_core::sha256_hex(&verification_context_bytes);
-
-    let evidence_graph_path = bundle_dir.join("evidence-graph.json");
-    let mut evidence_graph: serde_json::Value = serde_json::from_slice(
-        &std::fs::read(&evidence_graph_path).test_expect("read evidence graph"),
-    )
-    .test_expect("parse evidence graph");
-    let nodes = evidence_graph["nodes"]
-        .as_array_mut()
-        .test_expect("evidence graph nodes");
-    nodes.retain(|node| {
-        node.get("role").and_then(serde_json::Value::as_str) != Some("selective-disclosure-proof")
-    });
-    for node in nodes.iter_mut() {
-        match node.get("role").and_then(serde_json::Value::as_str) {
-            Some("disclosure-verifier-privacy-profile") => {
-                node["sha256"] = serde_json::Value::String(privacy_profile_digest.clone());
-            }
-            Some("crypto-verification-context") => {
-                node["sha256"] = serde_json::Value::String(verification_context_digest.clone());
-            }
-            _ => {}
-        }
-    }
-    nodes.push(serde_json::json!({
-        "id": "selective-disclosure-proof",
-        "schema": "chio.attest.selective-disclosure-proof.v1",
-        "path": "selective-disclosure-proof.json",
-        "sha256": proof_digest,
-        "role": "selective-disclosure-proof"
-    }));
-    nodes.retain(|node| {
-        node.get("role").and_then(serde_json::Value::as_str) != Some("bbs-projection-manifest")
-    });
-    nodes.push(serde_json::json!({
-        "id": "bbs-projection-manifest",
-        "schema": "chio.bbs-projection.manifest.v1",
-        "path": "bbs-projection-manifest.json",
-        "sha256": projection_manifest_digest,
-        "role": "bbs-projection-manifest"
-    }));
-    nodes.retain(|node| {
-        node.get("role").and_then(serde_json::Value::as_str) != Some("transparency-inclusion-proof")
-    });
-    nodes.push(serde_json::json!({
-        "id": "transparency-inclusion-proof",
-        "schema": "chio.transparency.inclusion-proof.v1",
-        "path": "transparency-inclusion-proof.json",
-        "sha256": transparency_inclusion_digest,
-        "role": "transparency-inclusion-proof"
-    }));
-    let edges = evidence_graph["edges"]
-        .as_array_mut()
-        .test_expect("evidence graph edges");
-    edges.retain(|edge| {
-        edge.get("to").and_then(serde_json::Value::as_str) != Some("selective-disclosure-proof")
-    });
-    edges.push(serde_json::json!({
-        "from": "crypto-verification-context",
-        "to": "selective-disclosure-proof",
-        "predicate": "verifies",
-        "evidence_class": "cryptographic-proof"
-    }));
-    edges.push(serde_json::json!({
-        "from": "bbs-projection-manifest",
-        "to": "selective-disclosure-proof",
-        "predicate": "defines",
-        "evidence_class": "projection-manifest"
-    }));
-    edges.push(serde_json::json!({
-        "from": "transparency-inclusion-proof",
-        "to": "selective-disclosure-proof",
-        "predicate": "anchors",
-        "evidence_class": "transparency-inclusion"
-    }));
-    let evidence_graph_bytes =
-        serde_json::to_vec(&evidence_graph).test_expect("serialize evidence graph");
-    std::fs::write(&evidence_graph_path, &evidence_graph_bytes).test_expect("write evidence graph");
-    let evidence_graph_digest = chio_core::sha256_hex(&evidence_graph_bytes);
-    set_passport_digest(bundle_dir, "evidence_graph_sha256", evidence_graph_digest);
-}
-
-pub(crate) fn add_disclosure_bbs_projection_manifest(
-    bundle_dir: &std::path::Path,
-    mut message_slots: serde_json::Value,
-) {
-    add_valid_disclosure_selective_disclosure_proof(bundle_dir);
-    let proof_path = bundle_dir.join("selective-disclosure-proof.json");
-    let proof: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(&proof_path).test_expect("read BBS proof"))
-            .test_expect("parse BBS proof");
-    let proof_subject = proof
-        .get("subject_sha256_hex")
-        .and_then(serde_json::Value::as_str)
-        .test_expect("BBS proof has subject digest");
-    let capsule_path = bundle_dir.join("capsule.json");
-    let capsule: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(&capsule_path).test_expect("read capsule"))
-            .test_expect("parse capsule");
-    append_disclosure_hidden_projection_slots(&mut message_slots, &capsule);
-    let hidden_predicates = capsule
-        .get("hidden_predicates")
-        .and_then(serde_json::Value::as_array)
-        .map(|predicates| {
-            predicates
-                .iter()
-                .map(|predicate| {
-                    let predicate_id = predicate
-                        .get("predicate_id")
-                        .and_then(serde_json::Value::as_str)
-                        .test_expect("hidden predicate id");
-                    if predicate_id == "amount_lte_100" {
-                        serde_json::json!({
-                            "predicate_id": "amount_lte_100",
-                            "field": "amount",
-                            "operator": "<=",
-                            "value_sha256": "ad57366865126e55649ecb23ae1d48887544976efea46a48eb5d85a6eeb4d306"
-                        })
-                    } else {
-                        serde_json::json!({
-                            "predicate_id": predicate_id,
-                            "field": predicate
-                                .get("field")
-                                .and_then(serde_json::Value::as_str)
-                                .unwrap_or(predicate_id),
-                            "operator": predicate
-                                .get("operator")
-                                .and_then(serde_json::Value::as_str)
-                                .unwrap_or("unsupported")
-                        })
-                    }
-                })
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
-    let manifest = serde_json::json!({
-        "schema": "chio.bbs-projection.manifest.v1",
-        "manifest_id": "chio.bbs-projection.receipt.v1",
-        "artifact_ref": proof_subject,
-        "canonicalization": "jcs",
-        "hash_algorithm": "sha-256",
-        "message_slots": message_slots,
-        "hidden_predicates": hidden_predicates
-    });
-    let manifest_path = bundle_dir.join("bbs-projection-manifest.json");
-    write_json(&manifest_path, &manifest);
-    let manifest_digest = chio_core::sha256_hex(
-        &std::fs::read(&manifest_path).test_expect("read BBS projection manifest"),
-    );
-
-    let evidence_graph_path = bundle_dir.join("evidence-graph.json");
-    let mut evidence_graph: serde_json::Value = serde_json::from_slice(
-        &std::fs::read(&evidence_graph_path).test_expect("read evidence graph"),
-    )
-    .test_expect("parse evidence graph");
-    let nodes = evidence_graph["nodes"]
-        .as_array_mut()
-        .test_expect("evidence graph nodes");
-    nodes.retain(|node| {
-        node.get("role").and_then(serde_json::Value::as_str) != Some("bbs-projection-manifest")
-    });
-    nodes.push(serde_json::json!({
-        "id": "bbs-projection-manifest",
-        "schema": "chio.bbs-projection.manifest.v1",
-        "path": "bbs-projection-manifest.json",
-        "sha256": manifest_digest,
-        "role": "bbs-projection-manifest"
-    }));
-    let edges = evidence_graph["edges"]
-        .as_array_mut()
-        .test_expect("evidence graph edges");
-    edges.retain(|edge| {
-        edge.get("from").and_then(serde_json::Value::as_str) != Some("bbs-projection-manifest")
-            && edge.get("to").and_then(serde_json::Value::as_str) != Some("bbs-projection-manifest")
-    });
-    edges.push(serde_json::json!({
-        "from": "bbs-projection-manifest",
-        "to": "selective-disclosure-proof",
-        "predicate": "defines",
-        "evidence_class": "projection-manifest"
-    }));
-    let evidence_graph_bytes =
-        serde_json::to_vec(&evidence_graph).test_expect("serialize evidence graph");
-    std::fs::write(&evidence_graph_path, &evidence_graph_bytes).test_expect("write evidence graph");
-    set_passport_digest(
-        bundle_dir,
-        "evidence_graph_sha256",
-        chio_core::sha256_hex(&evidence_graph_bytes),
-    );
-}
-
 fn append_disclosure_hidden_projection_slots(
     message_slots: &mut serde_json::Value,
     capsule: &serde_json::Value,
@@ -850,85 +266,6 @@ fn append_disclosure_hidden_projection_slots(
             "value_sha256": "ad57366865126e55649ecb23ae1d48887544976efea46a48eb5d85a6eeb4d306"
         }));
     }
-}
-
-pub(crate) fn add_bad_disclosure_transparency_inclusion_proof(bundle_dir: &std::path::Path) {
-    let proof_path = bundle_dir.join("selective-disclosure-proof.json");
-    let proof: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(&proof_path).test_expect("read BBS proof"))
-            .test_expect("parse BBS proof");
-    let proof_subject = proof
-        .get("subject_sha256_hex")
-        .and_then(serde_json::Value::as_str)
-        .test_expect("BBS proof has subject digest");
-    let leaf_hash = chio_core::sha256_hex(proof_subject.as_bytes());
-    let inclusion_proof = serde_json::json!({
-        "schema": "chio.transparency.inclusion-proof.v1",
-        "proof_id": "transparency-inclusion-proof-bad-root",
-        "log_id": "transparency-log-fixture",
-        "artifact_ref": proof_subject,
-        "root_hash": "0000000000000000000000000000000000000000000000000000000000000000",
-        "leaf_hash": leaf_hash,
-        "tree_size": 1,
-        "leaf_index": 0,
-        "checkpoint": "transparency-log-fixture:1",
-        "inclusion_path": [],
-        "verified_at": 1766000100
-    });
-    let inclusion_path = bundle_dir.join("transparency-inclusion-proof.json");
-    write_json(&inclusion_path, &inclusion_proof);
-    let inclusion_digest = chio_core::sha256_hex(
-        &std::fs::read(&inclusion_path).test_expect("read transparency inclusion proof"),
-    );
-
-    let evidence_graph_path = bundle_dir.join("evidence-graph.json");
-    let mut evidence_graph: serde_json::Value = serde_json::from_slice(
-        &std::fs::read(&evidence_graph_path).test_expect("read evidence graph"),
-    )
-    .test_expect("parse evidence graph");
-    let nodes = evidence_graph["nodes"]
-        .as_array_mut()
-        .test_expect("evidence graph nodes");
-    nodes.retain(|node| {
-        node.get("role").and_then(serde_json::Value::as_str) != Some("transparency-inclusion-proof")
-    });
-    nodes.push(serde_json::json!({
-        "id": "transparency-inclusion-proof",
-        "schema": "chio.transparency.inclusion-proof.v1",
-        "path": "transparency-inclusion-proof.json",
-        "sha256": inclusion_digest,
-        "role": "transparency-inclusion-proof"
-    }));
-    let edges = evidence_graph["edges"]
-        .as_array_mut()
-        .test_expect("evidence graph edges");
-    edges.retain(|edge| {
-        edge.get("from").and_then(serde_json::Value::as_str) != Some("transparency-inclusion-proof")
-            && edge.get("to").and_then(serde_json::Value::as_str)
-                != Some("transparency-inclusion-proof")
-    });
-    edges.push(serde_json::json!({
-        "from": "transparency-inclusion-proof",
-        "to": "selective-disclosure-proof",
-        "predicate": "anchors",
-        "evidence_class": "transparency-inclusion"
-    }));
-    let evidence_graph_bytes =
-        serde_json::to_vec(&evidence_graph).test_expect("serialize evidence graph");
-    std::fs::write(&evidence_graph_path, &evidence_graph_bytes).test_expect("write evidence graph");
-    set_passport_digest(
-        bundle_dir,
-        "evidence_graph_sha256",
-        chio_core::sha256_hex(&evidence_graph_bytes),
-    );
-}
-
-pub(crate) fn remove_disclosure_crypto_verification_context(bundle_dir: &std::path::Path) {
-    remove_disclosure_evidence_graph_node(bundle_dir, "crypto-verification-context");
-}
-
-pub(crate) fn remove_disclosure_selective_disclosure_proof(bundle_dir: &std::path::Path) {
-    remove_disclosure_evidence_graph_node(bundle_dir, "selective-disclosure-proof");
 }
 
 fn remove_disclosure_evidence_graph_node(bundle_dir: &std::path::Path, node_id: &str) {
@@ -984,17 +321,6 @@ fn evidence_graph_node_matches_alias(node: &serde_json::Value, alias: &str) -> b
         == Some(alias)
 }
 
-pub(crate) fn sign_disclosure_crypto_context_report(report: &mut serde_json::Value) {
-    let report_value: chio_selective_disclosure::DisclosureCryptoContextReport =
-        serde_json::from_value(report.clone()).test_expect("parse crypto report");
-    let signature = chio_selective_disclosure::sign_crypto_context_report(
-        &report_value,
-        &chio_core::Keypair::from_seed(&[29u8; 32]),
-    )
-    .test_expect("sign crypto report");
-    report["signature"] = serde_json::Value::String(signature);
-}
-
 pub(crate) fn add_disclosure_crypto_context_verified_claim(
     bundle_dir: &std::path::Path,
     claim: &str,
@@ -1008,7 +334,6 @@ pub(crate) fn add_disclosure_crypto_context_verified_claim(
         .as_array_mut()
         .test_expect("verified claims are an array")
         .push(serde_json::Value::String(claim.to_string()));
-    sign_disclosure_crypto_context_report(&mut crypto_context_report);
     let crypto_context_report_bytes =
         serde_json::to_vec(&crypto_context_report).test_expect("serialize crypto report");
     std::fs::write(&crypto_context_report_path, &crypto_context_report_bytes)
@@ -1050,7 +375,6 @@ pub(crate) fn remove_disclosure_crypto_context_verified_claim(
         .as_array_mut()
         .test_expect("verified claims are an array")
         .retain(|verified_claim| verified_claim.as_str() != Some(claim));
-    sign_disclosure_crypto_context_report(&mut crypto_context_report);
     let crypto_context_report_bytes =
         serde_json::to_vec(&crypto_context_report).test_expect("serialize crypto report");
     std::fs::write(&crypto_context_report_path, &crypto_context_report_bytes)
@@ -1512,7 +836,6 @@ pub(crate) fn mutate_public_settlement_bundle(
     )
     .test_expect("parse settlement proof bundle");
     mutate(&mut settlement_bundle);
-    sign_public_settlement_bundle_value(&mut settlement_bundle);
     let settlement_bundle_bytes =
         serde_json::to_vec(&settlement_bundle).test_expect("serialize settlement proof bundle");
     std::fs::write(&settlement_bundle_path, &settlement_bundle_bytes)
@@ -1544,39 +867,12 @@ pub(crate) fn mutate_public_settlement_bundle(
     );
 }
 
-fn sign_public_settlement_bundle_value(settlement_bundle: &mut serde_json::Value) {
-    settlement_bundle
-        .as_object_mut()
-        .test_expect("settlement proof bundle object")
-        .remove("bundle_signature");
-    let typed_bundle: chio_web3::settlement_proof::PublicSettlementProofBundle =
-        serde_json::from_value(settlement_bundle.clone())
-            .test_expect("typed public settlement proof bundle");
-    let keypair = Keypair::from_seed(&PUBLIC_SETTLEMENT_BUNDLE_SIGNATURE_SEED);
-    let signature = keypair
-        .sign_wrapped(
-            "chio.web3-settlement-proof-bundle.v1",
-            &chio_core::canonical::CanonicalBytes::from_serializable(&typed_bundle)
-                .test_expect("canonical signing body"),
-        )
-        .test_expect("sign public settlement proof bundle");
-    settlement_bundle["bundle_signature"] = serde_json::json!({
-        "signer_key": keypair.public_key().to_hex(),
-        "signature": signature.to_hex()
-    });
-}
-
 pub(crate) fn public_settlement_chain_snapshot_json() -> serde_json::Value {
     serde_json::json!({
         "chain_id": "eip155:8453",
         "observed_block_number": 12_345_678,
         "latest_block_number": 12_345_701,
         "max_block_lag": 128,
-        "root_registry_address": "0x1000000000000000000000000000000000000001",
-        "root_registry_runtime_codehash": PUBLIC_SETTLEMENT_FIXTURE_TRUSTED_ROOT_REGISTRY_RUNTIME_CODEHASH,
-        "identity_registry_address": "0x1000000000000000000000000000000000000004",
-        "identity_registry_runtime_codehash": PUBLIC_SETTLEMENT_FIXTURE_TRUSTED_IDENTITY_REGISTRY_RUNTIME_CODEHASH,
-        "registry_root": "0xfba90da7db4859cf33cd97a64b2ce07f244c8fcafe51c19ddd67b03c8490c3eb",
         "block": {
             "block_number": 12_345_678,
             "block_hash": "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
@@ -1669,168 +965,3 @@ pub(crate) fn assert_public_settlement_mutation_rejected_with_codes(
         );
     }
 }
-
-pub(crate) fn set_agent_web_manifest_unsupported_claims(
-    bundle_dir: &std::path::Path,
-    manifest_path: &str,
-    unsupported_claims: serde_json::Value,
-) -> PathBuf {
-    let manifest_path = bundle_dir.join(manifest_path);
-    let mut manifest: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(&manifest_path).test_expect("read manifest"))
-            .test_expect("parse manifest");
-    manifest["unsupported_claims"] = unsupported_claims;
-    let projection_id = manifest
-        .get("projection_id")
-        .and_then(serde_json::Value::as_str)
-        .test_expect("Agent Web manifest has projection id")
-        .to_string();
-    let manifest_bytes = serde_json::to_vec(&manifest).test_expect("serialize manifest");
-    std::fs::write(&manifest_path, &manifest_bytes).test_expect("write manifest");
-    let manifest_digest = chio_core::sha256_hex(&manifest_bytes);
-
-    let manifest_file_name = manifest_path
-        .file_name()
-        .and_then(std::ffi::OsStr::to_str)
-        .test_expect("manifest path has file name");
-    let evidence_graph_path = bundle_dir.join("evidence-graph.json");
-    let mut evidence_graph: serde_json::Value = serde_json::from_slice(
-        &std::fs::read(&evidence_graph_path).test_expect("read evidence graph"),
-    )
-    .test_expect("parse evidence graph");
-    for node in evidence_graph["nodes"]
-        .as_array_mut()
-        .test_expect("evidence graph nodes")
-    {
-        if node.get("path").and_then(serde_json::Value::as_str) == Some(manifest_file_name) {
-            node["sha256"] = serde_json::Value::String(manifest_digest.clone());
-        }
-        if node.get("role").and_then(serde_json::Value::as_str) == Some("agent-web-proof-envelope")
-        {
-            let Some(envelope_path) = node.get("path").and_then(serde_json::Value::as_str) else {
-                continue;
-            };
-            let full_envelope_path = bundle_dir.join(envelope_path);
-            let mut envelope: serde_json::Value = serde_json::from_slice(
-                &std::fs::read(&full_envelope_path).test_expect("read Agent Web envelope"),
-            )
-            .test_expect("parse Agent Web envelope");
-            if envelope
-                .get("projection_manifest_ref")
-                .and_then(serde_json::Value::as_str)
-                != Some(projection_id.as_str())
-            {
-                continue;
-            }
-            envelope["projection_manifest_sha256"] =
-                serde_json::Value::String(manifest_digest.clone());
-            sign_agent_web_fixture_envelope(&mut envelope);
-            let envelope_bytes =
-                serde_json::to_vec(&envelope).test_expect("serialize Agent Web envelope");
-            std::fs::write(&full_envelope_path, &envelope_bytes)
-                .test_expect("write Agent Web envelope");
-            node["sha256"] = serde_json::Value::String(chio_core::sha256_hex(&envelope_bytes));
-        }
-    }
-    let evidence_graph_bytes =
-        serde_json::to_vec(&evidence_graph).test_expect("serialize evidence graph");
-    std::fs::write(&evidence_graph_path, &evidence_graph_bytes).test_expect("write evidence graph");
-    set_passport_digest(
-        bundle_dir,
-        "evidence_graph_sha256",
-        chio_core::sha256_hex(&evidence_graph_bytes),
-    );
-
-    bundle_dir.join("transaction-passport.json")
-}
-
-fn sign_agent_web_fixture_envelope(envelope: &mut serde_json::Value) {
-    let keypair = chio_core::Keypair::from_seed(&[17u8; 32]);
-    let public_key = keypair.public_key().to_hex();
-    envelope["envelope_id"] = serde_json::Value::String(agent_web_envelope_id(envelope));
-    let payload = agent_web_envelope_signature_payload(envelope);
-    let canonical = chio_core_types::CanonicalBytes::from_serializable(&payload)
-        .test_expect("canonical envelope payload");
-    let signature = keypair
-        .sign_wrapped("chio.agent-web-proof-envelope.v1", &canonical)
-        .test_expect("agent web envelope signs")
-        .to_hex();
-    envelope["signature"] =
-        serde_json::Value::String(format!("sig-ed25519:{public_key}:{signature}"));
-}
-
-fn agent_web_envelope_signature_payload(envelope: &serde_json::Value) -> serde_json::Value {
-    agent_web_envelope_payload(
-        envelope,
-        &[
-            "schema",
-            "envelope_id",
-            "transaction_passport_ref",
-            "agent_web_passport_scope_sha256",
-            "source_protocol",
-            "source_protocol_version",
-            "external_subject",
-            "external_subject_path",
-            "external_subject_digest",
-            "external_subject_signature_ref",
-            "projection_manifest_ref",
-            "projection_manifest_sha256",
-            "chio_claim_refs",
-            "receipt_refs",
-            "disclosure_capsule_refs",
-            "settlement_refs",
-            "risk_refs",
-            "limitations",
-        ],
-    )
-}
-
-fn agent_web_envelope_id(envelope: &serde_json::Value) -> String {
-    let payload = agent_web_envelope_payload(
-        envelope,
-        &[
-            "schema",
-            "transaction_passport_ref",
-            "agent_web_passport_scope_sha256",
-            "source_protocol",
-            "source_protocol_version",
-            "external_subject",
-            "external_subject_path",
-            "external_subject_digest",
-            "external_subject_signature_ref",
-            "projection_manifest_ref",
-            "projection_manifest_sha256",
-            "chio_claim_refs",
-            "receipt_refs",
-            "disclosure_capsule_refs",
-            "settlement_refs",
-            "risk_refs",
-            "limitations",
-        ],
-    );
-    let canonical =
-        chio_core_types::canonical_json_bytes(&payload).test_expect("canonical envelope id");
-    chio_core::sha256_hex(&canonical)
-}
-
-fn agent_web_envelope_payload(envelope: &serde_json::Value, fields: &[&str]) -> serde_json::Value {
-    let object = envelope
-        .as_object()
-        .test_expect("Agent Web envelope is an object");
-    let mut payload = serde_json::Map::new();
-    for field in fields {
-        payload.insert(
-            (*field).to_string(),
-            object
-                .get(*field)
-                .test_expect("Agent Web envelope has signed field")
-                .clone(),
-        );
-    }
-    serde_json::Value::Object(payload)
-}
-
-#[path = "support/commerce_mutations.rs"]
-mod commerce_mutations;
-#[allow(unused_imports)]
-pub(crate) use commerce_mutations::*;

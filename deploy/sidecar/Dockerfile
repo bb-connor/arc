@@ -8,8 +8,10 @@
 # The sidecar exposes :9090 and responds to GET /chio/health. It is configured
 # entirely via CLI flags (see the ENTRYPOINT/CMD notes below): the route and
 # scope table come from the OpenAPI document passed with `--spec`, receipts are
-# written to the durable store at `--receipt-store`, and the signing seed is read
-# from the file at `--authority-seed-file`
+# written to the durable store at `--receipt-store`, and the kernel signs with
+# one role seed file per role (`--kernel-receipt-seed-file`,
+# `--kernel-dispatch-seed-file`, `--kernel-capability-seed-file`), each checked
+# against its enrolled key (`--kernel-receipt-key` and so on)
 # (see docs/protocols/CLOUD-SIDECAR-INTEGRATION.md). If the process cannot start
 # serving the health endpoint it exits non-zero and the platform marks the
 # container unhealthy (fail closed).

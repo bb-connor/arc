@@ -214,7 +214,7 @@ def main():
             "verify",
             "--input",
             receipts_path,
-            "--trusted-kernel-pubkey",
+            "--trusted-receipt-key",
             key,
         ],
     )

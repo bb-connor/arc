@@ -52,7 +52,7 @@ pub(crate) fn source_report_has_family_reports(report: &serde_json::Value) -> bo
 
 pub(crate) fn source_report_requires_family_verification(report: &serde_json::Value) -> bool {
     source_report_has_family_reports(report)
-        || source_report_verified_claims(report)
+        || source_report_checked_claims(report)
             .iter()
             .any(|claim| !claim.starts_with(CLAIM_PREFIX_TRANSACTION))
 }
@@ -123,15 +123,20 @@ pub(crate) fn normalized_source_verifier_report(report: &serde_json::Value) -> s
 }
 
 fn normalize_claim_order(object: &mut serde_json::Map<String, serde_json::Value>) {
-    if let Some(verified_claims) = object
-        .get_mut("verified_claims")
-        .and_then(serde_json::Value::as_array_mut)
-    {
-        verified_claims.sort_by(|left, right| {
-            left.as_str()
-                .unwrap_or_default()
-                .cmp(right.as_str().unwrap_or_default())
-        });
+    for field in [
+        "verified_claims",
+        crate::structural_check::STRUCTURALLY_CHECKED_CLAIMS,
+    ] {
+        if let Some(claims) = object
+            .get_mut(field)
+            .and_then(serde_json::Value::as_array_mut)
+        {
+            claims.sort_by(|left, right| {
+                left.as_str()
+                    .unwrap_or_default()
+                    .cmp(right.as_str().unwrap_or_default())
+            });
+        }
     }
     sort_claim_object_array(object, "claimResults");
     sort_claim_object_array(object, "checker_provenance");
@@ -193,13 +198,23 @@ impl SourceVerifierClaimRequirements {
     pub(crate) fn requires(&self, prefix: &'static str) -> bool {
         self.prefixes.contains(prefix)
     }
-}
 
-#[derive(Default)]
-pub(crate) struct SourceRiskRoute {
-    through_enterprise: bool,
-    through_trust_market: bool,
-    standalone: bool,
+    /// The registered refusal code of a removed family this policy needs:
+    /// a claim of a retired family or the public settlement trust-market
+    /// claim. Such a policy is refused, never passed by skipping its check.
+    pub(crate) fn retired_family(&self) -> Option<&'static str> {
+        for (prefix, code) in crate::fixture_a::RETIRED_CLAIM_FAMILIES {
+            if self.requires(prefix) {
+                return Some(code);
+            }
+        }
+        if self.required_claims.iter().any(|claim| {
+            claim == chio_web3::settlement_proof::CLAIM_PUBLIC_SETTLEMENT_TRUST_MARKET_REFS_BOUND
+        }) {
+            return Some(crate::fixture_a::TRUST_MARKET_REMOVED);
+        }
+        None
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -210,11 +225,6 @@ pub(crate) struct SourceLocalFamilyRoute {
 }
 
 pub(crate) const SOURCE_LOCAL_FAMILY_ROUTES: &[SourceLocalFamilyRoute] = &[
-    SourceLocalFamilyRoute {
-        prefix: CLAIM_PREFIX_COMMERCE,
-        route: ProofRoomFixtureReportRoute::Commerce,
-        label: "commerce",
-    },
     SourceLocalFamilyRoute {
         prefix: CLAIM_PREFIX_DISCLOSURE,
         route: ProofRoomFixtureReportRoute::DisclosureLineage,
@@ -252,61 +262,10 @@ pub(crate) fn verify_transaction_passport_family_report_with_options(
     )?;
     verify_source_passport_artifact_digests(&context)?;
     let requirements = source_verifier_claim_requirements(&context.verifier_policy_bytes)?;
-    let risk_route = source_risk_route(
-        &context.evidence_graph_bytes,
-        requirements.requires(CLAIM_PREFIX_RISK),
-    )?;
-    let settlement_requires_trust_market_context =
-        if requirements.required_claims.iter().any(|claim| {
-            claim == chio_web3::settlement_proof::CLAIM_PUBLIC_SETTLEMENT_TRUST_MARKET_REFS_BOUND
-        }) {
-            embedded_public_settlement_proof_bundle(
-                &context.evidence_graph_bytes,
-                &context.artifacts,
-            )
-            .map(|bundle| bundle.has_trust_market_refs())
-            .map_err(|error| format!("proof-room.public-settlement-invalid: {error}"))?
-        } else {
-            false
-        };
-    let routes_trust_market = requirements.requires(CLAIM_PREFIX_TRUST_MARKET)
-        || risk_route.through_trust_market
-        || settlement_requires_trust_market_context;
-    reject_unrouted_source_claims(&requirements.required_claims, routes_trust_market)?;
-    let mut family_reports = Vec::new();
-    let mut expected_public_settlement_trust_market_context = None;
-    let mut expected_commerce_trust_market_context = None;
-    if routes_trust_market {
-        let evidence_graph_bytes = source_scoped_evidence_graph_bytes(
-            &context.evidence_graph_bytes,
-            is_trust_market_evidence_graph_node,
-        )?;
-        let passport = source_passport_for_evidence_graph(&context.passport, &evidence_graph_bytes);
-        let trusted_passport_signer_keys = crate::transaction_trusted_root_keys_from_env()
-            .map_err(|error| format!("proof-room.source-verifier.failed: {error}"))?;
-        let trusted_market_authority_keys =
-            crate::trust_market_trusted_authority_keys_from_env()
-                .map_err(|error| format!("proof-room.source-verifier.failed: {error}"))?;
-        let report = chio_trust_market_context::verify_trust_market_context(
-            &chio_trust_market_context::TrustMarketBundle {
-                passport,
-                evidence_graph_bytes,
-                root_evidence_graph_bytes: Some(context.evidence_graph_bytes.clone()),
-                verifier_policy_bytes: context.verifier_policy_bytes.clone(),
-                artifacts: context.artifacts.clone(),
-                trusted_passport_signer_keys,
-                trusted_market_authority_keys,
-            },
-        )
-        .map_err(|error| format!("proof-room.source-verifier.failed: {error}"))?;
-        expected_public_settlement_trust_market_context =
-            Some(public_settlement_trust_market_context_from_trust_market_report(&report));
-        expected_commerce_trust_market_context = Some(
-            commerce_trust_market_context_from_trust_market_report(&report),
-        );
-        push_source_family_report(&mut family_reports, report)?;
+    if let Some(code) = requirements.retired_family() {
+        return Err(code.to_string().into());
     }
-
+    let mut family_reports = Vec::new();
     for route in SOURCE_LOCAL_FAMILY_ROUTES {
         if requirements.requires(route.prefix) {
             push_source_local_family_report(
@@ -314,96 +273,8 @@ pub(crate) fn verify_transaction_passport_family_report_with_options(
                 &context,
                 &requirements.required_claims,
                 route,
-                expected_public_settlement_trust_market_context.as_ref(),
-                expected_commerce_trust_market_context.as_ref(),
             )?;
         }
-    }
-    if risk_route.standalone {
-        family_reports.push(verify_source_standalone_risk_report(
-            &context,
-            &requirements.required_claims,
-        )?);
-    }
-    if requirements.requires(CLAIM_PREFIX_AGENT_WEB) {
-        let trusted_passport_signer_keys = crate::transaction_trusted_root_keys_from_env()
-            .map_err(|error| format!("proof-room.source-verifier.failed: {error}"))?;
-        let agent_web_trust = agent_web_verifier_trust_from_env()
-            .map_err(|error| format!("proof-room.source-verifier.failed: {error}"))?
-            .with_trusted_passport_signer_keys(trusted_passport_signer_keys);
-        let evidence_graph_bytes = source_scoped_evidence_graph_bytes(
-            &context.evidence_graph_bytes,
-            is_agent_web_evidence_graph_node,
-        )?;
-        let passport = source_passport_for_evidence_graph(&context.passport, &evidence_graph_bytes);
-        let report = chio_agent_web_interop::verify_agent_web_interop_with_trust(
-            &chio_agent_web_interop::AgentWebInteropBundle {
-                passport,
-                evidence_graph_bytes,
-                root_evidence_graph_bytes: Some(context.evidence_graph_bytes.clone()),
-                verifier_policy_bytes: context.verifier_policy_bytes.clone(),
-                artifacts: context.artifacts.clone(),
-            },
-            &agent_web_trust,
-        )
-        .map_err(|error| {
-            ProofRoomError::verification("proof-room.source-verifier.failed", error)
-        })?;
-        push_source_family_report(&mut family_reports, report)?;
-    }
-    if requirements.requires(CLAIM_PREFIX_ENTERPRISE) || risk_route.through_enterprise {
-        let evidence_graph_bytes = source_scoped_evidence_graph_bytes(
-            &context.evidence_graph_bytes,
-            is_enterprise_evidence_graph_node,
-        )?;
-        let passport = source_passport_for_evidence_graph(&context.passport, &evidence_graph_bytes);
-        let trusted_passport_signer_keys = crate::transaction_trusted_root_keys_from_env()
-            .map_err(|error| format!("proof-room.source-verifier.failed: {error}"))?;
-        let trusted_approval_signer_keys =
-            crate::enterprise_trusted_approval_signer_keys_from_env()
-                .map_err(|error| format!("proof-room.source-verifier.failed: {error}"))?;
-        let trusted_risk_comptroller_signer_keys =
-            crate::enterprise_trusted_risk_comptroller_signer_keys_from_env()
-                .map_err(|error| format!("proof-room.source-verifier.failed: {error}"))?;
-        let trusted_receipt_kernel_keys = crate::enterprise_trusted_receipt_kernel_keys_from_env()
-            .map_err(|error| format!("proof-room.source-verifier.failed: {error}"))?;
-        let report = chio_enterprise_export::verify_enterprise_export(
-            &chio_enterprise_export::EnterpriseExportBundle {
-                passport,
-                evidence_graph_bytes,
-                root_evidence_graph_bytes: Some(context.evidence_graph_bytes.clone()),
-                verifier_policy_bytes: context.verifier_policy_bytes.clone(),
-                artifacts: context.artifacts.clone(),
-                trusted_passport_signer_keys,
-                trusted_receipt_kernel_keys,
-                trusted_approval_signer_keys,
-                trusted_risk_comptroller_signer_keys,
-            },
-        )
-        .map_err(|error| format!("proof-room.source-verifier.failed: {error}"))?;
-        push_source_family_report(&mut family_reports, report)?;
-    }
-    if requirements.requires(CLAIM_PREFIX_RUNTIME) {
-        let evidence_graph_bytes = source_scoped_evidence_graph_bytes(
-            &context.evidence_graph_bytes,
-            is_runtime_source_node,
-        )?;
-        let artifacts = embedded_runtime_artifacts(&evidence_graph_bytes, &context.artifacts)
-            .map_err(|error| format!("proof-room.runtime-invalid: {error}"))?;
-        let runtime_trust = crate::runtime_trust_from_env()
-            .map_err(|error| format!("proof-room.runtime-invalid: {error}"))?;
-        let report = chio_transaction_passport::verify_runtime_security_claims_with_trust(
-            &chio_transaction_passport::RuntimeSecurityBundle {
-                passport: context.passport.clone(),
-                evidence_graph_bytes,
-                root_evidence_graph_bytes: Some(context.evidence_graph_bytes.clone()),
-                verifier_policy_bytes: context.verifier_policy_bytes.clone(),
-                artifacts,
-            },
-            &runtime_trust,
-        )
-        .map_err(|error| format!("proof-room.source-verifier.failed: {error}"))?;
-        push_source_family_report(&mut family_reports, report)?;
     }
 
     let mut report = if family_reports.is_empty() {
@@ -429,106 +300,30 @@ pub(crate) fn verify_transaction_passport_family_report_with_options(
     Ok(report)
 }
 
-fn reject_unrouted_source_claims(
-    required_claims: &[String],
-    routes_trust_market: bool,
-) -> Result<(), ProofRoomError> {
-    for required_claim in required_claims {
-        if required_claim.starts_with(CLAIM_PREFIX_MARKET) && !routes_trust_market {
-            return Err((format!(
-                "proof-room.source-verifier.failed: required proof claim not verified: {required_claim}"
-            )).into());
-        }
-    }
-    Ok(())
-}
-
-fn public_settlement_trust_market_context_from_trust_market_report(
-    report: &chio_trust_market_context::TrustMarketVerifierReport,
-) -> chio_web3::settlement_proof::PublicSettlementTrustMarketContext {
-    chio_web3::settlement_proof::PublicSettlementTrustMarketContext {
-        collateral_position_ref: report.trust_market_sections.collateral_position_ref.clone(),
-        guarantee_decision_ref: report.trust_market_sections.guarantee_decision_ref.clone(),
-        sla_remedy_ref: report.trust_market_sections.sla_remedy_ref.clone(),
-        slash_authority_ref: report.trust_market_sections.slash_authority_ref.clone(),
-    }
-}
-
-fn commerce_trust_market_context_from_trust_market_report(
-    report: &chio_trust_market_context::TrustMarketVerifierReport,
-) -> chio_commerce_order::CommerceVerifiedTrustMarketContext {
-    chio_commerce_order::CommerceVerifiedTrustMarketContext {
-        provider_discovery_snapshot_ref: report
-            .trust_market_sections
-            .provider_discovery_snapshot_ref
-            .clone(),
-        provider_selection_report_ref: report
-            .trust_market_sections
-            .provider_selection_report_ref
-            .clone(),
-        trust_scorecard_ref: report.trust_market_sections.trust_scorecard_ref.clone(),
-        reputation_import_ref: report.trust_market_sections.reputation_import_ref.clone(),
-        sla_commitment_ref: report.trust_market_sections.sla_commitment_ref.clone(),
-        risk_comptroller_report_ref: report
-            .trust_market_sections
-            .risk_comptroller_report_ref
-            .clone(),
-        collateral_position_ref: report.trust_market_sections.collateral_position_ref.clone(),
-        guarantee_decision_ref: report.trust_market_sections.guarantee_decision_ref.clone(),
-        adjudication_jurisdiction_ref: report
-            .trust_market_sections
-            .adjudication_jurisdiction_ref
-            .clone(),
-        selected_provider_subject: report
-            .trust_market_sections
-            .selected_provider_subject
-            .clone(),
-    }
-}
-
 pub(crate) fn push_source_local_family_report(
     family_reports: &mut Vec<serde_json::Value>,
     context: &SourceVerifierContext,
     required_claims: &[String],
     route: &SourceLocalFamilyRoute,
-    expected_public_settlement_trust_market_context: Option<
-        &chio_web3::settlement_proof::PublicSettlementTrustMarketContext,
-    >,
-    expected_commerce_trust_market_context: Option<
-        &chio_commerce_order::CommerceVerifiedTrustMarketContext,
-    >,
 ) -> Result<(), ProofRoomError> {
     match route.route {
-        ProofRoomFixtureReportRoute::Commerce => {
-            let bundle = embedded_commerce_order_bundle(
-                &context.evidence_graph_bytes,
-                &context.artifacts,
-                expected_commerce_trust_market_context,
-            )
-            .map_err(|error| format!("proof-room.commerce-invalid: {error}"))?;
-            push_source_local_family_result(
-                family_reports,
-                required_claims,
-                route,
-                chio_commerce_order::verify_commerce_order(&bundle),
-            )
-        }
         ProofRoomFixtureReportRoute::DisclosureLineage => {
-            let trust = crate::disclosure_lineage_verifier_trust_from_env()
-                .map_err(|error| format!("proof-room.disclosure-lineage-invalid: {error}"))?;
             let bundle = embedded_disclosure_lineage_bundle(
                 &context.evidence_graph_bytes,
                 &context.artifacts,
             )
             .map_err(|error| format!("proof-room.disclosure-lineage-invalid: {error}"))?;
-            push_source_local_family_result(
-                family_reports,
-                required_claims,
-                route,
-                chio_disclosure_lineage::verify_disclosure_lineage_bundle_with_trust(
-                    &bundle, &trust,
-                ),
-            )
+            // Structural only: labelled so it never reads verified
+            // (w2-trust.md:236-237).
+            let report = chio_disclosure_lineage::verify_disclosure_lineage_bundle(&bundle)
+                .map_err(|error| {
+                    ProofRoomError::verification("proof-room.source-verifier.failed", error)
+                })?;
+            let report =
+                crate::structural_check::structural_family_report(&report).map_err(|error| {
+                    ProofRoomError::verification("proof-room.source-verifier.failed", error)
+                })?;
+            push_verified_source_family_report(family_reports, required_claims, route, report)
         }
         ProofRoomFixtureReportRoute::Swarm => {
             let bundle =
@@ -556,23 +351,23 @@ pub(crate) fn push_source_local_family_report(
                 ))
                 .into());
             }
-            let mut trust = crate::public_settlement_verifier_trust_from_env(&proof_bundle)
-                .map_err(|error| format!("proof-room.public-settlement-invalid: {error}"))?;
-            trust.expected_trust_market_context =
-                expected_public_settlement_trust_market_context.cloned();
+            // No verified trust-market context exists: a bundle carrying
+            // trust-market refs is refused by the settlement verifier.
+            let (trust, role_keys) =
+                crate::public_settlement_verifier_trust_from_env(&proof_bundle)
+                    .map_err(|error| format!("proof-room.public-settlement-invalid: {error}"))?;
             push_source_local_family_result(
                 family_reports,
                 required_claims,
                 route,
-                chio_web3::settlement_proof::verify_public_settlement_proof(&proof_bundle, &trust),
+                chio_web3::settlement_proof::verify_public_settlement_proof(
+                    &proof_bundle,
+                    &trust,
+                    &role_keys,
+                ),
             )
         }
-        ProofRoomFixtureReportRoute::StandaloneRisk
-        | ProofRoomFixtureReportRoute::TrustMarket
-        | ProofRoomFixtureReportRoute::Enterprise
-        | ProofRoomFixtureReportRoute::AgentWeb
-        | ProofRoomFixtureReportRoute::Runtime
-        | ProofRoomFixtureReportRoute::MinimalPassport => {
+        ProofRoomFixtureReportRoute::Retired(_) | ProofRoomFixtureReportRoute::MinimalPassport => {
             Err(("proof-room.source-verifier.route-invalid".to_string()).into())
         }
     }
@@ -602,15 +397,6 @@ pub(crate) fn push_verified_source_family_report<T: serde::Serialize>(
 ) -> Result<(), ProofRoomError> {
     let report = source_verifier_report_value(report)?;
     ensure_source_required_claims_verified(required_claims, &report, route.prefix, route.label)?;
-    family_reports.push(report);
-    Ok(())
-}
-
-pub(crate) fn push_source_family_report<T: serde::Serialize>(
-    family_reports: &mut Vec<serde_json::Value>,
-    report: T,
-) -> Result<(), ProofRoomError> {
-    let report = source_verifier_report_value(report)?;
     family_reports.push(report);
     Ok(())
 }
@@ -730,232 +516,6 @@ pub(crate) fn source_verifier_claim_requirements(
     Ok(requirements)
 }
 
-pub(crate) fn source_risk_route(
-    evidence_graph_bytes: &[u8],
-    requires_risk: bool,
-) -> Result<SourceRiskRoute, ProofRoomError> {
-    if !requires_risk {
-        return Ok(SourceRiskRoute::default());
-    }
-    let through_enterprise =
-        embedded_evidence_graph_has_role(evidence_graph_bytes, is_enterprise_risk_context_role)?;
-    let through_trust_market =
-        embedded_evidence_graph_has_role(evidence_graph_bytes, is_trust_market_risk_context_role)?;
-    Ok(SourceRiskRoute {
-        through_enterprise,
-        through_trust_market,
-        standalone: !through_enterprise && !through_trust_market,
-    })
-}
-
-pub(crate) fn source_scoped_evidence_graph_bytes(
-    evidence_graph_bytes: &[u8],
-    include_node: fn(&serde_json::Value) -> bool,
-) -> Result<Vec<u8>, ProofRoomError> {
-    let mut graph: serde_json::Value = input::decode(evidence_graph_bytes)?;
-    let nodes = graph
-        .get_mut("nodes")
-        .and_then(serde_json::Value::as_array_mut)
-        .ok_or_else(|| "proof-room.evidence-graph.nodes-invalid".to_string())?;
-
-    let mut retained_ids = BTreeSet::new();
-    nodes.retain(|node| {
-        if !include_node(node) {
-            return false;
-        }
-        let Some(id) = node.get("id").and_then(serde_json::Value::as_str) else {
-            return false;
-        };
-        retained_ids.insert(id.to_string());
-        true
-    });
-
-    if let Some(edges) = graph
-        .get_mut("edges")
-        .and_then(serde_json::Value::as_array_mut)
-    {
-        edges.retain(|edge| {
-            let Some(from) = edge.get("from").and_then(serde_json::Value::as_str) else {
-                return false;
-            };
-            let Some(to) = edge.get("to").and_then(serde_json::Value::as_str) else {
-                return false;
-            };
-            retained_ids.contains(from) && retained_ids.contains(to)
-        });
-    }
-
-    serde_json::to_vec(&graph)
-        .map_err(|error| format!("proof-room.evidence-graph.encode-failed: {error}"))
-        .map_err(ProofRoomError::from)
-}
-
-pub(crate) fn source_passport_for_evidence_graph(
-    passport: &chio_transaction_passport::TransactionPassport,
-    evidence_graph_bytes: &[u8],
-) -> chio_transaction_passport::TransactionPassport {
-    let mut passport = passport.clone();
-    passport.evidence_graph_sha256 = sha256_hex(evidence_graph_bytes);
-    passport
-}
-
-pub(crate) fn is_trust_market_evidence_graph_node(node: &serde_json::Value) -> bool {
-    let Some(role) = node.get("role").and_then(serde_json::Value::as_str) else {
-        return false;
-    };
-    matches!(role, "claim-set" | "receipt" | "verifier-policy" | "report")
-        || is_trust_market_artifact_role(role)
-}
-
-pub(crate) fn is_trust_market_artifact_role(role: &str) -> bool {
-    matches!(
-        role,
-        "provider-discovery-snapshot"
-            | "receipt"
-            | "provider-selection-report"
-            | "trust-scorecard-snapshot"
-            | "reputation-import-report"
-            | "sla-commitment"
-            | "sla-performance-report"
-            | "risk-comptroller-report"
-            | "collateral-position-report"
-            | "guarantee-decision"
-            | "adjudication-jurisdiction-receipt"
-    )
-}
-
-pub(crate) fn is_agent_web_evidence_graph_node(node: &serde_json::Value) -> bool {
-    let Some(role) = node.get("role").and_then(serde_json::Value::as_str) else {
-        return false;
-    };
-    let schema = node.get("schema").and_then(serde_json::Value::as_str);
-    if role == "receipt" {
-        return schema == Some(CHIO_RECEIPT_SCHEMA);
-    }
-    matches!(
-        role,
-        "agent-web-proof-envelope"
-            | "claim-set"
-            | "external-projection-manifest"
-            | "external-subject"
-            | "commerce-provider-passport"
-            | "commerce-reputation-snapshot"
-            | "commerce-federation-trust-bundle"
-            | "verifier-policy"
-            | "report"
-    )
-}
-
-pub(crate) fn is_enterprise_evidence_graph_node(node: &serde_json::Value) -> bool {
-    let Some(role) = node.get("role").and_then(serde_json::Value::as_str) else {
-        return false;
-    };
-    matches!(
-        role,
-        "risk-comptroller-report"
-            | "claim-set"
-            | "data-governance-report"
-            | "evidence-export-bundle"
-            | "telemetry-projection"
-            | "approval-case"
-            | "control-evidence-map"
-            | "adjudication-jurisdiction-receipt"
-            | "verifier-policy"
-            | "report"
-    )
-}
-
-fn is_runtime_source_node(node: &serde_json::Value) -> bool {
-    let Some(role) = node.get("role").and_then(serde_json::Value::as_str) else {
-        return false;
-    };
-    let schema = node.get("schema").and_then(serde_json::Value::as_str);
-    if role == "receipt" {
-        return schema == Some("chio.runtime.terminal-receipt.v1");
-    }
-    matches!(
-        role,
-        "advisory-observation"
-            | "claim-set"
-            | "request"
-            | "verifier-policy"
-            | "policy-activation-receipt"
-            | "execution-lease"
-            | "trust-root"
-            | "tool-server-ack"
-            | "trusted-time-proof"
-            | "revocation-freshness-proof"
-            | "sandbox-attestation"
-            | "swarm-task-graph"
-            | "swarm-budget-pool"
-            | "swarm-join-receipt"
-            | "swarm-route-plan-receipt"
-            | "runtime-attack-simulation-report"
-            | "runtime-chaos-run-report"
-    )
-}
-
-pub(crate) fn verify_source_standalone_risk_report(
-    context: &SourceVerifierContext,
-    required_claims: &[String],
-) -> Result<serde_json::Value, ProofRoomError> {
-    let trusted_risk_comptroller_signer_keys =
-        crate::enterprise_trusted_risk_comptroller_signer_keys_from_env()
-            .map_err(|error| format!("proof-room.source-verifier.failed: {error}"))?;
-    verify_source_standalone_risk_report_with_keys(
-        context,
-        required_claims,
-        &trusted_risk_comptroller_signer_keys,
-    )
-}
-
-pub(crate) fn verify_source_standalone_risk_report_with_keys(
-    context: &SourceVerifierContext,
-    required_claims: &[String],
-    trusted_risk_comptroller_signer_keys: &[chio_core_types::PublicKey],
-) -> Result<serde_json::Value, ProofRoomError> {
-    let risk_report_value =
-        embedded_risk_comptroller_report_value(&context.evidence_graph_bytes, &context.artifacts)
-            .map_err(|error| format!("proof-room.risk-invalid: {error}"))?;
-    let risk_report = chio_risk_comptroller::validate_signed_risk_report(
-        &context.passport,
-        &risk_report_value,
-        trusted_risk_comptroller_signer_keys,
-    )
-    .map_err(|error| ProofRoomError::verification("proof-room.source-verifier.failed", error))?;
-    let risk_evidence_graph =
-        parse_embedded_evidence_graph(&context.evidence_graph_bytes, "evidence graph")
-            .map_err(|error| format!("proof-room.evidence-graph-invalid: {error}"))?;
-    chio_risk_comptroller::validate_risk_evidence_refs(&risk_report, |evidence_ref, kind| {
-        embedded_risk_evidence_ref_matches(
-            &risk_evidence_graph.nodes,
-            &context.artifacts,
-            evidence_ref,
-            kind,
-        )
-    })
-    .map_err(|error| ProofRoomError::verification("proof-room.source-verifier.failed", error))?;
-    let verified_claims = vec![CLAIM_RISK_COMPTROLLER_REPORT_BOUND.to_string()];
-    let report = serde_json::json!({
-        "schema": "chio.transaction.verifier-report.v1",
-        "id": format!("verifier-report-{}", context.passport.id),
-        "issued_at": context.passport.issued_at.clone(),
-        "verdict": "verified",
-        "passport_id": context.passport.id.clone(),
-        "passport_path": context.passport_report_path,
-        "evidence_graph_sha256": context.passport.evidence_graph_sha256.clone(),
-        "evidence_graph_path": context.passport.evidence_graph_path.clone(),
-        "verifier_policy_sha256": context.passport.verifier_policy_sha256.clone(),
-        "verifier_policy_path": context.passport.verifier_policy_path.clone(),
-        "risk_comptroller_report_ref": risk_report.id,
-        "order_id": risk_report.order_id,
-        "subject": risk_report.subject,
-        "verified_claims": verified_claims,
-    });
-    ensure_source_required_claims_verified(required_claims, &report, CLAIM_PREFIX_RISK, "risk")?;
-    Ok(report)
-}
-
 pub(crate) fn merge_source_family_verifier_reports(
     context: &SourceVerifierContext,
     family_reports: Vec<serde_json::Value>,
@@ -967,7 +527,17 @@ pub(crate) fn merge_source_family_verifier_reports(
         .cloned()
         .map(serde_json::Value::String)
         .collect::<Vec<_>>();
-    let claim_results = source_claim_results(&verified_claims);
+    let structurally_checked_claims = source_family_structurally_checked_claims(&family_reports)
+        .into_iter()
+        .filter(|claim| !verified_claim_ids.contains(claim))
+        .collect::<Vec<_>>();
+    let mut claim_results = source_claim_results(&verified_claims);
+    claim_results.extend(structurally_checked_claims.iter().map(|claim_id| {
+        crate::structural_check::structurally_checked_claim_result(
+            claim_id,
+            source_checker_for_claim(claim_id),
+        )
+    }));
     let (trusted_root_signer_keys, trusted_checkpoint_signer_keys) =
         if verify_transaction_passport_signature {
             (
@@ -991,16 +561,12 @@ pub(crate) fn merge_source_family_verifier_reports(
         .map_err(|error| format!("proof-room.source-verifier.failed: {error}"))?;
 
     // Fail closed: derive the merged verdict from the family reports rather
-    // than hardcoding "verified". Correctness must not rely solely on every
-    // family verifier returning Err on failure; an Ok-but-rejected family
-    // report must downgrade the merge. Mirrors xtask launch_acceptance
-    // overall_verdict (derive, do not assume).
-    let all_families_verified = family_reports.iter().all(source_family_report_is_verified);
-    let (verdict, accepted, state) = if all_families_verified {
-        ("verified", true, "verified")
-    } else {
-        ("rejected", false, "rejected")
-    };
+    // than hardcoding "verified". An Ok-but-rejected family report downgrades
+    // the merge, and a structural-only family never yields "verified".
+    let (verdict, accepted, state) = crate::structural_check::merged_verdict(
+        &family_reports,
+        !structurally_checked_claims.is_empty(),
+    );
 
     Ok(serde_json::json!({
         "schema": "chio.transaction.verifier-report.v1",
@@ -1019,29 +585,11 @@ pub(crate) fn merge_source_family_verifier_reports(
         "verifier_policy_path": context.passport.verifier_policy_path.clone(),
         "transparencyState": transparency_state,
         "verified_claims": verified_claims,
+        crate::structural_check::STRUCTURALLY_CHECKED_CLAIMS: structurally_checked_claims,
         "claimResults": claim_results,
         "family_reports": family_reports,
         "checker_provenance": source_claim_checker_provenance(&verified_claims),
     }))
-}
-
-/// A family report counts as verified only when its own verdict is "verified"
-/// and any accepted/state fields it carries are affirmative. Some family
-/// reports (for example standalone risk) omit accepted/state, so those are
-/// treated as satisfied when absent but must be positive when present. Fail
-/// closed: anything short of an affirmative family verdict is not verified.
-fn source_family_report_is_verified(report: &serde_json::Value) -> bool {
-    let verdict_verified =
-        report.get("verdict").and_then(serde_json::Value::as_str) == Some("verified");
-    let accepted_ok = match report.get("accepted") {
-        Some(value) => value.as_bool() == Some(true),
-        None => true,
-    };
-    let state_ok = match report.get("state") {
-        Some(value) => value.as_str() == Some("verified"),
-        None => true,
-    };
-    verdict_verified && accepted_ok && state_ok
 }
 
 pub(crate) fn verify_source_root_claim_set_artifacts(
@@ -1049,7 +597,9 @@ pub(crate) fn verify_source_root_claim_set_artifacts(
     family_reports: &[serde_json::Value],
     verify_transaction_passport_signature: bool,
 ) -> Result<(), ProofRoomError> {
-    let externally_verified_claims = source_family_verified_claims(family_reports);
+    // Every claim a family checked, verified or structurally, is bound to
+    // the claim set; the merged verdict says which.
+    let externally_verified_claims = source_family_checked_claims(family_reports);
     if verify_transaction_passport_signature {
         let trusted_root_signer_keys = crate::transaction_trusted_root_keys_from_env()
             .map_err(|error| format!("proof-room.source-verifier.failed: {error}"))?;
@@ -1074,22 +624,52 @@ pub(crate) fn verify_source_root_claim_set_artifacts(
             &externally_verified_claims,
         )
     } else {
+        // Without checkpoint anchors the passport signature is still
+        // verified: there is no unchecked passport path.
+        let trusted_root_signer_keys = crate::transaction_trusted_root_keys_from_env()
+            .map_err(|error| format!("proof-room.source-verifier.failed: {error}"))?;
         let mut root_artifacts = BTreeMap::new();
         root_artifacts.insert(
             context.passport.claim_set_path.clone(),
             context.claim_set_bytes.clone(),
         );
-        chio_transaction_passport::verify_passport_root_and_claim_set_artifacts_unchecked_signature_with_external_claims(
+        chio_transaction_passport::verify_passport_root_and_claim_set_artifacts_with_external_claims(
             &context.passport,
             context.passport_report_path.clone(),
             &context.evidence_graph_bytes,
             &context.verifier_policy_bytes,
             &root_artifacts,
+            &trusted_root_signer_keys,
             &externally_verified_claims,
         )
     }
     .map_err(|error| format!("proof-room.source-verifier.failed: {error}"))?;
     Ok(())
+}
+
+pub(crate) fn source_family_structurally_checked_claims(
+    family_reports: &[serde_json::Value],
+) -> Vec<String> {
+    let mut seen_claims = BTreeSet::new();
+    let mut claims = Vec::new();
+    for report in family_reports {
+        for claim in crate::structural_check::structurally_checked_claims(report) {
+            if seen_claims.insert(claim) {
+                claims.push(claim.to_string());
+            }
+        }
+    }
+    claims
+}
+
+fn source_family_checked_claims(family_reports: &[serde_json::Value]) -> Vec<String> {
+    let mut claims = source_family_verified_claims(family_reports);
+    for claim in source_family_structurally_checked_claims(family_reports) {
+        if !claims.contains(&claim) {
+            claims.push(claim);
+        }
+    }
+    claims
 }
 
 pub(crate) fn source_family_verified_claims(family_reports: &[serde_json::Value]) -> Vec<String> {
@@ -1137,24 +717,12 @@ pub(crate) fn source_claim_checker_provenance(
 }
 
 pub(crate) fn source_checker_for_claim(claim_id: &str) -> &'static str {
-    if claim_id.starts_with("claim.agent_web.") {
-        "chio proof verify --require external-envelope"
-    } else if claim_id.starts_with("claim.commerce.") {
-        "chio proof verify --require commerce"
-    } else if claim_id.starts_with("claim.disclosure.") {
+    if claim_id.starts_with("claim.disclosure.") {
         "chio proof verify --require disclosure"
-    } else if claim_id.starts_with("claim.enterprise.") {
-        "chio proof verify --require enterprise"
     } else if claim_id.starts_with("claim.public_settlement.") {
         "chio proof verify --require settlement"
-    } else if claim_id.starts_with("claim.risk.") {
-        "chio proof verify --require risk"
-    } else if claim_id.starts_with("claim.runtime.") {
-        "chio proof verify --require runtime"
     } else if claim_id.starts_with("claim.swarm.") {
         "chio proof verify --require delegation"
-    } else if claim_id.starts_with("claim.trust_market.") {
-        "chio proof verify --require trust-market"
     } else {
         "chio proof verify"
     }
@@ -1166,7 +734,7 @@ pub(crate) fn ensure_source_required_claims_verified(
     claim_prefix: &str,
     label: &str,
 ) -> Result<(), ProofRoomError> {
-    let verified_claims = source_report_verified_claims(report);
+    let verified_claims = source_report_checked_claims(report);
     for required_claim in required_claims {
         if required_claim.starts_with(claim_prefix)
             && !verified_claims.iter().any(|claim| claim == required_claim)
@@ -1197,7 +765,7 @@ pub(crate) fn source_report_verifies_required_claim(
     report: &serde_json::Value,
     required_claim: &str,
 ) -> bool {
-    source_report_verified_claims(report)
+    source_report_checked_claims(report)
         .iter()
         .any(|claim| claim == required_claim)
         || source_transaction_report_verifies_claim(report, required_claim)
@@ -1216,6 +784,17 @@ fn source_transaction_report_verifies_claim(
             .get("verdict")
             .and_then(serde_json::Value::as_str)
             .is_some_and(|verdict| verdict == "verified")
+}
+
+/// The claims a report checked: verified, then structurally checked.
+pub(crate) fn source_report_checked_claims(report: &serde_json::Value) -> Vec<String> {
+    let mut claims = source_report_verified_claims(report);
+    for claim in crate::structural_check::structurally_checked_claims(report) {
+        if !claims.iter().any(|known| known == claim) {
+            claims.push(claim.to_string());
+        }
+    }
+    claims
 }
 
 pub(crate) fn source_report_verified_claims(report: &serde_json::Value) -> Vec<String> {
@@ -1283,7 +862,7 @@ pub(crate) fn verify_transaction_passport_file_with_options(
             },
         )
     } else {
-        chio_transaction_passport::verify_standalone_minimal_passport_artifacts_unchecked_signature(
+        chio_transaction_passport::verify_standalone_minimal_passport_artifacts(
             &passport,
             passport_report_path.clone(),
             &evidence_graph_bytes,
@@ -1670,73 +1249,7 @@ pub(crate) fn load_standalone_evidence_graph_artifacts(
         let bytes = budget.read(&artifact_path)?;
         artifacts.insert(node.path, bytes);
     }
-    load_enterprise_export_sidecar_artifacts(
-        bundle_root,
-        passport_dir,
-        &mut artifacts,
-        &mut budget,
-    )?;
     Ok(artifacts)
-}
-
-pub(crate) fn load_enterprise_export_sidecar_artifacts(
-    bundle_root: &Path,
-    passport_dir: &Path,
-    artifacts: &mut BTreeMap<String, Vec<u8>>,
-    budget: &mut input::ArtifactBudget,
-) -> Result<(), ProofRoomError> {
-    let export_bundle_paths = artifacts
-        .iter()
-        .filter_map(|(path, bytes)| {
-            let value: serde_json::Value = input::decode(bytes).ok()?;
-            (value.get("schema").and_then(serde_json::Value::as_str)
-                == Some(ENTERPRISE_EVIDENCE_EXPORT_BUNDLE_SCHEMA))
-            .then(|| path.clone())
-        })
-        .collect::<Vec<_>>();
-
-    for export_bundle_path in export_bundle_paths {
-        let export_bundle_bytes = artifacts
-            .get(&export_bundle_path)
-            .ok_or_else(|| format!("proof-room.enterprise-export.missing: {export_bundle_path}"))?;
-        let sidecar_paths = enterprise_export_sidecar_paths(export_bundle_bytes)?;
-        for sidecar_path in sidecar_paths {
-            if artifacts.contains_key(&sidecar_path) {
-                continue;
-            }
-            budget.entry(0)?;
-            validate_bundle_relative_path(&sidecar_path)?;
-            let artifact_path = if bundle_root.join(&sidecar_path).exists() {
-                resolve_nested_bundle_path(bundle_root, bundle_root, &sidecar_path)?
-            } else {
-                resolve_nested_bundle_path(bundle_root, passport_dir, &sidecar_path)?
-            };
-            let bytes = budget.read(&artifact_path)?;
-            artifacts.insert(sidecar_path, bytes);
-        }
-    }
-    Ok(())
-}
-
-pub(crate) fn enterprise_export_sidecar_paths(
-    export_bundle_bytes: &[u8],
-) -> Result<Vec<String>, ProofRoomError> {
-    #[derive(serde::Deserialize)]
-    struct ExportBundlePaths {
-        artifacts: Vec<ExportArtifactPath>,
-    }
-
-    #[derive(serde::Deserialize)]
-    struct ExportArtifactPath {
-        path: String,
-    }
-
-    let export_bundle: ExportBundlePaths = input::decode(export_bundle_bytes)?;
-    Ok(export_bundle
-        .artifacts
-        .into_iter()
-        .map(|artifact| artifact.path)
-        .collect())
 }
 
 #[cfg(test)]

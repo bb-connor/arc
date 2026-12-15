@@ -42,7 +42,12 @@ CREATE TABLE IF NOT EXISTS worker_credentials (
 CREATE INDEX IF NOT EXISTS worker_credentials_process ON worker_credentials(process_id);
 CREATE TABLE IF NOT EXISTS process_delegation_keys (
     process_id TEXT PRIMARY KEY REFERENCES processes(id),
-    seed_hex TEXT NOT NULL
+    key_id TEXT NOT NULL UNIQUE
+);
+CREATE TABLE IF NOT EXISTS process_spawn_pool_used (
+    key_id TEXT PRIMARY KEY,
+    template TEXT NOT NULL,
+    request_id TEXT NOT NULL UNIQUE
 );
 CREATE TABLE IF NOT EXISTS process_child_work (
     sequence INTEGER PRIMARY KEY,

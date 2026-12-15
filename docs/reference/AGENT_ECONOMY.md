@@ -1340,14 +1340,8 @@ endpoint is read-only, requires a Bearer token, and returns a snapshot as of
 `generatedAt` (integer Unix seconds). Consumers should not merge or cache across
 multiple snapshots without comparing `generatedAt` values to detect stale reads.
 
-**Optional signed offline export** (`SignedComptrollerSurfaceReport`) is
-available for consumers that need to verify surface state offline or carry it to
-an external system. The signed export wraps the same `chio.comptroller.surface-report.v1`
-body with a kernel Ed25519 signature over canonical bytes. Consumers must verify
-the signature before trusting the body.
-
-Both paths are pinned to the same `spec/schemas/chio-comptroller/v1/surface-report.schema.json`
-schema. The projection is custody-neutral and implies no fund movement; it is a
+The response is unsigned. It is pinned to the
+`spec/schemas/chio-comptroller/v1/surface-report.schema.json` schema. The projection is custody-neutral and implies no fund movement; it is a
 read-only snapshot of canonical receipt, settlement, and budget truth.
 
 ### Economic Primitives -- Implemented In Current V1

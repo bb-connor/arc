@@ -1,0 +1,19 @@
+{
+  "config_version": 1,
+  "default_action": "deny",
+  "mapping": [
+    {
+      "match": "arn:aws:iam::123456789012:role/ChioAgentRole",
+      "owner": "team-alpha",
+      "notes": "alpha cluster trading agents"
+    },
+    {
+      "match": "arn:aws:iam::987654321098:*",
+      "owner": "team-providence"
+    },
+    {
+      "match": "arn:aws:sts::123456789012:assumed-role/ChioAgentRole/*",
+      "owner": "team-alpha"
+    }
+  ]
+}

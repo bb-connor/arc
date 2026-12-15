@@ -149,7 +149,11 @@ impl RoleSeed {
         Ok(Keypair::from_seed(&self.seed))
     }
 
-    pub(crate) fn encode(binding: SeedBinding, seed: &[u8; SEED_LEN]) -> Zeroizing<Vec<u8>> {
+    /// The one `chio-seed.v1` text form of `seed` bound to `binding`, the
+    /// exact bytes [`RoleSeed::parse`] accepts. The only encoder of a seed
+    /// file; the buffer is wiped on drop.
+    #[must_use]
+    pub fn encode(binding: SeedBinding, seed: &[u8; SEED_LEN]) -> Zeroizing<Vec<u8>> {
         let mut bytes = Zeroizing::new(Vec::with_capacity(SEED_FILE_MAX_BYTES));
         bytes.extend_from_slice(PREFIX);
         bytes.extend_from_slice(binding.as_str().as_bytes());

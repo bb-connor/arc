@@ -60,7 +60,10 @@ fn terminal_payload_maintenance_environment_starts_actual_owner_or_reports_missi
             assert_eq!(health.ticks_attempted, 0);
         }
         drop(runtime);
-        let reopened = DurableAdmissionRuntime::open(&database)?;
+        let reopened = DurableAdmissionRuntime::open(
+            &database,
+            &chio_control_plane::test_keys::durable_kernel_keypair().public_key(),
+        )?;
         assert_eq!(
             reopened.terminal_payload_maintenance_health().lifecycle,
             chio_control_plane::TerminalPayloadMaintenanceLifecycle::MissingConfiguration

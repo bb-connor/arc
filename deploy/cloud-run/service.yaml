@@ -5,7 +5,14 @@
 #   ghcr.io/backbay-labs/chio-sidecar      -- replace with the sidecar image you pushed
 #   PROJECT_ID / REGION              -- substitute for your GCP project and region
 #   projects/PROJECT_ID/secrets/...  -- create the secrets in Secret Manager first
-#   chio-openapi-spec / chio-authority-seed -- Secret Manager secrets mounted below
+#   chio-openapi-spec                -- Secret Manager secret mounted below
+#   chio-kernel-receipt-seed / chio-kernel-dispatch-seed /
+#   chio-kernel-capability-seed      -- one Secret Manager secret per kernel
+#                                       role seed file (`chio key generate --role
+#                                       <role>`), each mounted in its own directory
+#   KERNEL_RECEIPT_KEY / KERNEL_DISPATCH_KEY / KERNEL_CAPABILITY_KEY
+#                                    -- the enrolled pk1. public key of each
+#                                       role seed (`chio key show`)
 #   chio-sidecar-control-token       -- bearer token gating /metrics + control
 #                                       endpoints (a metrics scraper presents it)
 #
@@ -116,8 +123,18 @@ spec:
             # on revision recycle. For a durable audit trail, front a client-server
             # store or run on a per-instance-disk platform.
             - "--allow-ephemeral-receipts"
-            - "--authority-seed-file"
-            - "/etc/chio/seed/authority.seed"
+            - "--kernel-receipt-seed-file"
+            - "/etc/chio/seed/receipt/receipt.seed"
+            - "--kernel-receipt-key"
+            - "KERNEL_RECEIPT_KEY"
+            - "--kernel-dispatch-seed-file"
+            - "/etc/chio/seed/dispatch/dispatch.seed"
+            - "--kernel-dispatch-key"
+            - "KERNEL_DISPATCH_KEY"
+            - "--kernel-capability-seed-file"
+            - "/etc/chio/seed/capability/capability.seed"
+            - "--kernel-capability-key"
+            - "KERNEL_CAPABILITY_KEY"
           env:
             - name: CHIO_LOG_LEVEL
               value: "info"
@@ -133,8 +150,12 @@ spec:
           volumeMounts:
             - name: chio-openapi-spec
               mountPath: /etc/chio/spec
-            - name: chio-authority-seed
-              mountPath: /etc/chio/seed
+            - name: chio-kernel-receipt-seed
+              mountPath: /etc/chio/seed/receipt
+            - name: chio-kernel-dispatch-seed
+              mountPath: /etc/chio/seed/dispatch
+            - name: chio-kernel-capability-seed
+              mountPath: /etc/chio/seed/capability
           resources:
             limits:
               cpu: "500m"
@@ -173,12 +194,24 @@ spec:
             items:
               - key: latest
                 path: openapi.yaml
-        - name: chio-authority-seed
+        - name: chio-kernel-receipt-seed
           secret:
-            secretName: chio-authority-seed
+            secretName: chio-kernel-receipt-seed
             items:
               - key: latest
-                path: authority.seed
+                path: receipt.seed
+        - name: chio-kernel-dispatch-seed
+          secret:
+            secretName: chio-kernel-dispatch-seed
+            items:
+              - key: latest
+                path: dispatch.seed
+        - name: chio-kernel-capability-seed
+          secret:
+            secretName: chio-kernel-capability-seed
+            items:
+              - key: latest
+                path: capability.seed
         # No receipt-store volume: this reference keeps the audit log in memory
         # (--allow-ephemeral-receipts) because Cloud Run offers no per-instance
         # persistent disk. A durable receipt log is a single-writer SQLite database

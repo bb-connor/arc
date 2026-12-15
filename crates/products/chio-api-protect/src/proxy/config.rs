@@ -14,9 +14,12 @@ pub const DEFAULT_UPSTREAM_REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 /// a seed whose key differs from its enrollment.
 #[derive(Clone, Debug)]
 pub struct ProtectRoleCustody {
-    /// Directory of canonical `<role>.seed` files. Holds secrets; only its
-    /// path is ever logged.
-    pub seed_dir: std::path::PathBuf,
+    /// Receipt role seed file. Holds a secret; only its path is ever logged.
+    pub receipt_seed_file: std::path::PathBuf,
+    /// Dispatch role seed file. Holds a secret; only its path is ever logged.
+    pub dispatch_seed_file: std::path::PathBuf,
+    /// Capability role seed file. Holds a secret; only its path is ever logged.
+    pub capability_seed_file: std::path::PathBuf,
     /// Enrolled Receipt key. Signs `chio.http-receipt.v1` and `chio.receipt.v1`.
     pub receipt: PublicKey,
     /// Enrolled Dispatch key. Signs execution nonces.

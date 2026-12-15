@@ -18,6 +18,22 @@ pub fn load_role_seed(path: &Path, expected: SeedBinding) -> Result<RoleSeed, Cl
     load_role_seed_with_identity(path, expected).map(|(seed, _)| seed)
 }
 
+/// Load the existing role-bound seed file that signs `schema_id`. The role
+/// comes from the signed-artifact registry, never from the caller. A missing
+/// file refuses with [`CliError::MissingSeed`], which names the
+/// `chio key generate` command; signing paths never create keys.
+pub fn load_schema_role_signer(
+    path: &Path,
+    schema_id: &str,
+) -> Result<chio_core::crypto::RoleSigner, CliError> {
+    let role = chio_core::crypto::registered_wrapper_schema_role(schema_id).ok_or_else(|| {
+        CliError::cli_other_error(format!("{schema_id} is not a registered signed schema"))
+    })?;
+    load_role_seed(path, SeedBinding::Role(role))?
+        .role_signer(role)
+        .map_err(CliError::from)
+}
+
 /// Check the requested binding and retain the identity of the descriptor that
 /// supplied the seed. A separate lookup of the path could see a replacement.
 pub(crate) fn load_role_seed_with_identity(

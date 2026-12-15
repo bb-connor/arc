@@ -162,7 +162,7 @@ The current formal evidence supports:
   revoked capabilities, revoked ancestors, out-of-scope requests, invalid DPoP,
   invalid session anchors, exhausted budgets, and missing approvals.
 - **P4 receipt and checkpoint properties**: symbolic Lean proofs and runtime
-  receipt-signing tests. This is not a proof of the concrete Ed25519 or
+  receipt-signing tests. This is not a proof of the concrete ML-DSA-87 or
   SHA-256 implementations.
 - **P5 presented delegation-chain structure**: bounded model theorems for
   presented chains, not a proof of every runtime graph or store behavior.
