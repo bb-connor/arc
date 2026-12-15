@@ -231,9 +231,7 @@ impl LocalEchoSelection {
         assert_eq!(request.tool_name, "read_file");
         assert_eq!(request.agent_id, self.subject.to_hex());
         assert_eq!(request.capability.subject, self.subject);
-        let response = kernel
-            .evaluate_tool_call_blocking(request)
-            .unwrap();
+        let response = kernel.evaluate_tool_call_blocking(request).unwrap();
         assert!(response
             .receipt
             .verify_signature_for_subject(&self.receipt_key, &self.subject)
@@ -377,6 +375,8 @@ fn all_calls_produce_verified_receipts() {
     let req = make_request("req-1", &cap, "read_file", "srv-a");
     let allowed = kernel.evaluate_tool_call_blocking(&req).unwrap();
     assert_eq!(allowed.verdict, Verdict::Allow);
+    // A plain ephemeral allow signs a receipt naming the verified subject.
+    assert_eq!(allowed.receipt.subject, Some(agent_kp.public_key().id()));
 
     // Denied call (wrong tool).
     let req2 = make_request("req-2", &cap, "write_file", "srv-a");

@@ -542,7 +542,7 @@ fn prepared_fault_retains_the_admitted_tenant_subject_and_receipt_selection() ->
         // request cannot omit the evidence required by this verified subject.
         assert!(matches!(
             crate::kernel::signing_task::sign_one(
-                &admission.snapshot, fault.body.clone(), fault.canonical_content.clone(),
+                &admission.snapshot, fault.body.clone(), fault.canonical_content.clone(), None,
             ),
             Err(KernelError::ReceiptSigningFailed(reason))
                 if reason == "receipt body does not match verified admission"

@@ -139,8 +139,6 @@ KEY_LOCATIONS: tuple[tuple[str, ...], ...] = (
     ("spec/schemas/chio-finding/v1/finding.schema.json", "/properties/issuer"),
     ("spec/schemas/chio-finding/v1/market-terms.schema.json", "/properties/body/properties/seller"),
     ("spec/schemas/chio-finding/v1/market-terms.schema.json", "/properties/signerKey"),
-    ("spec/schemas/chio-runtime/v1/peer-weights.schema.json", "/properties/signerKey"),
-    ("spec/schemas/chio-runtime/v1/pheromone-policy.schema.json", "/properties/signerKey"),
     (_SETTLEMENT_BUNDLE, "/$defs/bundleSignature/properties/signer_key"),
     (_SETTLEMENT_BUNDLE, "/$defs/identityBinding/properties/certificate/properties/chio_public_key"),
     (_TOKEN, "/$defs/delegationLink/properties/delegatee"),

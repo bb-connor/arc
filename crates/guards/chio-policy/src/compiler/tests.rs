@@ -468,7 +468,7 @@ extensions:
     threat_intel:
       enabled: true
       pattern_db: "{}"
-      similarity_threshold: 0.8
+      similarity_threshold_ppm: 800000
       top_k: 1
 "#,
         pattern_db.display()
@@ -501,7 +501,7 @@ extensions:
     threat_intel:
       enabled: true
       pattern_db: "pattern-db.json"
-      similarity_threshold: 0.8
+      similarity_threshold_ppm: 800000
       top_k: 1
 "#,
     )
@@ -651,7 +651,7 @@ extensions:
     threat_intel:
       enabled: true
       pattern_db: "{}"
-      similarity_threshold: 0.8
+      similarity_threshold_ppm: 800000
       top_k: 1
   origins:
     profiles:
@@ -1164,20 +1164,23 @@ fn inbound_authority_operator_proof_policy_refuses_external_bearer_grants() {
     let capability = chio_core::capability::token::CapabilityToken::sign(
         chio_core::capability::token::CapabilityTokenBody {
             id: "external-bearer".into(),
-            issuer: key.public_key(),
-            subject: key.public_key(),
+            issuer: key.public_key().id(),
+            subject: key.public_key().id(),
             scope: scope.clone(),
             issued_at: 10,
             expires_at: 100,
             delegation_chain: Vec::new(),
             aggregate_invocation_budget: None,
         },
-        &key,
+        &chio_core::crypto::RoleSigner::new(
+            chio_core::crypto::AuthorityRole::Capability,
+            std::sync::Arc::new(key.clone()),
+        ),
     )
     .unwrap();
     let request: chio_kernel::ToolCallRequest = serde_json::from_value(
         serde_json::json!({"request_id":"policy-proof","capability":capability,
-        "tool_name":"read","server_id":"srv","agent_id":key.public_key().to_hex(),"arguments":{}}),
+        "tool_name":"read","server_id":"srv","agent_id":key.public_key().id().to_hex(),"arguments":{}}),
     )
     .unwrap();
     let decision = super::sender_proof::SenderProofGuard
@@ -1214,15 +1217,18 @@ fn sender_proof_guard_err_text_quotes_no_request_text() {
         let capability = chio_core::capability::token::CapabilityToken::sign(
             chio_core::capability::token::CapabilityTokenBody {
                 id: "external-bearer".into(),
-                issuer: key.public_key(),
-                subject: key.public_key(),
+                issuer: key.public_key().id(),
+                subject: key.public_key().id(),
                 scope: scope.clone(),
                 issued_at: 10,
                 expires_at: 100,
                 delegation_chain: Vec::new(),
                 aggregate_invocation_budget: None,
             },
-            &key,
+            &chio_core::crypto::RoleSigner::new(
+                chio_core::crypto::AuthorityRole::Capability,
+                std::sync::Arc::new(key.clone()),
+            ),
         )
         .unwrap();
         let request: chio_kernel::ToolCallRequest = serde_json::from_value(serde_json::json!({
@@ -1230,7 +1236,7 @@ fn sender_proof_guard_err_text_quotes_no_request_text() {
             "capability": capability,
             "tool_name": "read",
             "server_id": "srv",
-            "agent_id": key.public_key().to_hex(),
+            "agent_id": key.public_key().id().to_hex(),
             "arguments": { MARKER: MARKER, "path": MARKER },
         }))
         .unwrap();
