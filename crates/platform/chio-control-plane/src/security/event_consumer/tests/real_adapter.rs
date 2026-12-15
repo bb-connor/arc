@@ -110,7 +110,7 @@ fn real_adapter_receipt_trust() -> chio_kernel::receipt_store::ReceiptTrustSourc
     crate::test_keys::receipt_trust(&[
         Keypair::from_seed(&kernel_fixture::EXECUTOR_SEED).public_key(),
         crate::test_keys::public_key(response_dry_run::DRY_RUN_RECEIPT_SEED),
-    ])
+    ]).unwrap_or_else(|error| panic!("test key fixture: {error}"))
 }
 
 fn real_adapter_receipt_authority(

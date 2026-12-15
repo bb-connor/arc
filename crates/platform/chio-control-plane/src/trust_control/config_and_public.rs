@@ -1844,7 +1844,7 @@ assert!(matches!(
     #[test]
     fn verifier_metadata_and_jwks_can_be_built_from_seed_authority() {
         let seed_path = unique_temp_path("chio-trust-control-authority", "seed");
-        let authority_keypair = crate::test_keys::write_authority_seed_file(&seed_path, 0x4f);
+        let authority_keypair = crate::test_keys::write_authority_seed_file(&seed_path, 0x4f).unwrap_or_else(|error| panic!("test key fixture: {error}"));
 
         let mut config = base_config();
         config.advertise_url = Some("https://trust.example.com".to_string());
