@@ -991,7 +991,7 @@ fn validate_channel_terminal_record(
     let receipt_digest = channel_receipt_digest(receipt)?;
     let expected_authority = AdmissionDigest::try_new(
         "channel_terminal_receipt_authority_digest",
-        derive_channel_receipt_authority_digest(authority.receipt_key())
+        derive_channel_receipt_authority_digest(&authority.receipt_key().id())
             .map_err(|_| AdmissionOperationError::TerminalProjectionBindingMismatch)?,
     )?;
     let financial = receipt

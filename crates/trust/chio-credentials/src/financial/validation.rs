@@ -32,9 +32,6 @@ pub(super) fn validate_financial_subject(
     DidChio::from_str(subject.id())?;
     match subject {
         FinancialCredentialSubjectV1::CreditScorecard(subject) => {
-            if !subject.overall_score.is_finite() || !(0.0..=1.0).contains(&subject.overall_score) {
-                return invalid_financial("overall score must be finite and within [0, 1]");
-            }
             if subject.imported_signals.accepted_imported_signal_count
                 > subject.imported_signals.imported_signal_count
             {

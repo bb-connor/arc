@@ -300,8 +300,6 @@ fn receipt_append_timeout_releases_write_lock_within_budget() {
 /// Plain, non-session requests only. Keep qualification outside the timer
 /// and before any counter baseline or blocking-pool occupation.
 struct DeadlineRequest {
-    snapshot: Arc<crate::KernelAuthoritySnapshot>,
-    tenant: crate::kernel::receipt_identity::ReceiptTenant<'static>,
     request: ToolCallRequest,
 }
 
@@ -309,7 +307,6 @@ impl DeadlineRequest {
     fn issue(kernel: &ChioKernel, id: &str, server: &str) -> Result<Self, KernelError> {
         use chio_core_types::crypto::AuthorityRole;
 
-        let tenant = crate::kernel::receipt_identity::ReceiptTenant::LocalSystem;
         let subject = make_keypair().public_key();
         let policy = make_scope(vec![make_grant(server, "noop")]);
         set_capability_trust_root_for_scope(kernel, &policy);
@@ -330,11 +327,7 @@ impl DeadlineRequest {
         assert_eq!(token.subject, subject.id());
         let request = make_request(id, &token, "noop", server);
         assert_eq!(request.agent_id, subject.id().to_hex());
-        Ok(Self {
-            snapshot,
-            tenant,
-            request,
-        })
+        Ok(Self { request })
     }
 
 }
