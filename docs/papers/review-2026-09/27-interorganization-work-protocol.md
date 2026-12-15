@@ -150,7 +150,7 @@ new HTTP integration target has two. Clippy passes with warnings denied.
 Formatting of the crate and newly added source fragments passes. The paper
 build passes at 12 pages and 4,986 body words. Retained logs, the changed edge
 source, and source hashes are indexed in
-[the evidence manifest](evidence/27-interorganization-work-protocol/manifest.json).
+the evidence manifest.
 This is local verification of uncommitted work, not remote CI or a release.
 
 ## Research checkpoint

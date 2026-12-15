@@ -25,12 +25,12 @@ through production verification, atomic SQLite commit and durable readback.
 
 Status: implemented and locally verified after `f16d4e781c` on
 `packet/3-retention-accounting`, checkout `/tmp/arc-security-launch`.
-The preceding [execution record](../../reviews/2026-09-28-signed-reader-tenant-execution.md)
-is the evidence baseline. The [batch execution record](../../reviews/2026-09-28-kernel-admission-reader-execution.md)
+The preceding [execution record](../../history/reviews/2026-09-28-signed-reader-tenant-execution.md)
+is the evidence baseline. The [batch execution record](../../history/reviews/2026-09-28-kernel-admission-reader-execution.md)
 records implementation, repaired failures, passing targeted reruns and actual
 runtime bypass calibration. All seven scoped tasks below are complete; broader
 roadmap acceptance remains open.
-The [remaining-work reconciliation](../../reviews/2026-09-28-remaining-security-work.md)
+The [remaining-work reconciliation](../../history/reviews/2026-09-28-remaining-security-work.md)
 places this batch within the broader review/spec backlog.
 
 ## Global constraints
@@ -174,7 +174,7 @@ Use the same constrained original-byte reader contract as tasks 1 and 2.
 ## Task 4: Finish kernel/SQLite arithmetic and clock correctness
 
 Sources: the 264 pending entries for these crates in
-`docs/reviews/2026-09-27-arithmetic-inventory.tsv`, and their 112 clock occurrences
+`docs/history/reviews/2026-09-27-arithmetic-inventory.tsv`, and their 112 clock occurrences
 in `scripts/security-clock-inventory.json`. Kernel production owners include
 checkpoint/reporting, receipt analytics and surviving counters/deadlines. SQLite
 owners include receipt/retention, participant journals and durable state; the
@@ -256,7 +256,7 @@ Files: touched kernel error owners, `scripts/check-trust-boundaries.py`,
   `python3 scripts/tests/check-trust-boundaries.test.py`. Run the existing source
   arithmetic, clock and negative-assertion gates for their changed inventories,
   and the hygiene gate if file structure changes. Preserve failed/interrupted logs.
-- [x] Write `docs/reviews/2026-09-28-kernel-admission-reader-execution.md` with
+- [x] Write `docs/history/reviews/2026-09-28-kernel-admission-reader-execution.md` with
   source identity, commands, terminal evidence, discovered defects and residual
   scope. Update parent plan checkboxes only to the extent proved.
 
@@ -275,7 +275,7 @@ qualification, supply-chain/trusted-delivery gates or operational acceptance.
 
 ## Execution review (October 1, 2026)
 
-Reviewed at `a2630c20a1` in the [reader closures review](../../reviews/2026-10-01-execution-review-reader-closures.md). The cross-cutting verdict is in the [pass 9 execution review](../../reviews/2026-10-01-execution-review.md).
+Reviewed at `a2630c20a1` in the [reader closures review](../../history/reviews/2026-10-01-execution-review-reader-closures.md). The cross-cutting verdict is in the [pass 9 execution review](../../history/reviews/2026-10-01-execution-review.md).
 
 **Verdict:** Conforms on the code. The semantic dispositions this plan required are boilerplate (63 of 73 entries identical), the v4-only break is undocumented, and the last tenant table is covered only through a test-built projection.
 

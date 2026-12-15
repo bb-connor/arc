@@ -3539,7 +3539,7 @@ Expected: all pass. The only permitted diff to these tests across the whole PR i
 cd "$(git rev-parse --show-toplevel)"
 git push -u origin chio/rfc-0006-storage
 gh pr create --base main --title "feat(store): RFC-0006 storage hot path (verified head, background checkpoints, true single writer)" --body "$(cat <<'EOF'
-Implements RFC-0006 (docs/architecture/reliability/RFC-0006-storage-hot-path.md), closing F22/F28/F29/F07 in the RFC's rollout order:
+Implements RFC-0006 (docs/internal/architecture/reliability/RFC-0006-storage-hot-path.md), closing F22/F28/F29/F07 in the RFC's rollout order:
 1. True single writer: Write(WriterClosure) + WriterHandle::run_write; all nine bypass writers (plus store_checkpoint, trust-anchor bindings, IOU store) on the writer connection; receipt+lineage folded into one group-commit transaction.
 2. Verified-head cache behind incremental_verification (default true, read-only after open): O(1) predecessor digest check + O(b) claim-log delta cross-check per append; one-time full verification seeds the head at open.
 3. chio receipt audit [--repair]: promoted full verification + writer-side head reseed.

@@ -100,7 +100,7 @@ as a hypothesis to implement and test.
 
 ## Validation retained
 
-[The evidence manifest](evidence/16-outcome-continuation/manifest.json)
+The evidence manifest
 records reproduction commands, source and log hashes, and the limits of each
 run. These are local results on an uncommitted working tree based on
 `2b3b5af8cbfbc6f16ce6005de3f97cd149803b81`, not remote CI or release qualification.

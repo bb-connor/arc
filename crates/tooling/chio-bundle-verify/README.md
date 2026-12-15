@@ -21,4 +21,4 @@ The verifier reads no clock and opens no network or database connection. Its
 normal dependency closure contains no async runtime, HTTP client or SQLite
 binding; `scripts/check-offline-verifier-deps.py` enforces this.
 
-Exit codes match `chio proof verify`; see `docs/cli/bundle-verify.md`.
+Exit codes match `chio proof verify`; see `docs/guides/cli/bundle-verify.md`.

@@ -2,7 +2,7 @@
 
 - Status: Complete (2026-07-25)
 - Decision: [../../adr/ADR-0018-radicle-carrier-not-authority.md](../../adr/ADR-0018-radicle-carrier-not-authority.md)
-- Follow-on program: [../../architecture/transparency/README.md](../../architecture/transparency/README.md)
+- Follow-on program: [../../architecture/transparency/README.md](../../internal/architecture/transparency/README.md)
 - Method: ten parallel agents across two waves; three hands-on experiments
   (dependency build spike, two-node Collaborative Object round trip, six-node
   equivocation-suppression experiment on Radicle 1.9.1)

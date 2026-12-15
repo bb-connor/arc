@@ -18,7 +18,7 @@ attribute names from `chio-kernel::otel`.
 
 ## Affected Dependents
 
-The package README and `docs/integrations/otel.md` document how to run the
+The package README and `docs/guides/integrations/otel.md` document how to run the
 contract test. No crate API consumers or generated artifacts are affected.
 
 ## Test Plumbing

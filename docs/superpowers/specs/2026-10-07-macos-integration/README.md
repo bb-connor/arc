@@ -29,7 +29,7 @@ Read in order:
    [CASES](../2026-10-07-desktop-integration/CASES.md),
    [HOST-CONTRACT](../2026-10-07-desktop-integration/HOST-CONTRACT.md),
    [FIRST-CLASS-INTEGRATIONS](../2026-10-07-desktop-integration/FIRST-CLASS-INTEGRATIONS.md)
-   and [PROGRAM-MAP](../../../architecture/PROGRAM-MAP.md).
+   and [PROGRAM-MAP](../../../internal/architecture/PROGRAM-MAP.md).
 
 Research inputs (source evidence, not normative ordering):
 [native services](research/native-host-services.md),

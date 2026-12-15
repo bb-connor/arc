@@ -114,7 +114,7 @@ projection: each a durable state the admission model or the tool-outcome
 contract requires. Per mediated invocation the host now issues about 40
 `fsync` calls, from about 85 at the start of this series; going lower means
 changing those contracts, which is tracked in the
-[direction document](../../../../docs/architecture/AGENT_PROCESS_DIRECTION.md).
+[direction document](../../../../docs/internal/architecture/AGENT_PROCESS_DIRECTION.md).
 
 ## Observed limits
 

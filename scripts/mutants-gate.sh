@@ -33,7 +33,7 @@
 #                         downgraded to a loud advisory pass: the script
 #                         emits a `WARN mutants-gate-override` line on
 #                         stderr, appends an audit row to
-#                         docs/fuzzing/mutants-overrides.log (timestamp,
+#                         docs/operations/testing/mutants-overrides.log (timestamp,
 #                         package, exit code, cycle_end_tag, reason) and
 #                         exits 0. Empty/unset = no override (default).
 #                         The corresponding title-based override path is a
@@ -256,7 +256,7 @@ fi
 # CODEOWNERS-reviewed PR is not feasible (e.g. a release-train hot-fix).
 # Either path leaves an audit trail.
 if [[ -n "${OVERRIDE_REASON}" ]]; then
-    audit_log="${repo_root}/docs/fuzzing/mutants-overrides.log"
+    audit_log="${repo_root}/docs/operations/testing/mutants-overrides.log"
     timestamp="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     # Sanitize the reason: collapse newlines/tabs to single spaces so the
     # audit row stays on one line. Pipe character is reserved as the field

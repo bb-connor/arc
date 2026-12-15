@@ -252,7 +252,7 @@ Implemented behavior:
   integrity errors remain fatal.
 - Streak gaming via reruns: re-running a failed scheduled run in the UI can replace the latest attempt's conclusion. Mitigation: count each run once using only its latest job attempt, and require strict proof artifacts to match that attempt. A rerun-to-green still reflects a real green at that commit; if this proves abusable, restrict evidence to first attempts in a follow-up policy change.
 - A required nightly lane reds for an environmental reason and blocks a release. Mitigation: that is the designed behavior (the release claim depends on the lane); the demotion PR path plus the `MUTANTS_GATE_OVERRIDE_REASON`-style audit-logged override can be added to lane-gate if a release-train hotfix ever needs it, with the same audit-row discipline as `mutants-gate.sh:257-280`. Not included initially: fewer escape hatches is the point of this document.
-- Two gate scripts (mutants-gate, lane-gate) confuse contributors. Mitigation: cross-referencing comments in both plus one paragraph in `docs/fuzzing/mutants.md`; unifying them is deliberately out of scope because the mutants evidence model is human-attested.
+- Two gate scripts (mutants-gate, lane-gate) confuse contributors. Mitigation: cross-referencing comments in both plus one paragraph in `docs/operations/testing/mutants.md`; unifying them is deliberately out of scope because the mutants evidence model is human-attested.
 - Mode recording relies on callers passing the env var honestly. Mitigation:
   `generate-proof-report.sh` reads the variable itself, strict generation
   requires a clean worktree, and the report hashes the generator, checker,

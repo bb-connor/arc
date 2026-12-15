@@ -13,7 +13,7 @@
 
 **Tech Stack:** Rust 1.94.1, SQLite, Tokio, Python and JavaScript process SDKs, four-language protocol bindings, Linux x86_64 enforcement, GitHub Actions and the existing signed-evidence machinery.
 
-**Spec:** [Accepted execution contract](../../security/launch-execution-plan.md), [integration plan](../../security/process-security-integration.md), [execution handoff](../../reviews/2026-09-15-execution-handoff.md), [continuation directive](../../reviews/2026-09-16-execution-directive.md), and the three original plans linked in the coverage table below. This document reconciles execution against those accepted designs; it does not replace their requirements.
+**Spec:** [Accepted execution contract](../../security/launch-execution-plan.md), [integration plan](../../security/process-security-integration.md), [execution handoff](../../history/reviews/2026-09-15-execution-handoff.md), [continuation directive](../../history/reviews/2026-09-16-execution-directive.md), and the three original plans linked in the coverage table below. This document reconciles execution against those accepted designs; it does not replace their requirements.
 
 ## Global constraints
 
@@ -293,7 +293,7 @@ bash scripts/check-receipt-history-recovery-scale.sh
 
 ### Packet 9: Finish the handoff's consumers and repository delivery
 
-**Owners:** Existing #1156 delivery/acceptance records, `docs/strategy/chio-direction/19-priority-agent-integrations.md`, selected public Chio product, Chio World installer #148 and the PR disposition ledger.
+**Owners:** Existing #1156 delivery/acceptance records, `docs/internal/strategy/chio-direction/19-priority-agent-integrations.md`, selected public Chio product, Chio World installer #148 and the PR disposition ledger.
 
 **Consumes:** Stable foundation and packaged compatibility contract. **Produces:** One coherent supported product and native-host delivery path; all historical requirements retain a disposition.
 

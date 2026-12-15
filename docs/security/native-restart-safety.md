@@ -2,7 +2,7 @@
 
 M2 qualifies the native lifecycle over disposable SQLite authorities and real
 child processes. The process matrix lives in
-[the control-plane harness](../../crates/platform/chio-control-plane/src/security/adapters/native_flow_process_recovery.rs).
+the control-plane harness.
 The complete named inventory and affected local gates passed on 2026-09-12;
 see the [acceptance closeout](launch-status.md#m2-local-acceptance-closeout).
 This is not confinement, external-caller, deployment or release evidence.

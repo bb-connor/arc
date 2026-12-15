@@ -63,7 +63,7 @@ in the kernel references any of it. The real `X402PaymentAdapter`/`AcpPaymentAda
 (`crates/kernel/chio-kernel/src/payment.rs:205`/`:219`) and the `ChioLinkOracle`
 (`crates/economy/chio-link/src/lib.rs:258`) never run live.
 
-`RFC-0013` (`docs/architecture/reliability/RFC-0013-money-path-durability.md`) is
+`RFC-0013` (`docs/internal/architecture/reliability/RFC-0013-money-path-durability.md`) is
 the normative source for the durability layer: the payment journal (F70), hold
 sweeper (F71), settlement routing (F68), production driver seam (F69), fail-closed
 currency mismatch (F72), durable EIP-3009 nonce store (F73), and `BudgetEnforcer`

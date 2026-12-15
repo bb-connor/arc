@@ -550,7 +550,7 @@
       "disposition": "reproduced-and-repaired",
       "checkpoint": "0def619be29c4da48a94d21f66b033c12a10b0ca",
       "files": [
-        "docs/release-evidence.md"
+        "docs/release/RELEASE_EVIDENCE.md"
       ],
       "evidence": "Historical manual digest explicitly lacks retained clean-archive run artifact.",
       "test_files": [],
@@ -1004,7 +1004,7 @@
       "disposition": "reproduced-and-repaired",
       "checkpoint": "0def619be29c4da48a94d21f66b033c12a10b0ca",
       "files": [
-        "docs/architecture/AGENT_PROCESS_DIRECTION.md"
+        "docs/internal/architecture/AGENT_PROCESS_DIRECTION.md"
       ],
       "evidence": "Direction links historical 220-409ms loaded medians and separates spawn costs.",
       "test_files": [],
