@@ -96,7 +96,8 @@ impl StackHarness {
             })?;
 
         let scope = loadgen_scope();
-        let (mut kernel, receipt_key) = boot_kernel(deadlines, &scope)?;
+        let (mut kernel, pins) = boot_kernel(deadlines, &scope)?;
+        let receipt_key = pins.receipt.clone();
 
         let tool_latency_nanos = Arc::new(AtomicU64::new(duration_as_nanos(config.tool_latency)));
         kernel.register_tool_server(Box::new(FixtureToolServer {
@@ -127,8 +128,9 @@ impl StackHarness {
                 if !allow_memory && transient {
                     return Err(LoadgenError::MemoryStoreRejectedInGate);
                 }
-                let opened = SqliteReceiptStore::open(path, receipt_trust(&receipt_key)?)
-                    .map_err(|error| LoadgenError::StoreOpen(error.to_string()))?;
+                let opened = SqliteReceiptStore::open(path, receipt_trust(&pins.receipt)?)
+                    .map_err(|error| LoadgenError::StoreOpen(error.to_string()))?
+                    .with_export_signer_keys(lineage_issuers(&pins.capability)?);
                 let handle = Arc::new(opened);
                 let kernel_handle: Arc<dyn chio_kernel::ReceiptStore> = handle.clone();
                 kernel
@@ -287,10 +289,18 @@ impl StackHarness {
     }
 }
 
+/// The kernel keys the durable store pins at boot.
+struct BootPins {
+    /// Verifies appended and read receipts.
+    receipt: PublicKey,
+    /// Verifies the issuer of each capability lineage snapshot.
+    capability: PublicKey,
+}
+
 fn boot_kernel(
     deadlines: HotPathDeadlineConfig,
     scope: &ChioScope,
-) -> Result<(ChioKernel, PublicKey), LoadgenError> {
+) -> Result<(ChioKernel, BootPins), LoadgenError> {
     let signer = |role| RoleSigner::new(role, Arc::new(Keypair::generate()));
     let authorities = KernelAuthorities::new(
         KernelAuthoritiesSpec {
@@ -337,6 +347,10 @@ fn boot_kernel(
         .map_err(|error| LoadgenError::KernelBoot(error.to_string()))?
         .public_key()
         .map_err(|_| LoadgenError::KernelBoot("Receipt public key unavailable".to_string()))?;
+    let capability_key =
+        config.authorities.capability().public_key().map_err(|_| {
+            LoadgenError::KernelBoot("Capability public key unavailable".to_string())
+        })?;
     let kernel =
         ChioKernel::new(config).map_err(|error| LoadgenError::KernelBoot(error.to_string()))?;
     if kernel.key_id(AuthorityRole::Receipt) != Some(receipt_key.id()) {
@@ -344,7 +358,13 @@ fn boot_kernel(
             "kernel Receipt identity differs from the boot pin".to_string(),
         ));
     }
-    Ok((kernel, receipt_key))
+    Ok((
+        kernel,
+        BootPins {
+            receipt: receipt_key,
+            capability: capability_key,
+        },
+    ))
 }
 
 /// The durable store verifies appended and read receipts under the boot pin.
@@ -354,6 +374,17 @@ fn receipt_trust(receipt_key: &PublicKey) -> Result<ReceiptTrustSource, LoadgenE
     let trusted = TrustedKernelKeys::new([receipt_key.clone()], &enrolled)
         .map_err(|error| LoadgenError::StoreOpen(error.to_string()))?;
     Ok(ReceiptTrustSource::fixed(trusted))
+}
+
+/// The store verifies capability lineage snapshots under the kernel's
+/// Capability key. Without the pin, every lineage write is refused.
+fn lineage_issuers(
+    capability_key: &PublicKey,
+) -> Result<Arc<dyn chio_core::crypto::RoleKeyResolver + Send + Sync>, LoadgenError> {
+    let issuers =
+        DisjointRoleKeys::from_pins([(AuthorityRole::Capability, capability_key.clone())])
+            .map_err(|error| LoadgenError::StoreOpen(error.to_string()))?;
+    Ok(Arc::new(issuers))
 }
 
 fn loadgen_scope() -> ChioScope {
