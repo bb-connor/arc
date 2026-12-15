@@ -110,9 +110,13 @@ pub struct TrustServiceConfig {
     /// Enrolled own-organization FederationIdentity keys. `None` refuses
     /// every federation admission policy.
     pub federation_identity: Option<Arc<chio_core::crypto::DisjointRoleKeys>>,
-    /// Enrolled signers of imported runtime-attestation appraisal results.
-    /// `None` refuses every import.
-    pub runtime_attestation_import_signers: Option<Arc<chio_core::crypto::DisjointRoleKeys>>,
+    /// Pinned signers (pk1) of imported runtime-attestation appraisal results.
+    /// Loaded once at startup. `None` refuses every import; an unreadable or
+    /// malformed file refuses to start.
+    pub runtime_attestation_import_signers_file: Option<PathBuf>,
+    /// The TrustServiceAttestation role seed. Discovery and transparency
+    /// documents sign with it; the authority key signs only Capability.
+    pub trust_service_attestation_seed_path: Option<PathBuf>,
     pub scim_lifecycle_file: Option<PathBuf>,
     pub verifier_policies_file: Option<PathBuf>,
     /// Pinned Subject keys (pk1) of registry verifier policy signers. `None`
@@ -170,31 +174,23 @@ impl TrustServiceConfig {
         })
     }
 
-    /// The one resolver for registry passport verifier policy signers. The
-    /// set is shared, so a registry write lane can carry it.
-    pub(crate) fn passport_verifier_policy_keys(
+    /// The TrustServiceAttestation signer from its own role seed file.
+    pub(crate) fn trust_service_attestation_signer(
         &self,
-    ) -> Result<Arc<chio_core::crypto::DisjointRoleKeys>, CliError> {
-        self.trusted_passport_verifier_policy_keys.clone().ok_or_else(|| {
-            CliError::cli_other_error(
-                crate::passport_verifier::PASSPORT_VERIFIER_POLICY_SIGNERS_UNCONFIGURED
-                    .to_string(),
-            )
-        })
-    }
-
-    /// The one resolver for imported appraisal result signers.
-    pub(crate) fn runtime_attestation_import_keys(
-        &self,
-    ) -> Result<&chio_core::crypto::DisjointRoleKeys, CliError> {
-        self.runtime_attestation_import_signers
+    ) -> Result<chio_core::crypto::RoleSigner, CliError> {
+        let role = chio_core::crypto::AuthorityRole::TrustServiceAttestation;
+        let path = self
+            .trust_service_attestation_seed_path
             .as_deref()
             .ok_or_else(|| {
                 CliError::cli_other_error(
-                    "runtime attestation appraisal import requires enrolled result signers"
-                        .to_string(),
+                    "trust-service attestation signing requires its role seed file".to_string(),
                 )
-            })
+            })?;
+        Ok(
+            crate::load_role_seed(path, chio_keyring::seed_file::SeedBinding::Role(role))?
+                .role_signer(role)?,
+        )
     }
 
     /// Isolated configuration tests have no issuing kernel. Supply only a
@@ -570,7 +566,8 @@ mod service_config_tests {
             enterprise_providers_file: None,
             federation_policies_file: None,
             federation_identity: None,
-            runtime_attestation_import_signers: None,
+            runtime_attestation_import_signers_file: None,
+            trust_service_attestation_seed_path: None,
             scim_lifecycle_file: None,
             verifier_policies_file: None,
             verifier_challenge_db_path: None,

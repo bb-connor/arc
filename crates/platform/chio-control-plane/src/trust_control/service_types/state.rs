@@ -29,6 +29,10 @@ pub(crate) struct TrustServiceState {
     /// Partner issuer keys from `config.trusted_partner_issuers_file`, loaded
     /// and validated once at startup. Empty accepts own authority keys only.
     pub(crate) trusted_partner_issuer_keys: Arc<[chio_core::crypto::PublicKey]>,
+    /// Signers from `config.runtime_attestation_import_signers_file`, loaded
+    /// once at startup. `None` refuses every appraisal import.
+    pub(crate) runtime_attestation_import_keys:
+        Option<Arc<chio_core::crypto::DisjointRoleKeys>>,
     /// The single receipt store for `config.receipt_db_path`, opened before
     /// serving. Handlers share it and its one writer instead of opening a store
     /// (and seeding a writer) per request.
