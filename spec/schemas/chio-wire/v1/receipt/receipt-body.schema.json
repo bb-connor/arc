@@ -112,9 +112,10 @@
           }
         },
         "metadata": {
-          "$comment": "Decision (PQ cutover): receipt metadata is caller data (Option<serde_json::Value>); an object or an array is valid. The fifteen known members are typed from the cutover examples and the full workspace capture; any other member is open to the typed JSON value union. A Rust ReceiptMetadata type replaces this override post-ship.",
+          "$comment": "Decision (PQ cutover): receipt metadata is caller data (Option<serde_json::Value>); an object, an array or null is valid. The fifteen known members are typed from the cutover examples and the full workspace capture; any other member is open to the typed JSON value union. A Rust ReceiptMetadata type replaces this override post-ship.",
           "type": [
             "array",
+            "null",
             "object"
           ],
           "items": {

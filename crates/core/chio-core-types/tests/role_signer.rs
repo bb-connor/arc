@@ -1321,15 +1321,15 @@ fn receipt_role_signs_export_commitment_and_compliance_certificate() {
 }
 
 #[test]
-fn subject_signs_certify_check_and_no_role_signs_the_deleted_workflow_receipt() {
-    // Lead ruling, 2026-12-12: the only workflow-receipt signer is the
-    // loopback fixture, so the id is pending deletion and has no role.
+fn subject_signs_certify_check_and_receipt_signs_the_workflow_receipt() {
+    // Ship blocker 3 (lead, 2026-12-15): the workflow receipt is live
+    // (chio-workflow, chio-attest-buyer-core) and kernel-signed under the
+    // Receipt role, so it is not pending deletion.
     assert!(signs(AuthorityRole::Subject, "chio.certify.check.v1"));
-    assert_no_role("chio.workflow-receipt.v1");
-    assert!(IDS_DELETED_PENDING_REMOVAL
+    assert!(signs(AuthorityRole::Receipt, "chio.workflow-receipt.v1"));
+    assert!(!IDS_DELETED_PENDING_REMOVAL
         .iter()
-        .any(|(id, _, owner)| *id == "chio.workflow-receipt.v1"
-            && *owner == Owner::Wave(3, "chio-attest-loopback")));
+        .any(|(id, _, _)| *id == "chio.workflow-receipt.v1"));
 }
 
 #[test]
@@ -1395,7 +1395,7 @@ fn unsigned_envelope_tags_have_no_role() {
 fn role_table_matches_the_card() {
     use AuthorityRole::*;
     let expected: BTreeMap<AuthorityRole, usize> = [
-        (Receipt, 17),
+        (Receipt, 18),
         (Dispatch, 5),
         (Capability, 21),
         (Checkpoint, 1),

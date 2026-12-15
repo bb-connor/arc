@@ -3075,9 +3075,10 @@
           "$comment": "Lead ruling (PQ cutover regen), the single approved no-shrink exception: tool call arguments are arbitrary by contract (serde_json::Value); the cutover typing was an artifact of five test fixtures, so this location is free-form."
         },
         "/body/metadata": {
-          "$comment": "Decision (PQ cutover): receipt metadata is caller data (Option<serde_json::Value>); an object or an array is valid. The fifteen known members are typed from the cutover examples and the full workspace capture; any other member is open to the typed JSON value union. A Rust ReceiptMetadata type replaces this override post-ship.",
+          "$comment": "Decision (PQ cutover): receipt metadata is caller data (Option<serde_json::Value>); an object, an array or null is valid. The fifteen known members are typed from the cutover examples and the full workspace capture; any other member is open to the typed JSON value union. A Rust ReceiptMetadata type replaces this override post-ship.",
           "type": [
             "array",
+            "null",
             "object"
           ],
           "items": {

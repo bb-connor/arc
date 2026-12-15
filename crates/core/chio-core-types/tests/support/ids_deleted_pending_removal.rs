@@ -96,7 +96,6 @@ pub const IDS_DELETED_PENDING_REMOVAL: &[(&str, &str, Owner)] = &[
     ("chio.work-offer.v1", "DELETE (D1)", Owner::Wave(5, "chio-workflow")),
     ("chio.work-selection.v1", "DELETE (D1)", Owner::Wave(5, "chio-workflow")),
     ("chio.work-subdivision.v1", "DELETE (D1)", Owner::Wave(5, "chio-workflow")),
-    ("chio.workflow-receipt.v1", "DELETE (D2; lead ruling, 2026-12-12: the loopback signer is a fixture; the deleting card removes the loopback re-sign and the `chio runtime loopback` CLI path together, and no hard-coded seed ships in a release binary)", Owner::Wave(3, "chio-attest-loopback")),
 ];
 
 /// Signing or verifying paths the ruled table deletes whose schema id keeps
