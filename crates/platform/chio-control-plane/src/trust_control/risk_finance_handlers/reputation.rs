@@ -71,6 +71,10 @@ pub(crate) async fn handle_reputation_compare(
     if let Err(response) = validate_caller(&headers, &state.config, Scope::ReputationWrite) {
         return response;
     }
+    let issuer_keys = match passport_issuer_keys(&state, &request.passport) {
+        Ok(keys) => keys,
+        Err(response) => return response,
+    };
     let Some(receipt_store) = state.receipt_store.as_deref() else {
         return plain_http_error(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -126,6 +130,7 @@ pub(crate) async fn handle_reputation_compare(
     match reputation::build_reputation_comparison(
         local,
         &request.passport,
+        &issuer_keys,
         request.verifier_policy.as_ref(),
         match unix_timestamp_now() {
             Ok(now) => now,

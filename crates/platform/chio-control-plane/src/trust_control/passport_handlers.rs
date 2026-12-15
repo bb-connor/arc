@@ -710,13 +710,13 @@ const PASSPORT_VERIFICATION_MISSING_POLICY: &str =
 const PASSPORT_FOREIGN_ISSUER: &str =
     "passport credential issuer is neither a trust-control authority key nor a pinned partner issuer key";
 
-/// The one resolver a presentation verifies under: the partner issuer keys
+/// The one resolver a passport verifies under: the partner issuer keys
 /// validated at startup, then the own Capability lineage (current head and
 /// retained keys). A credential whose issuer does not resolve under
 /// Capability is refused with a named 400 before verification.
-fn presentation_issuer_keys(
+pub(crate) fn passport_issuer_keys(
     state: &TrustServiceState,
-    presentation: &PassportPresentationResponse,
+    passport: &AgentPassport,
 ) -> Result<PresentationIssuerKeys, Response> {
     // No issuance source is server misconfiguration, not client input: the
     // same named 503 as an unavailable lineage.
@@ -731,7 +731,7 @@ fn presentation_issuer_keys(
         Err(reason) => return Err(plain_http_error(StatusCode::SERVICE_UNAVAILABLE, reason)),
     };
     let keys = PresentationIssuerKeys::new(Arc::clone(&state.trusted_partner_issuer_keys), own);
-    for credential in &presentation.passport.credentials {
+    for credential in &passport.credentials {
         let issuer = DidChio::from_str(&credential.unsigned.issuer)
             .map_err(|_| plain_http_error(StatusCode::BAD_REQUEST, PASSPORT_FOREIGN_ISSUER))?;
         if keys
@@ -783,7 +783,7 @@ fn verify_passport_challenge_payload(
             "passport verifier policy requires active lifecycle enforcement, but the trust-control service is missing --passport-statuses-file",
         ));
     }
-    let issuer_keys = presentation_issuer_keys(state, &payload.presentation)?;
+    let issuer_keys = passport_issuer_keys(state, &payload.presentation.passport)?;
     let mut verification = match verify_passport_presentation_response(
         &payload.presentation,
         challenge,
@@ -1648,7 +1648,7 @@ pub(crate) async fn execute_federated_issue(
         ));
     }
 
-    let issuer_keys = presentation_issuer_keys(state, &payload.presentation)?;
+    let issuer_keys = passport_issuer_keys(state, &payload.presentation.passport)?;
     let mut verification = match verify_passport_presentation_response(
         &payload.presentation,
         &payload.expected_challenge,
@@ -2041,9 +2041,8 @@ mod issuer_authority;
 #[path = "passport_handlers/trusted_partner_issuers.rs"]
 mod trusted_partner_issuers;
 pub(crate) use trusted_partner_issuers::load_trusted_partner_issuers;
-use trusted_partner_issuers::{
-    own_capability_lineage, PresentationIssuerKeys, CAPABILITY_AUTHORITY_UNAVAILABLE,
-};
+pub(crate) use trusted_partner_issuers::PresentationIssuerKeys;
+use trusted_partner_issuers::{own_capability_lineage, CAPABILITY_AUTHORITY_UNAVAILABLE};
 
 #[cfg(test)]
 pub(crate) use issuer_authority::provisional_test_observer::observe_provisional_issuer_once;
