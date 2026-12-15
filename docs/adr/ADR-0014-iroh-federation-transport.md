@@ -13,7 +13,7 @@ adapter was pulled forward and built as launch scope. This section records what
 was decided and shipped; it does not revise the original design rationale.
 
 - **Crate (source of truth):** `chio-federation-transport-iroh`
-  ([../../crates/trust/chio-federation-transport-iroh/](../../crates/trust/chio-federation-transport-iroh/)),
+  (../../crates/trust/chio-federation-transport-iroh/),
   on branch `feat/iroh-federation-transport`. Where this ADR's forward-looking
   body and the built crate disagree, the crate wins.
 - **What shipped:** the full drop-in seam (issuer-signed transport directory +
@@ -91,7 +91,7 @@ Two facts established by reading the tree drive the decision:
      each batch to its recipient." Nothing implements that layer; peers are
      addressed by an opaque `peer_kernel_id: String`.
    - **Pheromone gossip: a full transport already ships.** The separate
-     [`chio-pheromone-relay`](../../crates/trust/chio-pheromone-relay/src/service.rs)
+     `chio-pheromone-relay`
      crate is a deployable `axum` HTTP server plus `reqwest` client with a SQLite
      store-and-forward outbox/inbox, and it transports the very same
      `PheromoneGossipBatch` artifacts the contracts crate emits
@@ -401,7 +401,7 @@ Crucially, the fail-closed invariant is preserved by construction. The batch
 verifier already takes the authenticated sender as an explicit input:
 `PheromoneGossipBatchVerificationContext { authenticated_sender_kernel_id, .. }`
 is checked against every frame's `gossiping_peer_kernel_id`
-([`pheromone_gossip.rs`](../../crates/trust/chio-federation/src/pheromone_gossip.rs)).
+(`pheromone_gossip.rs`).
 Today the HTTP envelope signature establishes that sender identity, and it works
 for P256 / P384 / hybrid passports because envelope-signing is algorithm-agnostic.
 Under iroh the authenticated QUIC peer supplies an authenticated *EndpointId*, not

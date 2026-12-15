@@ -1,6 +1,6 @@
 # OSS-Fuzz builder image for Chio.
 #
-# Companion docs in docs/fuzzing/continuous.md (OSS-Fuzz integration section).
+# Companion docs in docs/operations/testing/continuous.md (OSS-Fuzz integration section).
 
 FROM gcr.io/oss-fuzz-base/base-builder-rust
 

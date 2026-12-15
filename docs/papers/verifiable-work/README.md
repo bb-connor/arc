@@ -63,7 +63,7 @@ The final command must fail while a publication gate remains open. A passing
 artifact check means the paper agrees with its retained evidence; it does not
 mean that an open research hypothesis became true.
 
-The [open agent work program](../../market/open-agent-work/README.md) is the
+The [open agent work program](../../research/open-agent-work/README.md) is the
 approved research plan. [Evidence Crosses, Authority Does Not](../evidence-crosses/README.md)
 and the [September review](../review-2026-09/README.md) remain historical
 antecedents. Their original sources and evidence snapshots are preserved.

@@ -8,7 +8,7 @@
 
 **Tech stack:** Rust broker, kernel and process host, Python process/mini-SWE SDK, native OCI qualification.
 
-**Spec:** `docs/reviews/2026-09-29-native-consumers-acp-errors-openapi-execution.md`, `docs/reviews/2026-09-28-remaining-security-work.md`.
+**Spec:** `docs/history/reviews/2026-09-29-native-consumers-acp-errors-openapi-execution.md`, `docs/history/reviews/2026-09-28-remaining-security-work.md`.
 
 **Base:** `95f04d5d74`, `packet/3-retention-accounting`, `/tmp/arc-security-launch`.
 
@@ -39,7 +39,7 @@ Finish each implementation contract and verify its boundary. Archive source/bina
 
 ## Execution state
 
-The [execution record](../../reviews/2026-09-29-native-multiroute-consumers-execution.md)
+The [execution record](../../history/reviews/2026-09-29-native-multiroute-consumers-execution.md)
 records all four tasks complete for their focused implementation and local/native
 acceptance boundaries. The September 30 continuation delivers consumer migration,
 host-owned repository execution, bounded Python/SQLite resources and native CI
@@ -52,7 +52,7 @@ candidate, M5 and the broader roadmap remain separate open gates.
 
 ## Execution review (October 1, 2026)
 
-Reviewed at `a2630c20a1` in the [native consumers review](../../reviews/2026-10-01-execution-review-native-consumers.md), [campaign audit](../../reviews/2026-10-01-execution-review-campaign-audit.md). The cross-cutting verdict is in the [pass 9 execution review](../../reviews/2026-10-01-execution-review.md).
+Reviewed at `a2630c20a1` in the [native consumers review](../../history/reviews/2026-10-01-execution-review-native-consumers.md), [campaign audit](../../history/reviews/2026-10-01-execution-review-campaign-audit.md). The cross-cutting verdict is in the [pass 9 execution review](../../history/reviews/2026-10-01-execution-review.md).
 
 **Verdict:** Tasks 1 to 3 conform; route bounds, duplicate rejection and the pinned route set are verified. Task 4's native campaigns are real, but its claim of updated CI inputs is contradicted: the lane cannot pass.
 

@@ -2,9 +2,9 @@
 
 Execute inline under the existing authorization, from local commit
 `943482d2cb82a1cf466584b47aee6b509c921d90` on `packet/3-retention-accounting`.
-The exact 26-file scope is `docs/reviews/artifacts/2026-09-30-product-authority-readers/next-readers.json`.
-Spec: the next chunk in `docs/reviews/2026-09-30-product-authority-readers-execution.md`
-and authority-boundary item 2 of `docs/reviews/2026-09-28-remaining-security-work.md`.
+The exact 26-file scope is `docs/history/reviews/artifacts/2026-09-30-product-authority-readers/next-readers.json`.
+Spec: the next chunk in `docs/history/reviews/2026-09-30-product-authority-readers-execution.md`
+and authority-boundary item 2 of `docs/history/reviews/2026-09-28-remaining-security-work.md`.
 
 - [x] Shared CLI input owners: bounded regular-file and stream reads, original
   duplicate-aware JSON, explicit JSON/YAML format selection, bounded duplicate-aware
@@ -40,7 +40,7 @@ checks and existing source gates. No push, merge, release or cloud activation.
 
 ## Execution review (October 1, 2026)
 
-Reviewed at `a2630c20a1` in the [product, CLI and provider readers review](../../reviews/2026-10-01-execution-review-product-cli-provider-readers.md). The cross-cutting verdict is in the [pass 9 execution review](../../reviews/2026-10-01-execution-review.md).
+Reviewed at `a2630c20a1` in the [product, CLI and provider readers review](../../history/reviews/2026-10-01-execution-review-product-cli-provider-readers.md). The cross-cutting verdict is in the [pass 9 execution review](../../history/reviews/2026-10-01-execution-review.md).
 
 **Verdict:** Done, but it breaks the working queue's rule of "real contract, not a mass syntactic replacement": 208 added CLI lines call strict signed decoding regardless of who produced the input, with copied disposition text.
 
@@ -55,7 +55,7 @@ Open findings against this plan:
 
 ## Compliance and product-truth review (October 1, 2026)
 
-The [compliance and product-truth review](../../reviews/2026-10-01-compliance-product-truth-review.md) re-verified at `122414b48e` the product defects behind the repository's compliance, security and supply-chain claims: 69 findings, 3 High. Open findings in the CLI proof readers:
+The [compliance and product-truth review](../../history/reviews/2026-10-01-compliance-product-truth-review.md) re-verified at `122414b48e` the product defects behind the repository's compliance, security and supply-chain claims: 69 findings, 3 High. Open findings in the CLI proof readers:
 
 - **EV6, Medium.** `chio evidence verify` takes no trusted key, so a fabricated package signed by a
   fresh key verifies; the manifest is unsigned; exports skip archived receipts.

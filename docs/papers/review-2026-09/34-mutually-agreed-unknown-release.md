@@ -104,7 +104,7 @@ original incident and that completed economic result.
 
 ## Qualification
 
-The [manifest](evidence/34-mutually-agreed-unknown-release/manifest.json) records
+The manifest records
 source hashes, the final provider binary, public evidence and verification logs.
 The previous report's exported artifact hashes remain intact. This is an
 uncommitted local checkout, not an exact-commit CI or release qualification.

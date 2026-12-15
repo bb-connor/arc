@@ -18,7 +18,7 @@ evidence for their enforcing principal. Repair discovered defects in this batch.
 
 The preceding replay-clock and financial-receipt batch is committed. Its scope
 and local evidence remain in the
-[execution record](../../reviews/2026-09-28-replay-clock-completion.md).
+[execution record](../../history/reviews/2026-09-28-replay-clock-completion.md).
 
 ## Baseline evidence at `0460314617`
 
@@ -158,7 +158,7 @@ explicit scope and evidence.
 
 ## Execution checkpoint
 
-See the [execution record](../../reviews/2026-09-28-signed-reader-tenant-execution.md)
+See the [execution record](../../history/reviews/2026-09-28-signed-reader-tenant-execution.md)
 for changed owners, commands, runtime results and calibration limits.
 
 - [x] Broaden the source gate to newly added decoder files, imported spellings and
@@ -182,7 +182,7 @@ expanded local tenant/principal evidence, not full correction 1F or 10.2/10.3 cl
 
 ## Execution review (October 1, 2026)
 
-Reviewed at `a2630c20a1` in the [reader closures review](../../reviews/2026-10-01-execution-review-reader-closures.md), [signed input and FROST review](../../reviews/2026-10-01-execution-review-signed-input-frost.md), [campaign audit](../../reviews/2026-10-01-execution-review-campaign-audit.md). The cross-cutting verdict is in the [pass 9 execution review](../../reviews/2026-10-01-execution-review.md).
+Reviewed at `a2630c20a1` in the [reader closures review](../../history/reviews/2026-10-01-execution-review-reader-closures.md), [signed input and FROST review](../../history/reviews/2026-10-01-execution-review-signed-input-frost.md), [campaign audit](../../history/reviews/2026-10-01-execution-review-campaign-audit.md). The cross-cutting verdict is in the [pass 9 execution review](../../history/reviews/2026-10-01-execution-review.md).
 
 **Verdict:** Conforms with gaps. The decoder-gate broadening is lexical and cannot see which decode method a reader calls (SF1) or resist an inventory-only edit (CA2). The calibration was weaker than planned: an isolated helper compiled with `rustc` and SQL run in Python, with no mutation of a repaired crate reader. The tenant matrix is done as recorded.
 

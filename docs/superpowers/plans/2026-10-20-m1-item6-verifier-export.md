@@ -8,7 +8,7 @@
 
 **Tech Stack:** Rust workspace (every cargo command through `cs`, defined under Global Constraints), JSON Schema draft 2020-12, `cargo xtask codegen` (Rust, TS, Go, Python), the verdict-matrix conformance corpus, Python repository gates.
 
-**Spec:** `docs/superpowers/specs/2026-10-17-relying-party-wedge-design.md`, sections 1.1, 2.2 (D8), 2.5 (G12, G13, G14, G15, G17, G18, G19), 3.1 (G7), 4 (P9, C4, A1, A2, A3), 6.1, 7.0, 7.3, 7.4, 7.6, 7.7, 7.11, 7.12, 8.4, 9.4, 9.6, 9.8, 10.7, 10.8, 10.9, 11.1, 11.3, 11.4, 11.5, 11.6, 12 (M1), 13.1, 13.2, 13.3, 13.4. Inputs from M0 and item 1: `docs/superpowers/specs/relying-party-wedge/in-place-schemas/export/evidence-export-manifest.schema.json` and its README, `spec/schemas/chio-wire/v1/root_authority/verifier-trust.schema.json`, `docs/superpowers/specs/relying-party-wedge/protocol/protocol-6-committed-receipts.md` ("Export profiles"), `docs/superpowers/specs/relying-party-wedge/verdict-matrix/receipt_disclosure/receipt-disclosure-00{7,8,9}*.json` and `-010*.json`, `docs/superpowers/plans/2026-10-20-m1-item1-signing-wrapper.md`, `docs/cli/proof-verify.md`.
+**Spec:** `docs/superpowers/specs/2026-10-17-relying-party-wedge-design.md`, sections 1.1, 2.2 (D8), 2.5 (G12, G13, G14, G15, G17, G18, G19), 3.1 (G7), 4 (P9, C4, A1, A2, A3), 6.1, 7.0, 7.3, 7.4, 7.6, 7.7, 7.11, 7.12, 8.4, 9.4, 9.6, 9.8, 10.7, 10.8, 10.9, 11.1, 11.3, 11.4, 11.5, 11.6, 12 (M1), 13.1, 13.2, 13.3, 13.4. Inputs from M0 and item 1: `docs/superpowers/specs/relying-party-wedge/in-place-schemas/export/evidence-export-manifest.schema.json` and its README, `spec/schemas/chio-wire/v1/root_authority/verifier-trust.schema.json`, `docs/superpowers/specs/relying-party-wedge/protocol/protocol-6-committed-receipts.md` ("Export profiles"), `docs/superpowers/specs/relying-party-wedge/verdict-matrix/receipt_disclosure/receipt-disclosure-00{7,8,9}*.json` and `-010*.json`, `docs/superpowers/plans/2026-10-20-m1-item1-signing-wrapper.md`, `docs/guides/cli/proof-verify.md`.
 
 **Census base:** facts below were read at `origin/main` `a93a2f69a` (after #1718). No item 2 plan has merged at this base; this plan states its item 2 dependencies as interfaces item 6 consumes. Task 1 re-reads every fact at the actual base.
 
@@ -76,7 +76,7 @@ Further constraints:
 - Error codes (G12): new codes live in the `attest` domain and are registered in `spec/errors/registry.yaml` by the PR that first emits them. No new domain.
 - Clippy denies `unwrap_used` and `expect_used` outside tests. Format with `cs cargo fmt --all`.
 - No em dashes (U+2014) in any file. No narrative or meta comments; comments state invariants and contracts.
-- Public-path rule: files under `spec/`, `docs/adr/`, `docs/cli/`, `tests/`, `scripts/`, `crates/`, `sdks/` never mention milestones, the wedge, pilots or `docs/superpowers`.
+- Public-path rule: files under `spec/`, `docs/adr/`, `docs/guides/cli/`, `tests/`, `scripts/`, `crates/`, `sdks/` never mention milestones, the wedge, pilots or `docs/superpowers`.
 - Build slots: on ws2, `cs` means `CARGO_INCREMENTAL=0 CARGO_TARGET_DIR=/var/tmp/claude-targets/m1i6 ~/lanes/cslot.sh`; on the x86 runner and host 3 it means `CARGO_INCREMENTAL=0 ~/cslot.sh` with that host's lane target dir. Every cargo command runs under `cs`: `cargo build`, `test`, `check`, `clippy`, `fmt`, `run`, `tree`, `metadata` and `xtask`, and every script, generator or Makefile target that reaches cargo directly or nested. No command in this plan invokes cargo outside `cs`.
 - Formal tools: no Lean, lake, Aeneas or Kani runs on ws2, including single harnesses. This item adds no Kani harness and changes no `.lean` file.
 - Work happens on ws2 in worktree `~/lanes/m1i6` off fresh `origin/main` (fetched over https). Never `git stash`. Inspect `git diff --cached --stat -M` before every commit. Push explicit SHAs over https. Heavy suites run on the integrators per the coder and integrator split.
@@ -113,7 +113,7 @@ Further constraints:
 | `spec/schemas/chio-wire/v1/export/evidence-export-manifest.schema.json` (moved in), `spec/schemas/chio-wire/v1/export/bundle-verify-report.schema.json` (new), `spec/schemas/chio-wire/v1/export/verifier-caller-data.schema.json` (new), `spec/schemas/MANIFEST.sha256`, `spec/wire-schemas.lock`, generated code | 6a, 6b, 6c | 3, 4, 7, 8 | live schemas |
 | `spec/errors/registry.yaml` | 6a, 6b, 6c | 4, 7, 8 | `attest:bundle-*` and `attest:export-*` codes |
 | `spec/PROTOCOL.md` ("Export profiles" subsection moved in from the staged section 6 text) | 6c | 10 | contract text; the staged text already carries the `enterprise_provider_identity` role, the `tenant_tags` set and the enabled-state sentence (#1737) |
-| `docs/cli/bundle-verify.md` (new), `docs/cli/evidence.md` (new) | 6a, 6c | 4, 10 | exit table and usage |
+| `docs/guides/cli/bundle-verify.md` (new), `docs/guides/cli/evidence.md` (new) | 6a, 6c | 4, 10 | exit table and usage |
 | `scripts/check-security-clocks.py`, `scripts/check-offline-verifier-deps.py` (new), `scripts/tests/check-offline-verifier-deps.test.py` (new), `.github/workflows/ci.yml` (one `run_gate` line, pushed by the lead from the Mac) | 6a | 3 | clock root and dependency closure gate |
 | `crates/tooling/chio-conformance/verdict_matrix/scenarios/receipt_disclosure/receipt-disclosure-00{7,8,9}*.json`, `-010*.json`, `manifest.toml` | 6c | 9 | export scenarios moved in from staging and passing |
 | `tests/bindings/vectors/export/v1.json` (new) | 6b | 7 | bundle-level vectors with expected column classes and exit codes |
@@ -266,7 +266,7 @@ pub fn verify_bundle(
 
 ### Task 4: Exit classes, error codes and the report (6a)
 
-**Files:** `crates/tooling/chio-bundle-verify/src/{error,report}.rs`, `src/bin/chio-verify.rs`; `spec/errors/registry.yaml`; `spec/schemas/chio-wire/v1/export/bundle-verify-report.schema.json` (new); `docs/cli/bundle-verify.md` (new)
+**Files:** `crates/tooling/chio-bundle-verify/src/{error,report}.rs`, `src/bin/chio-verify.rs`; `spec/errors/registry.yaml`; `spec/schemas/chio-wire/v1/export/bundle-verify-report.schema.json` (new); `docs/guides/cli/bundle-verify.md` (new)
 
 **Inputs (CLI):**
 
@@ -309,7 +309,7 @@ impl VerificationReport {
 }
 ```
 
-Exit table (the same numbers and meanings as `docs/cli/proof-verify.md`):
+Exit table (the same numbers and meanings as `docs/guides/cli/proof-verify.md`):
 
 | Code | Class | Registry codes |
 |---|---|---|
@@ -325,7 +325,7 @@ Exit table (the same numbers and meanings as `docs/cli/proof-verify.md`):
 Precedence: 30 and 50 stop before any column is computed; otherwise the report is complete and the exit is 20 when any integrity finding exists, else 10 when a required column is not `verified`, else 0. Every code above is registered with `domain: attest`, `consumed_by: [chio-bundle-verify, chio-cli]`. 6a registers the codes it emits (envelope, file hash, signature, evidence inconsistency, schema, trust, feature, required column); 6b registers the root, root validity at receipt, root revocation, commitment, disclosure, provider identity and tenant mismatch codes; 6c registers `attest:bundle-tenant-tag-outside-set` with the four `attest:export-*` codes (Task 8 Step 3).
 
 - [ ] **Step 1: Failing tests** in `chio-bundle-verify/tests/exit_classes.rs`: `every_bundle_error_has_its_exit_class` (iterates every `BundleVerifyErrorKind` through the `KINDS` table and asserts that every kind with a registry code maps to its class above and none maps to 1; each part adds the rows for the codes it registers, and 6c adds `attest:bundle-tenant-tag-outside-set` mapped to 20); `integrity_beats_required_column`; `parse_failure_stops_before_columns`; `unpinned_kernel_key_is_verifier_context`.
-- [ ] **Step 2: Implement; write the schema** (`additionalProperties: false` at every level) **and `docs/cli/bundle-verify.md`** with the table above.
+- [ ] **Step 2: Implement; write the schema** (`additionalProperties: false` at every level) **and `docs/guides/cli/bundle-verify.md`** with the table above.
 - [ ] **Step 3: Run** `cs cargo test -p chio-bundle-verify --test exit_classes`, `python3 scripts/check-error-urn-registry.py`, `bash scripts/check-chio-schema-registry.sh`, `python3 scripts/check-wire-schemas.py`. Expected: PASS.
 
 ---
@@ -557,9 +557,9 @@ Verifier side (6c work in `chio-bundle-verify`, in the package layer `verify_pac
 
 ### Task 10: PROTOCOL, CLI docs and claims (6c)
 
-- [ ] **Step 1:** Move the staged "Export profiles" subsection into `spec/PROTOCOL.md` section 6 as staged: it already carries the `enterprise_provider_identity` role, the sentence that the provider's enabled state is not in any bundle, the `tenant_tags` set (#1737; Decision 9) and the `tenant_confirmed` and `principals_confirmed` sentence (Decision 10). Write `docs/cli/evidence.md` (export flags, profiles, refusals) and keep `docs/cli/bundle-verify.md` current.
+- [ ] **Step 1:** Move the staged "Export profiles" subsection into `spec/PROTOCOL.md` section 6 as staged: it already carries the `enterprise_provider_identity` role, the sentence that the provider's enabled state is not in any bundle, the `tenant_tags` set (#1737; Decision 9) and the `tenant_confirmed` and `principals_confirmed` sentence (Decision 10). Write `docs/guides/cli/evidence.md` (export flags, profiles, refusals) and keep `docs/guides/cli/bundle-verify.md` current.
 - [ ] **Step 2:** `docs/reference/CLAIM_REGISTRY.md`: no row is added by this PR. The spec 12 M1 statement enters only with item 7's recorded live run.
-- [ ] **Step 3:** `grep -rn $'\xe2\x80\x94' <changed files>; test $? -eq 1`; `grep -n -i -E '\bM[0-3]\b|wedge|pilot|docs/superpowers' spec/PROTOCOL.md docs/cli/*.md crates/tooling/chio-bundle-verify/README.md; test $? -eq 1`; `bash scripts/check-chio-owned-v1-only.sh`; `cs cargo test -p chio-spec-validate --no-fail-fast`.
+- [ ] **Step 3:** `grep -rn $'\xe2\x80\x94' <changed files>; test $? -eq 1`; `grep -n -i -E '\bM[0-3]\b|wedge|pilot|docs/superpowers' spec/PROTOCOL.md docs/guides/cli/*.md crates/tooling/chio-bundle-verify/README.md; test $? -eq 1`; `bash scripts/check-chio-owned-v1-only.sh`; `cs cargo test -p chio-spec-validate --no-fail-fast`.
 
 ---
 
@@ -624,7 +624,7 @@ Item 6 is L, 12.5-17.5 engineer-days (the range straddles 15, so it takes the la
 
 Decisions 1 to 9 are the lead's, accepted on 2026-10-20 (approval of #1719), with decision 3 amended so that item 4 provides the retention. The signer in decision 7 and decisions 10 and 11 are owner decisions. Each entry states the question and the decision this plan implements.
 
-1. **Identity root ceiling in M1 (Task 6).** Spec 11.4 lists `verified` conditions that include the M2 retained ID-JAG, and spec 9.6 says the column is `asserted` without a retained artifact. With retention cut to M2, no M1 bundle can make the identity root column `verified`, so a trust file that requires it always exits 10. Decision: the column is `asserted` at best in M1; `docs/cli/bundle-verify.md` and the example trust file require `decision`, `delegation_chain` and `content` only; `verified` becomes reachable with M2 retention and pinned `idp_keys`. Rejected alternative: let `required_columns` name a minimum class per column (a change to the M0 `chio.verifier-trust.v1` schema).
+1. **Identity root ceiling in M1 (Task 6).** Spec 11.4 lists `verified` conditions that include the M2 retained ID-JAG, and spec 9.6 says the column is `asserted` without a retained artifact. With retention cut to M2, no M1 bundle can make the identity root column `verified`, so a trust file that requires it always exits 10. Decision: the column is `asserted` at best in M1; `docs/guides/cli/bundle-verify.md` and the example trust file require `decision`, `delegation_chain` and `content` only; `verified` becomes reachable with M2 retention and pinned `idp_keys`. Rejected alternative: let `required_columns` name a minimum class per column (a change to the M0 `chio.verifier-trust.v1` schema).
 2. **Tenant selection input (Task 8).** Spec 10.8 names `chio evidence export --disclosure-profile --tenant`, but `--tenant` already filters on the plaintext receipt `tenant_id`, which a receipt with `authority` omits. Decision: `--tenant-issuer` and `--tenant-value` select a `caller` bundle by the tenant's tag set, computed inside `serve-http`; the existing `--tenant` stays the plaintext filter for receipts without `authority` and is refused together with `caller`.
 3. **Retained root policies, provider identity projections and receipt tenant tags (Task 8, depends on item 4).** A bundle must carry every policy and every projection its roots reference (spec 7.4, 7.12), but `serve-http` loads one policy and reads the live registry, and spec 10.7 lists no table for past policies or projections. Selecting a tenant's receipts also needs a tenant tag beside each receipt row. Decision: item 4 provides historical root policy and provider identity record retention, stored by digest alongside `anchored_roots` and `idp_key_snapshots`, and the receipt append writes the tenant tag, with its `tag_key_id`, from the root row. 6c only reads them and adds no table.
 4. **Revocation coverage offline (Task 6).** A verifier cannot recompute a subject or tenant tag (it has no index key), so it cannot match `anchor_subject` and `tenant_tag` entries to roots on its own. Decision: each exported entry carries the item 5 entry plus an unsigned `covered_capability_ids` list computed at export; the verifier recomputes coverage itself for `capability_id`, `root_policy_rule` and `replay_key` targets and requires the exporter's list to agree, and reports tag-target coverage as provider-asserted. A covering entry counts only when its `revoked_at` is at or before the receipt timestamp.

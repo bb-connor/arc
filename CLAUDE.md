@@ -10,7 +10,7 @@ This file is the entry point for agents working inside this repository.
 
 ## Project rename
 
-The project was formerly known as ARC and is being renamed to Chio. Treat the names as synonyms when reading legacy code, commits, or documentation. New code, crates, and prose should use Chio.
+The project was renamed from ARC to Chio. The old name may still appear in history (commits, older branches, and archived documents); treat the names as synonyms when reading it. New code, crates, and prose use Chio.
 
 ## One-liner build and test
 

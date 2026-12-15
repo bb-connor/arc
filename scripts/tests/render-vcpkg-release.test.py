@@ -13,7 +13,7 @@ spec.loader.exec_module(renderer)
 
 class ReleasePortTests(unittest.TestCase):
     def test_all_real_templates_bind_repository_commit_and_archive(self):
-        templates = list((ROOT / "tools/vcpkg-overlay/ports").glob("*/portfile.cmake"))
+        templates = list((ROOT / "sdks/cpp/vcpkg-overlay/ports").glob("*/portfile.cmake"))
         self.assertEqual({path.parent.name for path in templates},
                          {"chio-cpp", "chio-cpp-kernel", "chio-guard-cpp", "chio-drogon"})
         for path in templates:
@@ -26,7 +26,7 @@ class ReleasePortTests(unittest.TestCase):
                 self.assertNotIn('REF "cpp/v${VERSION}"', rendered)
 
     def test_missing_duplicate_or_changed_template_fields_reject(self):
-        template = (ROOT / "tools/vcpkg-overlay/ports/chio-cpp/portfile.cmake").read_text()
+        template = (ROOT / "sdks/cpp/vcpkg-overlay/ports/chio-cpp/portfile.cmake").read_text()
         for field in ('    REPO backbay-labs/chio\n', '    REF "cpp/v${VERSION}"\n',
                       '    SHA512 0\n', '    HEAD_REF main\n'):
             for replacement in ("", field + field, "    UNREVIEWED value\n"):
@@ -34,7 +34,7 @@ class ReleasePortTests(unittest.TestCase):
                     renderer.render(template.replace(field, replacement), "owner/repo", "a" * 40, "b" * 128)
 
     def test_invalid_or_mutable_identities_reject(self):
-        template = (ROOT / "tools/vcpkg-overlay/ports/chio-cpp/portfile.cmake").read_text()
+        template = (ROOT / "sdks/cpp/vcpkg-overlay/ports/chio-cpp/portfile.cmake").read_text()
         for repository, commit, digest in (
             ("owner/repo", "cpp/v1.0.0", "b" * 128),
             ("owner/repo", "main", "b" * 128),

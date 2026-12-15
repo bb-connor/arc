@@ -15,7 +15,7 @@
 //!    entry).
 //! 3. The current branch is not `main` and not `release/*`.
 //! 4. The working tree is clean except for paths under
-//!    `tests/replay/goldens/` and the file `docs/replay-compat.md`.
+//!    `tests/replay/goldens/` and the file `docs/operations/testing/replay-compat.md`.
 //! 5. `stderr` is a TTY (human-attended terminal).
 //! 6. The `CI` env var is unset or set to `false` / `0` / empty
 //!    string (CI cannot bless). Any other non-empty value (including
@@ -50,7 +50,7 @@ pub const AUDIT_LOG_RELATIVE_PATH: &str = "tests/replay/.bless-audit.log";
 /// Placeholder written into the `<sha>` audit-log column at bless time.
 ///
 /// At bless time the goldens, audit-log line, and (optionally)
-/// `docs/replay-compat.md` have been staged but not committed, so
+/// `docs/operations/testing/replay-compat.md` have been staged but not committed, so
 /// `git rev-parse HEAD` does NOT yet reflect the SHA the audit-log
 /// entry will be embedded in. The bless flow writes this placeholder
 /// instead and the operator runs `scripts/seal-bless-audit.sh` (or
@@ -69,9 +69,9 @@ pub const GOLDENS_DIR_PREFIX: &str = "tests/replay/goldens/";
 
 /// Working-tree path that is allowed to be dirty during bless.
 ///
-/// `docs/replay-compat.md` records each bless alongside the goldens it
+/// `docs/operations/testing/replay-compat.md` records each bless alongside the goldens it
 /// rewrites.
-pub const REPLAY_COMPAT_DOC_PATH: &str = "docs/replay-compat.md";
+pub const REPLAY_COMPAT_DOC_PATH: &str = "docs/operations/testing/replay-compat.md";
 
 /// Errors emitted by the CHIO_BLESS gate.
 ///
@@ -873,7 +873,7 @@ mod tests {
         let git = StubGit::happy().with_dirty(&[
             "tests/replay/goldens/allow_simple/00/receipts.ndjson",
             "tests/replay/.bless-audit.log",
-            "docs/replay-compat.md",
+            "docs/operations/testing/replay-compat.md",
         ]);
         let result = evaluate_gate(&env, &git, true, fixture(), fixed_now());
         assert!(result.is_ok(), "got {result:?}");
@@ -882,7 +882,7 @@ mod tests {
     #[test]
     fn clause_4_replay_compat_doc_allowed() {
         let env = StubEnv::happy();
-        let git = StubGit::happy().with_dirty(&["docs/replay-compat.md"]);
+        let git = StubGit::happy().with_dirty(&["docs/operations/testing/replay-compat.md"]);
         let result = evaluate_gate(&env, &git, true, fixture(), fixed_now());
         assert!(result.is_ok(), "got {result:?}");
     }

@@ -114,7 +114,7 @@ A run qualifies only if all of the following hold.
 **Distribution today.** No outside team can install a current Chio.
 
 - **Public installer:** resolves to v0.1.0, built 2026-04-22 from source more than 4,000 commits behind main. GitHub still marks v0.1.0 as Latest.
-- **Docs contradict that release:** `CHANGELOG.md` and `docs/install/README.md` say nothing has been released.
+- **Docs contradict that release:** `CHANGELOG.md` and `docs/start-here/install/README.md` say nothing has been released.
 - **crates.io:** carries `chio-*` 0.1.2 from 2026-08-01, built from the public mirror rather than main.
 - **npm and PyPI:** `@chio-protocol/*` 0.1.0 (including `sdk`, `node-http`, `express`, `fastify`) and PyPI `chio-sdk` 0.1.0 were published on 2026-04-22. The PyPI name `chio` belongs to an unrelated project.
 - **Stray tags:** `v3.20.0-trj4`, `v3.18.1-trj3.1` and `v0.0.0-m03-probe` sit beside `v0.1.0` on the development repo.
@@ -680,7 +680,7 @@ None of these depended on #1160, which is now on main. Status is as of main `b6a
 | U7 | **Recruiting:** a named owner, trial terms and legal groundwork. |
 | U8 | **IETF -00:** decide whether to submit by the cutoff (section 10). If it is submitted, fix or flag the single-key multi-hop rule first: step 7 of the draft's Delegated Issuance section (the delegation policy's signer must be a key the issuing authority itself trusts), read with the one-link limit in its Chain Binding section. |
 | U9 | **CT-CROSS:** decided on 2026-10-09 (D4). Draft the contract early, because the free iroh relays end (section 10). |
-| U10 | **Notices done.** Deprecation notices are in `docs/install/README.md`, `CHANGELOG.md` and the `chio-sdk-python` README. The live website installer, the GitHub `v0.1.0` release and the npm, PyPI and crates.io packages are outside this repository and are replaced at G1 (REL-1). |
+| U10 | **Notices done.** Deprecation notices are in `docs/start-here/install/README.md`, `CHANGELOG.md` and the `chio-sdk-python` README. The live website installer, the GitHub `v0.1.0` release and the npm, PyPI and crates.io packages are outside this repository and are replaced at G1 (REL-1). |
 
 ## 7. PR dispositions
 
@@ -804,10 +804,10 @@ Platform and vendor audiences, channels and messaging are in the private GTM pla
   - lines 44 and 251: the installer links, which #1160 already removes;
   - the from-source `git clone` of `backbay-labs/chio` (line 254; line 260 after #1160), which clones the distribution mirror while it is stale (REL-1 syncs it);
   - line 242 (line 251 after #1160): the "Settlement and anchoring" row's on-chain settlement and cross-chain anchoring claim, "backed by the Chio settlement contracts", which the payments rule below forbids.
-- **`docs/reference/COMPETITIVE_LANDSCAPE.md`:** "only protocol".
+- **`docs/internal/strategy/COMPETITIVE_LANDSCAPE.md`:** "only protocol".
 - **`AGENTS.md`:** lines 5 and 11.
 - **`docs/start-here/VISION.md`:** needs a historical banner.
-- **`CHANGELOG.md` and `docs/install/README.md`:** they contradict the v0.1.0 release.
+- **`CHANGELOG.md` and `docs/start-here/install/README.md`:** they contradict the v0.1.0 release.
 - **The `spec/PROTOCOL.md` header.**
 - **The ADR indexes:** `docs/README.md` stops at ADR-0020 and `docs/adr/README.md` at ADR-0021, while ADR-0022 exists.
 

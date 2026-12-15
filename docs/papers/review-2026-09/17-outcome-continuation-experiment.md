@@ -124,9 +124,9 @@ through kernel capability admission and that its publication result is signed.
 
 ## Retained validation
 
-[Manifest and source hashes](evidence/17-outcome-continuation/manifest.json),
-[process fault evidence](evidence/17-outcome-continuation/fault-evidence.txt), and
-[the exported artifact workflow](evidence/17-outcome-continuation/artifact-workflow/summary.json)
+Manifest and source hashes,
+process fault evidence, and
+the exported artifact workflow
 are retained with the test logs. The export includes the approved policy,
 contract, rule, outcome, result, signed receipts and a receiver-slot snapshot.
 The offline checker needs no running kernel or original database to check it.

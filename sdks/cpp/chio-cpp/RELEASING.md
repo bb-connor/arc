@@ -22,10 +22,10 @@ async runtime state as public API.
 Run the gate for an SDK from the repository root:
 
 ```bash
-./scripts/check-chio-cpp-release.sh
-./scripts/check-chio-cpp-kernel-release.sh
-./scripts/check-chio-guard-cpp-release.sh
-./scripts/check-chio-drogon-release.sh
+./scripts/check-sdk-release.sh cpp
+./scripts/check-sdk-release.sh cpp-kernel
+./scripts/check-sdk-release.sh guard-cpp
+./scripts/check-sdk-release.sh drogon
 ```
 
 All four are thin wrappers around `scripts/check-sdk-release.sh`. Each gate
@@ -88,7 +88,7 @@ conan upload chio-drogon/0.1.0 -r=chio-private --confirm
 The four SDKs are exposed to vcpkg consumers through a separate private git
 repo, `backbay-labs/chio-vcpkg-registry`, which holds one `ports/<sdk>/` tree
 per SDK and a `versions/` index. Port file sources live in this repo under
-`tools/vcpkg-overlay/`; the release CI mirrors them to the registry repo on
+`sdks/cpp/vcpkg-overlay/`; the release CI mirrors them to the registry repo on
 tag push.
 
 Consumers point vcpkg at both upstream and the chio overlay through a

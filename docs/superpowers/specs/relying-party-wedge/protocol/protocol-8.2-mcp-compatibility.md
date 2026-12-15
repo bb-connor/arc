@@ -12,7 +12,7 @@ Text to replace (in the "remote HTTP auth discovery" bullet):
 Replacement text follows this comment; drop this comment.
 -->
 
-  [ADR-0039](../docs/adr/ADR-0039-customer-hosted-root-exchange.md) accepts
+  [ADR-0039](../../../../adr/ADR-0039-customer-hosted-root-exchange.md) accepts
   the customer-hosted root exchange on the local authorization server inside
   `serve-http` (section 5.6); other hosted OAuth authorization-server product
   work stays blocked until a further accepted ADR defines its scope.

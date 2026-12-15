@@ -73,7 +73,7 @@ the local executable and does not prove its runtime environment or execution.
 
 ## What the run observed
 
-[The comparison](evidence/24-portable-artifact-checking/artifact-audit-comparison.json)
+The comparison
 has ten scenarios per gate. The outcome observations match in every pair.
 
 | Packet | Artifact result | Publication history |
@@ -163,7 +163,7 @@ All seven integration tests passed in 87.73 seconds, including an additional
 standalone consumer invocation and all previous recovery/append comparisons.
 All-target Clippy, formatting and diff checks pass. The paper builds at
 12 pages and 4,950 body words. Source boundaries and retained evidence hashes are in the
-[manifest](evidence/24-portable-artifact-checking/manifest.json).
+manifest.
 
 No production runtime, Python repair source, dependency manifest or lockfile
 changed. The new experiment, tests and paper remain local and uncommitted on

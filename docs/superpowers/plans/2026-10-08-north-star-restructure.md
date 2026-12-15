@@ -71,7 +71,7 @@ These are the most likely ways the restructure goes wrong for a reader. Each get
 | `docs/superpowers/specs/2026-10-07-{omarchy,macos}-integration/ANNEX.md`, `README.md` | Reorganize by M1/M2/M3. |
 | `docs/superpowers/plans/2026-10-07-{omarchy,macos}-integration/IMPLEMENTATION.md`, `docs/superpowers/plans/2026-10-07-desktop-integration.md` | Reorganize by M1/M2/M3. |
 | `README.md`, `docs/assets/subhead.svg`, `docs/assets/subhead-mobile.svg` | Positioning copy. |
-| `docs/reference/COMPETITIVE_LANDSCAPE.md`, `docs/start-here/FLAGSHIP_WALL_STOPS_MONEY.md` | Remove "only protocol" claims. |
+| `docs/internal/strategy/COMPETITIVE_LANDSCAPE.md`, `docs/start-here/FLAGSHIP_WALL_STOPS_MONEY.md` | Remove "only protocol" claims. |
 
 ---
 
@@ -109,13 +109,13 @@ PROGRAM_FILES = sorted(
     + [p for p in MACOS.rglob("*.md")]
     + [PLANS / "2026-10-07-desktop-integration.md"]
     + sorted(PLANS.glob("2026-10-07-*-integration/*.md"))
-    + [ROOT / "docs/architecture/PROGRAM-MAP.md"]
+    + [ROOT / "docs/internal/architecture/PROGRAM-MAP.md"]
     + sorted((ROOT / "docs/adr").glob("ADR-0038-*.md"))
 )
 PUBLIC_COPY = [
     ROOT / "README.md",
     ROOT / "AGENTS.md",
-    ROOT / "docs/reference/COMPETITIVE_LANDSCAPE.md",
+    ROOT / "docs/internal/strategy/COMPETITIVE_LANDSCAPE.md",
     ROOT / "docs/start-here/FLAGSHIP_WALL_STOPS_MONEY.md",
     *sorted((ROOT / "docs/assets").glob("*.svg")),
 ]
@@ -661,7 +661,7 @@ git push origin HEAD:docs/omarchy-integration-specs-20261007
 
 **Files:**
 - Modify: `README.md`, `docs/assets/subhead.svg`, `docs/assets/subhead-mobile.svg`
-- Modify: `docs/reference/COMPETITIVE_LANDSCAPE.md`, `docs/start-here/FLAGSHIP_WALL_STOPS_MONEY.md`
+- Modify: `docs/internal/strategy/COMPETITIVE_LANDSCAPE.md`, `docs/start-here/FLAGSHIP_WALL_STOPS_MONEY.md`
 - Modify:
   - `docs/superpowers/specs/2026-10-07-desktop-integration/HOST-CONTRACT.md`
   - `docs/superpowers/specs/2026-10-07-desktop-integration/research/product-grounding.md`
@@ -708,7 +708,7 @@ Expected: exit 0.
 - [ ] **Step 7: Commit and push**
 
 ```bash
-git add README.md docs/assets/subhead.svg docs/assets/subhead-mobile.svg docs/reference/COMPETITIVE_LANDSCAPE.md docs/start-here/FLAGSHIP_WALL_STOPS_MONEY.md docs/superpowers/specs
+git add README.md docs/assets/subhead.svg docs/assets/subhead-mobile.svg docs/internal/strategy/COMPETITIVE_LANDSCAPE.md docs/start-here/FLAGSHIP_WALL_STOPS_MONEY.md docs/superpowers/specs
 git commit -m "docs: align positioning with the north star and retire stop-listed phrases" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 git push origin HEAD:docs/omarchy-integration-specs-20261007
 ```
