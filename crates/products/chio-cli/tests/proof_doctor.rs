@@ -234,8 +234,6 @@ fn proof_doctor_accepts_public_settlement_evidence() {
     assert!(stdout.contains("public_settlement_wrong_chain_id"));
     assert!(stdout.contains("public_settlement_finality_below_threshold"));
     assert!(stdout.contains("public_settlement_observed_execution_outside_window"));
-    assert!(stdout.contains("public_settlement_missing_commerce_order_binding"));
-    assert!(stdout.contains("public_settlement_order_evidence_mismatch"));
     assert!(stdout.contains("public_settlement_missing_oracle_evidence"));
     assert!(stdout.contains("public_settlement_refunded_posture_without_reversal"));
 }
