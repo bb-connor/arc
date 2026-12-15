@@ -42,7 +42,7 @@
           "$ref": "#/$defs/sha256"
         },
         "governance_authority": {
-          "$ref": "#/$defs/ed25519PublicKey"
+          "$ref": "#/$defs/keyId"
         },
         "operator": {
           "$ref": "#/$defs/nonBlankString"
@@ -232,7 +232,7 @@
       "type": "string",
       "pattern": "^[0-9a-f]{64}$"
     },
-    "ed25519PublicKey": {
+    "keyId": {
       "type": "string",
       "pattern": "^[0-9a-f]{64}$"
     },
@@ -253,7 +253,7 @@
           "$ref": "#/$defs/nonBlankString"
         },
         "key": {
-          "$ref": "#/$defs/ed25519PublicKey"
+          "$ref": "#/$defs/keyId"
         },
         "key_epoch": {
           "$ref": "#/$defs/positiveIJsonU64"

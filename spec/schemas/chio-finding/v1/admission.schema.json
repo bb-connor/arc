@@ -54,7 +54,7 @@
           "$ref": "#/$defs/sha256"
         },
         "venue": {
-          "$ref": "#/$defs/ed25519PublicKey"
+          "$ref": "#/$defs/keyId"
         },
         "venue_id": {
           "$ref": "#/$defs/nonBlankString"
@@ -223,7 +223,7 @@
           "$ref": "#/$defs/nonBlankString"
         },
         "key": {
-          "$ref": "#/$defs/ed25519PublicKey"
+          "$ref": "#/$defs/keyId"
         },
         "key_epoch": {
           "$ref": "#/$defs/iJsonU64NonZero"
@@ -242,7 +242,7 @@
         }
       }
     },
-    "ed25519PublicKey": {
+    "keyId": {
       "type": "string",
       "pattern": "^[0-9a-f]{64}$"
     },

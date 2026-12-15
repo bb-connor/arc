@@ -131,7 +131,7 @@
               ],
               "properties": {
                 "challenger": {
-                  "$ref": "#/$defs/ed25519PublicKey"
+                  "$ref": "#/$defs/keyId"
                 },
                 "dispute_fee_terminal": {
                   "$ref": "#/$defs/disputeFeeTerminal"
@@ -219,7 +219,7 @@
           ]
         },
         "payer": {
-          "$ref": "#/$defs/ed25519PublicKey"
+          "$ref": "#/$defs/keyId"
         },
         "amount": {
           "$ref": "#/$defs/monetaryAmount"
@@ -262,7 +262,7 @@
         }
       }
     },
-    "ed25519PublicKey": {
+    "keyId": {
       "type": "string",
       "pattern": "^[0-9a-f]{64}$"
     },

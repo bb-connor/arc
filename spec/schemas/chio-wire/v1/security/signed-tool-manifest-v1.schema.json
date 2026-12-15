@@ -5,10 +5,9 @@
   "description": "Exact SignedManifest envelope admitted by chio-cage before any manifest permission is read.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["manifest", "signature", "signer_key"],
+  "required": ["manifest", "signature"],
   "properties": {
     "manifest": { "$ref": "tool-manifest-v1.schema.json" },
-    "signature": { "type": "string", "minLength": 6175, "maxLength": 6175, "pattern": "^sig1\\.[A-Za-z0-9_-]*[AQgw]$" },
-    "signer_key": { "type": "string", "minLength": 3460, "maxLength": 3460, "pattern": "^pk1\\.[A-Za-z0-9_-]*$" }
+    "signature": { "type": "string", "minLength": 6175, "maxLength": 6175, "pattern": "^sig1\\.[A-Za-z0-9_-]*[AQgw]$" }
   }
 }
