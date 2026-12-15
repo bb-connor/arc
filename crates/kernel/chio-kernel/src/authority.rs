@@ -784,8 +784,9 @@ pub(crate) mod tests {
         )
     }
 
-    // Exercise response admission independently of local issuance, which
-    // already refuses empty and reversed validity intervals before signing.
+    // Local issuance refuses empty and reversed validity intervals before
+    // signing. Re-sign one directly: the signature is genuine, so only the
+    // signed-window check refuses it.
     fn resign_with_invalid_expiry(
         token: &mut CapabilityToken,
         expires_at: u64,
@@ -800,7 +801,10 @@ pub(crate) mod tests {
         )?
         .0
         .signature;
-        assert!(token.verify_signature(&issuer.public_key())?);
+        assert!(matches!(
+            token.verify_signature(&issuer.public_key()),
+            Err(chio_core::error::Error::AttenuationViolation { .. })
+        ));
         Ok(())
     }
 
@@ -953,8 +957,7 @@ pub(crate) mod tests {
         let issuer = Keypair::generate();
         let subject = Keypair::generate().public_key();
         let scope = tool_scope();
-        let mut capability = signed_response(&issuer, &subject, scope.clone(), 131, 132, None)?;
-        resign_with_invalid_expiry(&mut capability, 131, &issuer)?;
+        let capability = signed_response(&issuer, &subject, scope.clone(), 131, 132, None)?;
 
         let error = validate_issued_capability_response_at(
             &capability,
@@ -1098,7 +1101,6 @@ pub(crate) mod tests {
                 &widened,
                 "issued capability lifetime 61 exceeds requested TTL 60",
             ),
-            (&reversed, "issued capability lifetime is reversed"),
         ] {
             assert!(matches!(
                 validate_issued_capability_response_at(
@@ -1113,6 +1115,19 @@ pub(crate) mod tests {
                 Err(KernelError::CapabilityIssuanceFailed(message)) if message == reason
             ));
         }
+        // A reversed signed window is refused before any issuance check.
+        assert!(matches!(
+            validate_issued_capability_response_at(
+                &reversed,
+                &subject,
+                &scope,
+                60,
+                &issuer.public_key(),
+                99,
+                30,
+            ),
+            Err(KernelError::InvalidSignature)
+        ));
         Ok(())
     }
 

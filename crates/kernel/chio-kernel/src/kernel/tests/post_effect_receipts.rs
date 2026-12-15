@@ -25,7 +25,7 @@ fn fixture() -> (ChioKernel, ToolCallRequest, Arc<AtomicU64>) {
         Arc::clone(&invocations),
     )));
     let agent = make_keypair();
-    let capability = make_capability(
+    let capability = make_pinned_capability(
         &kernel,
         &agent,
         make_scope(vec![make_grant("receipt-test", "read_file")]),
@@ -40,28 +40,40 @@ fn fixture() -> (ChioKernel, ToolCallRequest, Arc<AtomicU64>) {
     (kernel, request, invocations)
 }
 
+/// Post-effect faults buffer their unsigned terminal for supervised signing.
+/// Wait for the recovery worker to publish `len` receipts.
+pub(super) fn await_receipt_log_len(kernel: &ChioKernel, len: usize) {
+    for _ in 0..200 {
+        if kernel.receipt_log().len() >= len {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(
+        kernel.receipt_log().len(),
+        len,
+        "buffered terminal receipts"
+    );
+}
+
 fn assert_failed_finalization_is_receipted(envelope: serde_json::Value) {
     let (mut kernel, request, invocations) = fixture();
     kernel.add_post_invocation_hook(Box::new(InvalidOutputHook(envelope)));
     let result = kernel.evaluate_tool_call_blocking(&request);
     assert_eq!(invocations.load(Ordering::SeqCst), 1, "tool must execute");
-    let receipts = kernel.receipt_log();
-    assert_eq!(
-        receipts.len(),
-        1,
-        "an executed call must retain exactly one terminal receipt: {result:?}"
+    assert!(
+        result.is_err(),
+        "failed finalization cannot deliver: {result:?}"
     );
+    await_receipt_log_len(&kernel, 1);
+    let receipts = kernel.receipt_log();
     let receipt = receipts.get(0).expect("terminal receipt");
     assert!(
         !receipt.is_allowed(),
         "failed finalization cannot allow delivery"
     );
-    let response = result.expect("a healthy store must return the signed fault response");
-    assert_eq!(response.verdict, Verdict::Deny);
-    assert_eq!(response.output, None);
-    assert_eq!(response.receipt.id, receipt.id);
     assert_eq!(
-        response.receipt.metadata.as_ref().and_then(|value| {
+        receipt.metadata.as_ref().and_then(|value| {
             value
                 .pointer("/chio_runtime/identity_disposition")
                 .and_then(serde_json::Value::as_str)
@@ -107,7 +119,7 @@ fn successful_call_has_one_allow_receipt() {
 fn equal_request_ids_in_distinct_tenants_keep_separate_terminal_bindings() {
     let (kernel, request, invocations) = fixture();
     let agent = make_keypair();
-    let capability = make_capability(
+    let capability = make_pinned_capability(
         &kernel,
         &agent,
         make_scope(vec![make_grant("receipt-test", "read_file")]),
@@ -153,7 +165,10 @@ fn equal_request_ids_in_distinct_tenants_keep_separate_terminal_bindings() {
         .unwrap();
         assert_eq!(response.verdict, Verdict::Allow);
         assert_eq!(response.receipt.tenant_id.as_deref(), Some(tenant));
-        assert!(response.receipt.verify_signature(&kernel_receipt_key(&kernel)).unwrap());
+        assert!(response
+            .receipt
+            .verify_signature(&kernel_receipt_key(&kernel))
+            .unwrap());
         receipts.push(response.receipt);
     }
     assert_eq!(invocations.load(Ordering::SeqCst), 2);
@@ -374,7 +389,7 @@ fn preparing_a_terminal_response_does_not_append_it() -> Result<(), Box<dyn std:
         .slot_keys()
         .find(|(role, _)| *role == AuthorityRole::Receipt)
         .ok_or("missing Receipt slot")?;
-    let cap = make_capability(&kernel, &agent_kp, scope, 300);
+    let cap = make_pinned_capability(&kernel, &agent_kp, scope, 300);
     let request = make_request("post-effect-receipt", &cap, "read_file", "receipt-test");
     let now = kernel.read_authority_time()?.as_secs();
     let verified =
