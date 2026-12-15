@@ -494,20 +494,65 @@ fn wire_vector_text() -> String {
     rendered
 }
 
+/// ML-DSA-87 signing is hedged, so the committed proof keeps its own
+/// signature. Everything except the signature and its digest equals the
+/// generator output, the signature verifies under the fixture agent key, and
+/// the digest is recomputed from the committed proof.
+fn committed_wire_vector_is_current(committed: &str) -> Result<(), String> {
+    fn unsigned(vector: &serde_json::Value) -> Result<serde_json::Value, String> {
+        let mut vector = vector.clone();
+        vector
+            .get_mut("proof")
+            .and_then(serde_json::Value::as_object_mut)
+            .ok_or("vector has no proof object")?
+            .remove("signature");
+        vector
+            .as_object_mut()
+            .ok_or("vector is not an object")?
+            .remove("proof_sha256");
+        Ok(vector)
+    }
+    let parsed: serde_json::Value =
+        serde_json::from_str(committed).map_err(|error| error.to_string())?;
+    let generated: serde_json::Value =
+        serde_json::from_str(&wire_vector_text()).map_err(|error| error.to_string())?;
+    if unsigned(&parsed)? != unsigned(&generated)? {
+        return Err("vector body differs from the generator output".into());
+    }
+    let proof: DpopProof =
+        serde_json::from_value(parsed["proof"].clone()).map_err(|error| error.to_string())?;
+    let agent =
+        Keypair::from_seed_hex(FIXTURE_AGENT_SEED_HEX).map_err(|error| error.to_string())?;
+    chio_core::crypto::verify_wrapped(
+        &agent.public_key(),
+        DPOP_SCHEMA,
+        &proof.body,
+        &proof.signature,
+    )
+    .map_err(|error| error.to_string())?;
+    let digest = sha256_hex(&canonical_json_bytes(&proof).map_err(|error| error.to_string())?);
+    if parsed["proof_sha256"].as_str() != Some(digest.as_str()) {
+        return Err("proof_sha256 does not match the committed proof".into());
+    }
+    Ok(())
+}
+
 #[test]
 fn wire_vector_is_current() {
     let path = wire_vector_path();
     let committed = std::fs::read_to_string(&path).unwrap();
-    assert_eq!(
-        committed,
-        wire_vector_text(),
-        "fixture {} is out of date",
-        path.display()
-    );
+    if let Err(reason) = committed_wire_vector_is_current(&committed) {
+        panic!("fixture {} is out of date: {reason}", path.display());
+    }
 }
 
 #[test]
 #[ignore = "regenerator: rewrite tests/bindings/fixtures/dpop-authority-v1.json from the proof builder; run with --ignored"]
 fn regenerate_wire_vector() {
-    std::fs::write(wire_vector_path(), wire_vector_text()).unwrap();
+    let path = wire_vector_path();
+    let committed = std::fs::read_to_string(&path).unwrap_or_default();
+    // A current vector keeps its hedged signature.
+    if committed_wire_vector_is_current(&committed).is_err() {
+        std::fs::write(path, wire_vector_text()).unwrap();
+    }
 }
