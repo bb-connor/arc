@@ -125,7 +125,7 @@ Clippy runs deny warnings. Formatting and whitespace checks pass. The paper
 build remains at 12 pages and 4,999 body words.
 
 The test logs, process transcripts and source hashes are retained in
-[the evidence manifest](evidence/30-recoverable-checked-output-rejections/manifest.json).
+the evidence manifest.
 The SQLite recovery fixtures now create their temporary directories with
 explicit private permissions, so their ownership checks do not depend on the
 launcher's umask. Production directory permission checks were not relaxed.

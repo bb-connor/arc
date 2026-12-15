@@ -19,7 +19,7 @@ body:
         input via `cargo fuzz tmin` and computed its `sha256`; the fingerprint
         is used by the dedupe pass before opening this issue.
 
-        Triage SLOs and the runbook live in `docs/fuzzing/triage.md`. Update
+        Triage SLOs and the runbook live in `docs/operations/testing/triage.md`. Update
         the dropdowns and notes below as the investigation progresses, and do
         not delete the auto-filled fields - the workflow re-reads them on
         subsequent runs to keep the dedupe table consistent.

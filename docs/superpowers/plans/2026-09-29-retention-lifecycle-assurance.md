@@ -5,7 +5,7 @@ retention ownership capture, lifecycle traces at real durable boundaries, and
 resolution of the larger revocation temporal-model timeout.
 
 Spec: docs/superpowers/plans/2026-09-25-security-assurance-closeout.md Packet 4;
-formal/response-lifecycle.md; docs/reviews/2026-09-28-remaining-security-work.md item 6.
+formal/response-lifecycle.md; docs/history/reviews/2026-09-28-remaining-security-work.md item 6.
 
 Global constraints: existing isolated worktree; inline implementation with one
 fresh final review; bounded changed-owner checks; preserve output/; local commits
@@ -65,7 +65,7 @@ Interfaces: original Revoke/Propagate/Attenuate/Evaluate actions and fairness.
 
 ## Execution review (October 1, 2026)
 
-Reviewed at `a2630c20a1` in the [store and retention review](../../reviews/2026-10-01-execution-review-store-retention.md), [campaign audit](../../reviews/2026-10-01-execution-review-campaign-audit.md). The cross-cutting verdict is in the [pass 9 execution review](../../reviews/2026-10-01-execution-review.md).
+Reviewed at `a2630c20a1` in the [store and retention review](../../history/reviews/2026-10-01-execution-review-store-retention.md), [campaign audit](../../history/reviews/2026-10-01-execution-review-campaign-audit.md). The cross-cutting verdict is in the [pass 9 execution review](../../history/reviews/2026-10-01-execution-review.md).
 
 **Verdict:** Conformant and honestly scoped. The formal check matches the TLA+ source, and CI regenerates the trace rather than trusting a committed copy. The Apalache workflows run on schedule and dispatch only, so they execute `main`, not this branch.
 

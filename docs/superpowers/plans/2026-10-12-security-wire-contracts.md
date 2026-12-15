@@ -14,7 +14,7 @@ the current schema inventory. Preserve unrelated source and generated changes.
 
 **Tech stack:** Rust, JSON Schema, Go, Python/Pydantic and TypeScript.
 
-**Spec:** F070/F071 in `docs/reviews/2026-10-06-pr1160/findings.md`, the original
+**Spec:** F070/F071 in `docs/history/reviews/2026-10-06-pr1160/findings.md`, the original
 protocol proposals `52bb942a1` and `74cf92be9`, and the existing native
 `CapabilitySecurityBinding` and `GovernedResponsePlanIntentBody` validators.
 

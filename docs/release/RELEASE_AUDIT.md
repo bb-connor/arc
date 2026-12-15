@@ -49,12 +49,12 @@ Use the release documents this way:
 - [GA_CHECKLIST.md](GA_CHECKLIST.md) is the operator-facing pre-publication
   checklist
 - [PARTNER_PROOF.md](PARTNER_PROOF.md) and
-  [CHIO_WEB3_PARTNER_PROOF.md](CHIO_WEB3_PARTNER_PROOF.md) are reviewer-facing
+  [CHIO_WEB3_PARTNER_PROOF.md](../history/release/CHIO_WEB3_PARTNER_PROOF.md) are reviewer-facing
   packages, not the release decision record
 
 The web3-runtime ladder now also has focused audit and reviewer material in
-[CHIO_WEB3_READINESS_AUDIT.md](CHIO_WEB3_READINESS_AUDIT.md) and
-[CHIO_WEB3_PARTNER_PROOF.md](CHIO_WEB3_PARTNER_PROOF.md).
+[CHIO_WEB3_READINESS_AUDIT.md](../history/release/CHIO_WEB3_READINESS_AUDIT.md) and
+[CHIO_WEB3_PARTNER_PROOF.md](../history/release/CHIO_WEB3_PARTNER_PROOF.md).
 
 Web3 contract external assurance: the prior web3 contract security review and
 local devnet qualification are historical evidence only. Non-testnet web3
@@ -278,8 +278,8 @@ Primary release docs:
 - [OBSERVABILITY.md](OBSERVABILITY.md)
 - [GA_CHECKLIST.md](GA_CHECKLIST.md)
 - [PARTNER_PROOF.md](PARTNER_PROOF.md)
-- [CHIO_WEB3_READINESS_AUDIT.md](CHIO_WEB3_READINESS_AUDIT.md)
-- [CHIO_WEB3_PARTNER_PROOF.md](CHIO_WEB3_PARTNER_PROOF.md)
+- [CHIO_WEB3_READINESS_AUDIT.md](../history/release/CHIO_WEB3_READINESS_AUDIT.md)
+- [CHIO_WEB3_PARTNER_PROOF.md](../history/release/CHIO_WEB3_PARTNER_PROOF.md)
 - [ECONOMIC_INTEROP_GUIDE.md](../reference/ECONOMIC_INTEROP_GUIDE.md)
 - [CREDENTIAL_INTEROP_GUIDE.md](../reference/CREDENTIAL_INTEROP_GUIDE.md)
 - [WORKLOAD_IDENTITY_RUNBOOK.md](../reference/WORKLOAD_IDENTITY_RUNBOOK.md)

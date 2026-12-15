@@ -16,7 +16,7 @@ The next release is a signed `0.2.0-alpha.N` preview built from `main`. No
 preview has been tagged yet. Previews carry no format compatibility with each
 other or with `v0.1.0`; see [Format Stability](docs/release/FORMAT_STABILITY.md).
 Until the first preview is published, build from source
-([install guide](docs/install/README.md)). The entries below summarize what is
+([install guide](docs/start-here/install/README.md)). The entries below summarize what is
 on `main` for that preview.
 
 ### Added

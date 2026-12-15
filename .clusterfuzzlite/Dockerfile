@@ -1,6 +1,6 @@
 # ClusterFuzzLite builder image for Chio.
 #
-# Companion docs in docs/fuzzing/continuous.md (ClusterFuzzLite bridge section).
+# Companion docs in docs/operations/testing/continuous.md (ClusterFuzzLite bridge section).
 #
 # Mirrors the OSS-Fuzz scaffold under fuzz/oss-fuzz/
 # so the in-tree builder image and the CFLite builder image stay

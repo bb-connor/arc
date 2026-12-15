@@ -406,7 +406,7 @@ mutation calibration removes, weakens and reorders those phases.
 
 ## Compliance and product-truth review (October 1, 2026)
 
-The [compliance and product-truth review](../reviews/2026-10-01-compliance-product-truth-review.md) re-verified at `122414b48e` the product defects behind the repository's compliance, security and supply-chain claims: 69 findings, 3 High. Current status for `chio mcp wrap` consumers:
+The [compliance and product-truth review](../history/reviews/2026-10-01-compliance-product-truth-review.md) re-verified at `122414b48e` the product defects behind the repository's compliance, security and supply-chain claims: 69 findings, 3 High. Current status for `chio mcp wrap` consumers:
 
 - **EV3, Medium.** `mcp wrap` persists no per-call decision receipts.
 - **EV14, Low, interface containment.** Wrap rejects explicit global `--receipt-db`

@@ -29,7 +29,7 @@ Use the release documents this way:
 - [GA_CHECKLIST.md](GA_CHECKLIST.md) is the operator-facing publication
   checklist
 - [PARTNER_PROOF.md](PARTNER_PROOF.md) and
-  [CHIO_WEB3_PARTNER_PROOF.md](CHIO_WEB3_PARTNER_PROOF.md) are reviewer-facing
+  [CHIO_WEB3_PARTNER_PROOF.md](../history/release/CHIO_WEB3_PARTNER_PROOF.md) are reviewer-facing
   evidence packages
 
 ## Launch Decision Contract

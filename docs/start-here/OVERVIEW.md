@@ -4,8 +4,8 @@ The long-form tour of Chio, a post-quantum kernel for agentic computing: what it
 run it, how the kernel is built, the integrations, the security model and the formal proofs. The
 [README](../../README.md) is the short version.
 
-[Build the CLI from source](../install/README.md), or try the
-[Linux process preview](../install/PROCESS_PREVIEW.md) with Python and Node workers.
+[Build the CLI from source](install/README.md), or try the
+[Linux process preview](install/PROCESS_PREVIEW.md) with Python and Node workers.
 
 ## What is Chio
 
@@ -233,8 +233,8 @@ export PATH="$PWD/target/release:$PATH"
 chio --version
 ```
 
-See the [install guide](../install/README.md) for prerequisites and the
-[process preview](../install/PROCESS_PREVIEW.md) for the newer worker stack.
+See the [install guide](install/README.md) for prerequisites and the
+[process preview](install/PROCESS_PREVIEW.md) for the newer worker stack.
 
 ### 2. Put Claude or Hermes under policy
 
@@ -290,7 +290,7 @@ claude plugin marketplace add backbay-labs/chio-claude-code-plugin
 claude plugin install chio@chio
 ```
 
-**Hermes** ([chio-hermes](../integrations/HERMES.md)) is not yet published to PyPI;
+**Hermes** ([chio-hermes](../guides/integrations/HERMES.md)) is not yet published to PyPI;
 until it ships, follow the source install in the integration guide.
 
 Enable the plugin and select its toolset in `~/.hermes/config.yaml` (the `toolsets` entry is
@@ -519,7 +519,7 @@ Each adapter follows a lift to kernel-verdict to lower pipeline over a real HTTP
 
 | Framework | Package | Status |
 | --- | --- | --- |
-| Hermes Agent (NousResearch) | `chio-hermes` ([HERMES.md](../integrations/HERMES.md)) | Source install, pre-1.0 (not yet on PyPI) |
+| Hermes Agent (NousResearch) | `chio-hermes` ([HERMES.md](../guides/integrations/HERMES.md)) | Source install, pre-1.0 (not yet on PyPI) |
 | LangChain | `chio-langchain` | Shipping |
 | LangGraph | `chio-langgraph` | Shipping |
 | LlamaIndex | `chio-llamaindex` | Shipping |

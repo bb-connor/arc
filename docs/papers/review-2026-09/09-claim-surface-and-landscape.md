@@ -282,7 +282,7 @@ Chio is the only agent kernel in which the signed receipt of a tool call is simu
 #### UCAN (User Controlled Authorization Networks)
 
 - What it does: DID-based capability tokens with monotonic attenuation; the 1.0 spec family covers delegation, invocation, receipts (executor-signed descriptions of output and effects, no expiry), and revocation (revoking a UCAN by CID MUST invalidate all derivatives).
-- Overlap with Chio: Closest token-model analog; docs/reference/COMPETITIVE_LANDSCAPE.md (dated 2026-03-21) already compares. Chio delegation chains, receipts, and cascade revocation cover the same four concerns.
+- Overlap with Chio: Closest token-model analog; docs/internal/strategy/COMPETITIVE_LANDSCAPE.md (dated 2026-03-21) already compares. Chio delegation chains, receipts, and cascade revocation cover the same four concerns.
 - Chio has, it lacks: A kernel separated from the resource server, mandatory receipts on allow and deny, budgets inside the token, an RFC 6962 receipt log with checkpoints and anchoring, Lean proofs, and cross-org treaties; Ed25519 over RFC 8785 canonical JSON instead of JWT/IPLD.
 - It has, Chio lacks: DID-native, IPLD/CID content addressing, a community spec with TypeScript/Rust/Go implementations and receipt 'effects' semantics. Chio has no UCAN interop.
 - Reference: https://github.com/ucan-wg/spec ; https://ucan.xyz/revocation/
@@ -308,7 +308,7 @@ Chio is the only agent kernel in which the signed receipt of a tool call is simu
 - What it does: CNCF-graduated workload identity: SPIFFE IDs, X.509 and JWT SVIDs issued from node/workload attestation, automatic rotation, trust-domain federation. IETF WIMSE architecture and workload-identity BCP drafts extend it, and agent-identity drafts build on it.
 - Overlap with Chio: crates/core/chio-core-types/src/capability/workload_identity.rs normalizes SPIFFE URIs (credential kinds uri, x509_svid, jwt_svid) from runtime attestation evidence for policy, governed validation, and receipt metadata (spec/PROTOCOL.md near line 2843); chio-agent-web-interop has a SPIFFE artifact validator; chio-envoy-ext-authz extracts mTLS principals.
 - Chio has, it lacks: Authority (what the workload may do, attenuated per hop), receipts, budgets. The taxonomy says it plainly: 'SPIFFE identifies workloads. It does not delegate agent authority.'
-- It has, Chio lacks: Production attestation-driven identity issuance and rotation at scale. Chio has no SPIRE agent/server integration: no SVID issuance, no workload attestation plugin, no mTLS via SPIRE (docs/reference/COMPETITIVE_LANDSCAPE.md section 4).
+- It has, Chio lacks: Production attestation-driven identity issuance and rotation at scale. Chio has no SPIRE agent/server integration: no SVID issuance, no workload attestation plugin, no mTLS via SPIRE (docs/internal/strategy/COMPETITIVE_LANDSCAPE.md section 4).
 - Reference: https://spiffe.io/ ; https://datatracker.ietf.org/doc/draft-ietf-wimse-arch/
 
 #### OAuth Token Exchange (RFC 8693) and Rich Authorization Requests (RFC 9396)
@@ -346,7 +346,7 @@ Chio is the only agent kernel in which the signed receipt of a tool call is simu
 #### SLSA
 
 - What it does: Supply-chain Levels for Software Artifacts; v1.2 (November 2025) adds the Source Track and simplifies attestation structure; provenance is an in-toto/DSSE statement.
-- Overlap with Chio: docs/release-evidence.md: Chio releases ship a SLSA provenance asset chio-<sha>.intoto.jsonl and keyless Sigstore signatures verified with cosign verify-blob; the taxonomy classifies Sigstore/SLSA/in-toto/DSSE as release-provenance evidence that 'does not prove runtime authorization'.
+- Overlap with Chio: docs/release/RELEASE_EVIDENCE.md: Chio releases ship a SLSA provenance asset chio-<sha>.intoto.jsonl and keyless Sigstore signatures verified with cosign verify-blob; the taxonomy classifies Sigstore/SLSA/in-toto/DSSE as release-provenance evidence that 'does not prove runtime authorization'.
 - Chio has, it lacks: Runtime action provenance: receipts, capability lineage (crates/kernel/chio-kernel/src/capability_lineage.rs), and treaty-bound admission evidence.
 - It has, Chio lacks: An industry maturity model and verifier ecosystem for build integrity. Chio's guard modules are distributed with Ed25519 signature sidecars (chio-guard-registry) rather than SLSA-attested builds.
 - Reference: https://slsa.dev/blog/2025/11/announce-slsa-v1.2

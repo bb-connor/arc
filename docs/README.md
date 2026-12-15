@@ -10,6 +10,23 @@ receipt with ML-DSA-87. Independent kernels cooperate through treaties. The
 normative specification is [spec/PROTOCOL.md](../spec/PROTOCOL.md); this tree
 is supporting material, organized by audience.
 
+## Layout
+
+- `start-here/`: overview, tutorial, install and quickstarts
+- `guides/`: how-to guides for the CLI, integrations and migration
+- `reference/`, `architecture/`, `adr/`, `protocols/`, `standards/`, `guards/`,
+  `formal/`: API, format and design reference
+- `operations/`, `release/`, `operator-runbook/`: release qualification,
+  runbooks and testing
+- `security/`: security contracts and trust boundaries
+- `assets/`: images used by the README and site
+- `research/`, `internal/`, `history/`: research notes, internal planning and
+  archived records, withheld from the public mirror
+
+Some reference and operations folders still sit at the top level because
+frozen sources (spec, formal, deploy and crate code) link to their current
+paths. They move under `reference/` and `operations/` once those links do.
+
 ## Start here
 
 - [Overview](start-here/OVERVIEW.md) - the long-form tour: quickstart, architecture, integrations, security and proofs
@@ -20,12 +37,11 @@ is supporting material, organized by audience.
 
 ## Install
 
-- [Install guide](install/README.md) - obtaining and running Chio
-- [Process preview](install/PROCESS_PREVIEW.md) - the Linux process preview with Python and Node workers
-- [Binary Distribution](install/BINARY_DISTRIBUTION.md) - prebuilt binary channels
-- [Homebrew](install/homebrew.md) - Homebrew tap and formula
-- [Verify](install/VERIFY.md) - verifying downloaded artifacts
-- [Publishing](install/PUBLISHING.md) - release publishing workflow
+- [Install guide](start-here/install/README.md) - obtaining and running Chio
+- [Process preview](start-here/install/PROCESS_PREVIEW.md) - the Linux process preview with Python and Node workers
+- [Binary Distribution](start-here/install/BINARY_DISTRIBUTION.md) - prebuilt binary channels
+- [Homebrew](start-here/install/homebrew.md) - Homebrew tap and formula
+- [Verify](start-here/install/VERIFY.md) - verifying downloaded artifacts
 
 ## Guides
 
@@ -39,11 +55,11 @@ is supporting material, organized by audience.
 
 ### Integrations
 
-- [Hermes Integration](integrations/HERMES.md) - Chio in the Hermes Agent via the MCP server or the native `chio-hermes` plugin
-- [chio-adapter-base Integration](integrations/CHIO-ADAPTER-BASE.md) - shared security and receipt primitives for every Chio Python adapter
+- [Hermes Integration](guides/integrations/HERMES.md) - Chio in the Hermes Agent via the MCP server or the native `chio-hermes` plugin
+- [chio-adapter-base Integration](guides/integrations/CHIO-ADAPTER-BASE.md) - shared security and receipt primitives for every Chio Python adapter
 - [Writing a Chio Adapter](../sdks/python/chio-adapter-base/AUTHORING.md) - authoring Python adapters on `chio-adapter-base`
-- [Choosing the Redaction Boundary](integrations/CHOOSING_REDACTION_BOUNDARY.md) - pre-evaluation against post-tool-call redaction
-- [chio-adapter-base 0.2.0 Release Notes](integrations/RELEASE_NOTES_v0.2.0.md)
+- [Choosing the Redaction Boundary](guides/integrations/CHOOSING_REDACTION_BOUNDARY.md) - pre-evaluation against post-tool-call redaction
+- [chio-adapter-base 0.2.0 Release Notes](guides/integrations/RELEASE_NOTES_v0.2.0.md)
 
 ## Reference
 
@@ -72,9 +88,9 @@ is supporting material, organized by audience.
 - [Claim Registry](reference/CLAIM_REGISTRY.md) - the formal claims Chio may make and the evidence boundary behind each
 - [Policy Analysis](reference/POLICY_ANALYSIS.md) - static rule findings and policy refinement witnesses
 - [Conformance Suite](conformance.md) - the cross-language conformance harness for external implementers, with its [verdict matrix](conformance/verdict-matrix.md)
-- [Replay CLI](replay-cli.md), [Replay compatibility](replay-compat.md) and the `chio replay` [subcommand](cli/replay.md)
-- [Arena](cli/arena.md) - the `chio arena` subcommand
-- [Release evidence](release-evidence.md) - how release evidence is collected and signed
+- [Replay CLI](guides/cli/replay-bless.md), [Replay compatibility](operations/testing/replay-compat.md) and the `chio replay` [subcommand](guides/cli/replay.md)
+- [Arena](guides/cli/arena.md) - the `chio arena` subcommand
+- [Release evidence](release/RELEASE_EVIDENCE.md) - how release evidence is collected and signed
 
 ### Identity and trust
 
@@ -84,7 +100,7 @@ is supporting material, organized by audience.
 - [Identity Federation Guide](reference/IDENTITY_FEDERATION_GUIDE.md) - OAuth bearer admission via JWT verification and introspection
 - [Workload Identity Runbook](reference/WORKLOAD_IDENTITY_RUNBOOK.md) - the supported operator boundary for SPIFFE and Azure attestation
 - [Browser signing trust boundary](trust-boundary-browser-signing.md) - where signing happens for browser-originated requests
-- [Passkey issuer](custody/passkey-issuer.md) - hardware-backed passkey issuance for custody
+- [Passkey issuer](security/custody/passkey-issuer.md) - hardware-backed passkey issuance for custody
 - [Model cards](weights/model-cards.md) - model card records for governed weights
 
 ### Interop and adapters
@@ -113,9 +129,6 @@ is supporting material, organized by audience.
 - [Operations Runbook](release/OPERATIONS_RUNBOOK.md) - bounded-release operating procedures
 - [Operator runbook index](operator-runbook/index.md) - tenant-shaped operating rules: [onboarding](operator-runbook/onboarding.md), [incidents](operator-runbook/incidents.md), [rotations](operator-runbook/rotations.md), [quota](operator-runbook/quota.md), [SLO](operator-runbook/slo.md), [topology](operator-runbook/topology.md), [PagerDuty](operator-runbook/pagerduty.md), [PHI policy](operator-runbook/phi-policy.md), [bounded profile](operator-runbook/bounded-profile.md)
 - [Observability](release/OBSERVABILITY.md) - metrics, logs and alerting
-- Service runbooks: [Link](release/CHIO_LINK_RUNBOOK.md), [Finding Market status feed](release/CHIO_FINDING_MARKET_RUNBOOK.md)
-- [CI billing runbook](runbooks/ci-billing.md) - CI cost accounting and budget controls
-- [Changelog](operations/CHANGELOG.md) - internal pre-release notes, not protocol version history
 
 ### Release
 
@@ -138,7 +151,7 @@ is supporting material, organized by audience.
 - [Committed Linux evidence](security/committed-linux-evidence.md) - trusted capture, publication, revocation and merge authority
 - [Public witness semantics](security/public-witness-semantics.md)
 - [Corpus minimization](security/corpus-minimization.md)
-- [Fuzzing](fuzzing/continuous.md) - the continuous fuzzing runbook, with [crash triage](fuzzing/triage.md) and [mutation testing](fuzzing/mutants.md)
+- [Fuzzing](operations/testing/continuous.md) - the continuous fuzzing runbook, with [crash triage](operations/testing/triage.md) and [mutation testing](operations/testing/mutants.md)
 
 ### Formal verification
 
@@ -149,14 +162,14 @@ is supporting material, organized by audience.
 
 ### Compliance
 
-- [Compliance mappings](compliance/) - [NIST AI RMF](compliance/nist-ai-rmf.md), [ISO 42001](compliance/iso-42001.md), [EU AI Act Article 19](compliance/eu-ai-act-article-19.md), [OWASP LLM Top 10](compliance/owasp-llm-top-10.md), [PCI DSS v4](compliance/pci-dss-v4.md), [Colorado SB 24-205](compliance/colorado-sb-24-205.md)
+- [Compliance mappings](reference/compliance/) - [NIST AI RMF](reference/compliance/nist-ai-rmf.md), [ISO 42001](reference/compliance/iso-42001.md), [EU AI Act Article 19](reference/compliance/eu-ai-act-article-19.md), [OWASP LLM Top 10](reference/compliance/owasp-llm-top-10.md), [PCI DSS v4](reference/compliance/pci-dss-v4.md), [Colorado SB 24-205](reference/compliance/colorado-sb-24-205.md)
 
 ## Historical
 
-Retired product lines. These documents are kept as records and describe no current surface.
+Retired product lines are kept as records under `history/`, which the public
+mirror withholds. The records still in the public tree describe no current
+surface:
 
-- Comptroller: [Operator Runbook](release/CHIO_COMPTROLLER_OPERATOR_RUNBOOK.md), [Partner Contracts](release/CHIO_COMPTROLLER_PARTNER_CONTRACTS.md), [Federated Proof](release/CHIO_COMPTROLLER_FEDERATED_PROOF.md), [Market Position Proof](release/CHIO_COMPTROLLER_MARKET_POSITION_PROOF.md)
-- Universal control plane: [Runbook](release/CHIO_UNIVERSAL_CONTROL_PLANE_RUNBOOK.md), [Partner Proof](release/CHIO_UNIVERSAL_CONTROL_PLANE_PARTNER_PROOF.md)
-- Web3: [Interop Runbook](release/CHIO_WEB3_INTEROP_RUNBOOK.md), [Operations Runbook](release/CHIO_WEB3_OPERATIONS_RUNBOOK.md), [Deployment Promotion](release/CHIO_WEB3_DEPLOYMENT_PROMOTION.md), [Mainnet Cutover Checklist](release/CHIO_WEB3_MAINNET_CUTOVER_CHECKLIST.md), [Partner Proof](release/CHIO_WEB3_PARTNER_PROOF.md), [Readiness Audit](release/CHIO_WEB3_READINESS_AUDIT.md), [Anchor runbook](release/CHIO_ANCHOR_RUNBOOK.md), [Settle runbook](release/CHIO_SETTLE_RUNBOOK.md)
+- Web3: [Operations Runbook](release/CHIO_WEB3_OPERATIONS_RUNBOOK.md)
 - Chio-Wall: [documentation suite](chio-wall/README.md)
 - ARC to Chio rename: [rename notes](release/CHIO_RENAME_MIGRATION.md)

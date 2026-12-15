@@ -224,7 +224,7 @@ class ReleaseIdentityControls(unittest.TestCase):
                 shutil.copyfile(source, retained)
             elif retained.exists():
                 retained.unlink()
-        document = (ROOT / "docs/install/VERIFY.md").read_text()
+        document = (ROOT / "docs/start-here/install/VERIFY.md").read_text()
         match = re.search(
             r"<!-- release-verification-command -->\s*```bash\n(.*?)\n```",
             document,
@@ -265,7 +265,7 @@ class ReleaseIdentityControls(unittest.TestCase):
                     r"backbay-labs/chio|backbay-industries|<owner>/chio",
                     str(path),
                 )
-        distribution = (ROOT / "docs/install/BINARY_DISTRIBUTION.md").read_text()
+        distribution = (ROOT / "docs/start-here/install/BINARY_DISTRIBUTION.md").read_text()
         example = next(
             block
             for block in re.findall(r"```bash\n(.*?)\n```", distribution, re.DOTALL)

@@ -10,41 +10,24 @@
 # path component, `**/` spans directories, and `/**` matches everything below
 # a directory. Blank lines and lines starting with `#` are ignored.
 
-# Research notes, evaluations, and paper drafts.
+# Withheld documentation trees: research notes and papers, internal plans,
+# specs, roadmaps, strategy and ledgers, and the history archive.
 docs/research/**
+docs/internal/**
+docs/history/**
+
+# Withheld material that still sits outside those trees because frozen or
+# generated sources pin its path. Move each under docs/internal, docs/history
+# or docs/research when its pins are updated, then drop its line here.
 docs/papers/**
-docs/market/open-agent-work/**
-# Workflow that validates the withheld paper artifact.
-.github/workflows/paper-artifact-check.yml
-docs/reference/COMPETITIVE_LANDSCAPE.md
-docs/guards/02-WASM-RUNTIME-LANDSCAPE.md
-formal/experiments/**
-
-# Plans, specs for planned work, and strategy.
 docs/superpowers/**
-docs/strategy/**
-docs/coordination/**
-docs/architecture/AGENT_PROCESS_DIRECTION.md
-docs/architecture/PROGRAM-MAP.md
-docs/architecture/SWARM_EXECUTION_CONTRACT.md
-docs/operations/CONFORMANCE_HARNESS_PLAN.md
-docs/operations/HA_CONTROL_AUTH_PLAN.md
 docs/release/COMPLIANCE_EVIDENCE_EXPORT_PLAN.md
-docs/guards/03-IMPLEMENTATION-PLAN.md
-
-# Roadmaps and gap analyses.
 docs/operations/UNIFIED_ROADMAP.md
-docs/sdk/CPP_SDK_ROADMAP.md
-docs/protocols/COMPLIANCE-ROADMAP.md
 docs/formal/ROADMAP.md
 docs/formal/GAP_ANALYSIS.md
 docs/formal/HYGIENE_PASS.md
 docs/formal/plan/**
-
-# Proposed, unscheduled design programs.
-docs/architecture/chio-computer/**
-docs/architecture/reliability/**
-docs/architecture/transparency/**
+docs/protocols/COMPLIANCE-ROADMAP.md
 docs/protocols/ARCHITECTURAL-EXTENSIONS.md
 docs/protocols/STRUCTURAL-SECURITY-FIXES.md
 docs/protocols/AGENT-FRAMEWORK-INTEGRATION.md
@@ -63,10 +46,13 @@ docs/protocols/PREFECT-INTEGRATION.md
 docs/protocols/RAY-INTEGRATION.md
 docs/protocols/SAAS-COMMUNICATION-INTEGRATION.md
 docs/protocols/TEMPORAL-INTEGRATION.md
-docs/guards/10-DATA-LAYER-GUARDS.md
 
-# Internal review, execution, and landing records.
-docs/reviews/**
+# Workflow that validates the withheld paper artifact.
+.github/workflows/paper-artifact-check.yml
+# Archived formal experiments.
+formal/experiments/**
+
+# Internal review, execution, and landing records under docs/security.
 docs/security/launch-plan.md
 docs/security/launch-execution-plan.md
 docs/security/launch-status.md

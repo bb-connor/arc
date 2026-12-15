@@ -283,7 +283,7 @@ launch requirements are tracked in [the launch ledger](launch-plan.md).
 
 ## Compliance and product-truth review (October 1, 2026)
 
-The [compliance and product-truth review](../reviews/2026-10-01-compliance-product-truth-review.md) re-verified at `122414b48e` the product defects behind the repository's compliance, security and supply-chain claims: 69 findings, 3 High. Findings recorded at that reviewed revision:
+The [compliance and product-truth review](../history/reviews/2026-10-01-compliance-product-truth-review.md) re-verified at `122414b48e` the product defects behind the repository's compliance, security and supply-chain claims: 69 findings, 3 High. Findings recorded at that reviewed revision:
 
 - **AP2, Medium.** Only `serve-http` builds `BoundToolInvocation` intents; unbound intents are still
   accepted with an approval, API protect signs a caller-supplied `parameter_hash`, and no evaluation
@@ -344,7 +344,7 @@ carrying `RequireDualApproval` continue to deny. This batch does not add a secon
 dual-approval execution path.
 
 AP2/AP3 have local source acceptance in the
-[issuer and approval execution record](../reviews/2026-10-02-issuer-lifecycle-approval-authority-execution.md),
+[issuer and approval execution record](../history/reviews/2026-10-02-issuer-lifecycle-approval-authority-execution.md),
 including actual API/MCP redemption, retained session scope and native credential
 controls. The October 1 review remains a historical snapshot. Hermes execution
 resume and the old Docker approval workflow remain unavailable; hosted, whole-process

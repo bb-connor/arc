@@ -214,10 +214,10 @@ Production code and the original test were unchanged.
 | Combined substitution of all uncompared leaves, counts forced to 999 | Pass |
 | Unsubstituted positive control, counts forced to 999 | Fails on `999 != 1` |
 
-The [mutation record](evidence/15-breakthrough/mutation.json) pins the original
-source hash. The [pair log](evidence/15-breakthrough/counter-pairs.txt),
-[residual log](evidence/15-breakthrough/counter-residual.txt), and
-[control log](evidence/15-breakthrough/counter-control.txt) retain the results.
+The mutation record pins the original
+source hash. The pair log,
+residual log, and
+control log retain the results.
 The temporary test copy was removed.
 
 This demonstrates an assertion-coverage defect, not an unauthorized dispatch in
@@ -233,12 +233,12 @@ that each count was asserted.
 - All 22 binding-substitution tests pass. The predicate suite initially passed
   9 of 10 tests; the pair test failed because the unsubstituted follow-up was
   denied with no runtime failure code. The isolated pair rerun passed, but a
-  [serial rerun](evidence/15-breakthrough/predicate-serial.txt) again passed only
+  serial rerun again passed only
   9 of 10, failing at the same assertion on a different pair. These failures
   do not establish that the continuation was consumed, and the corpus cannot
   be reported as reproducibly green. A temporary copy extending only the
   assertion's diagnostic message to print the reason and dispatch count
-  [passed on rerun](evidence/15-breakthrough/predicate-diagnostics.txt), so the
+  passed on rerun, so the
   denial's cause remains undiagnosed. That temporary copy was also removed.
 - All 12 federation signing tests pass, including rejection of receipt signing
   preimages on the co-signing interface. The repaired endpoint parses and
@@ -265,7 +265,7 @@ that each count was asserted.
   3,543-call run at `a7f4897852`. Thus the newer work and the publishable artifact
   are different evidence states.
 - `derive-macros.py --check` passes. Building the working draft into a temporary
-  output directory [fails](evidence/15-breakthrough/paper-build-failure.txt)
+  output directory fails
   at section 8, line 82, on undefined
   `\PSSustainedConcurrency`. The existing paper sources and PDF were preserved.
 

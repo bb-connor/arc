@@ -44,7 +44,7 @@ authorization would produce a second physical effect.
 
 ## What was observed
 
-The retained [machine-readable comparison](evidence/18-matched-outcome-ledger/comparison.json)
+The retained machine-readable comparison
 contains 28 paired scenarios: 16 positive/substitution cases, six state
 transitions, five process scenarios and one kernel artifact workflow.
 Each paired scenario records both implementations and asserts the relevant
@@ -141,7 +141,7 @@ CARGO_TARGET_DIR=target cargo clippy --locked \
 cargo test --locked --manifest-path examples/composed-baseline/Cargo.toml
 ```
 
-The [evidence manifest](evidence/18-matched-outcome-ledger/manifest.json)
+The evidence manifest
 records the retained run, tests, source hashes and qualification limits.
 The export includes the shared inputs, per-gate signed kernel receipts,
 physical append files, approved artifacts and 57 read-only receiver database

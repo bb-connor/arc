@@ -64,4 +64,4 @@ cargo fmt --all -- --check
 - Policy engine: `crates/guards/chio-policy/src/lib.rs`
 - Manifest format: `crates/platform/chio-manifest/src/lib.rs`
 - Docs index: `docs/README.md`
-- Python adapter primitives (redact, security, receipts, filters): `sdks/python/chio-adapter-base/`; integration overview at `docs/integrations/CHIO-ADAPTER-BASE.md`.
+- Python adapter primitives (redact, security, receipts, filters): `sdks/python/chio-adapter-base/`; integration overview at `docs/guides/integrations/CHIO-ADAPTER-BASE.md`.
