@@ -241,6 +241,47 @@ fn verifier_policy_signers_unconfigured_refuse_with_the_named_error() {
     );
 }
 
+/// Missing pinned policy signers are server configuration: the verifier
+/// policy upsert answers the named 503 and leaves the registry file absent.
+#[tokio::test]
+async fn verifier_policy_upsert_without_pinned_signers_is_the_named_503(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let directory = chio_test_support::private_tempdir()?;
+    let path = directory.path().join("verifier-policies.json");
+    let mut state = metrics_state("service-secret");
+    state.config.verifier_policies_file = Some(path.clone());
+    let document = chio_credentials::create_signed_passport_verifier_policy(
+        &chio_core::crypto::RoleSigner::new(
+            chio_core::crypto::AuthorityRole::Subject,
+            Arc::new(chio_core::Keypair::from_seed(&[73; 32])),
+        ),
+        "policy-unconfigured",
+        "verifier",
+        1_730_000_000,
+        1_730_003_600,
+        chio_credentials::PassportVerifierPolicy::default(),
+    )?;
+    let mut headers = HeaderMap::new();
+    headers.insert(AUTHORIZATION, "Bearer service-secret".parse()?);
+    let response = crate::trust_control::handle_upsert_verifier_policy(
+        State(state),
+        axum::extract::Path("policy-unconfigured".to_string()),
+        headers,
+        axum::Json(document),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let body = axum::body::to_bytes(response.into_body(), 64 * 1024).await?;
+    assert!(
+        String::from_utf8_lossy(&body)
+            .contains(crate::passport_verifier::PASSPORT_VERIFIER_POLICY_SIGNERS_UNCONFIGURED),
+        "{}",
+        String::from_utf8_lossy(&body)
+    );
+    assert!(!path.exists());
+    Ok(())
+}
+
 /// The /metrics route shares the trust-control listener and must fail closed.
 /// An unauthenticated scrape is rejected with 401 rather than exposing
 /// operational counters and guard labels.

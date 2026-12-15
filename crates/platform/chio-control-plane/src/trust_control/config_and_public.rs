@@ -634,12 +634,16 @@ pub(crate) fn load_certification_discovery_network_for_admin(
 }
 
 /// Resolves the challenge policy, reading a referenced policy from the
-/// registry file as it is now. One call reads the file once.
+/// registry file as it is now. One call reads the file once. Missing pinned
+/// policy signers are server configuration and answer 503; every other
+/// refusal answers 400.
 pub(crate) fn resolve_verifier_policy_for_challenge(
     state: &TrustServiceState,
     challenge: &PassportPresentationChallenge,
     now: u64,
-) -> Result<(Option<PassportVerifierPolicy>, Option<String>), CliError> {
+) -> Result<(Option<PassportVerifierPolicy>, Option<String>), Response> {
+    let bad_request =
+        |error: CliError| plain_http_error(StatusCode::BAD_REQUEST, &error.to_string());
     if let Some(policy) = challenge.policy.as_ref() {
         return Ok((Some(policy.clone()), Some("embedded".to_string())));
     }
@@ -647,18 +651,22 @@ pub(crate) fn resolve_verifier_policy_for_challenge(
         return Ok((None, None));
     };
     let Some(registry_path) = state.config.verifier_policies_file.as_deref() else {
-        return Err(CliError::cli_other_error(
+        return Err(bad_request(CliError::cli_other_error(
             "verifier policy reference requires a configured verifier policy registry".to_string(),
-        ));
+        )));
     };
-    let trusted = state.passport_verifier_policy_keys()?;
-    let registry = VerifierPolicyRegistry::load(registry_path)?;
-    let document = registry.active_policy(&reference.policy_id, now, trusted.as_ref())?;
+    let trusted = state
+        .passport_verifier_policy_keys()
+        .map_err(|error| plain_http_error(StatusCode::SERVICE_UNAVAILABLE, &error.to_string()))?;
+    let registry = VerifierPolicyRegistry::load(registry_path).map_err(bad_request)?;
+    let document = registry
+        .active_policy(&reference.policy_id, now, trusted.as_ref())
+        .map_err(bad_request)?;
     if document.body.verifier != challenge.verifier {
-        return Err(CliError::cli_other_error(format!(
+        return Err(bad_request(CliError::cli_other_error(format!(
             "verifier policy `{}` is bound to verifier `{}` but challenge expects `{}`",
             document.body.policy_id, document.body.verifier, challenge.verifier
-        )));
+        ))));
     }
     Ok((
         Some(document.body.policy.clone()),
