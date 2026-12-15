@@ -196,10 +196,9 @@ impl Fixture {
             issued_at: 4_000,
         };
         let event = SignedKeyLogEvent {
-            authorizations: KeyLogAuthorizations {
-                old_key: Some(OldKeyAuthorization::sign(&body, &self.new)?),
-                ..KeyLogAuthorizations::default()
-            },
+            authorizations: KeyLogAuthorizations::active_key(ActiveKeyAuthorization::sign(
+                &body, &self.new,
+            )?),
             body,
         };
         self.store.append_event(&event, &self.operator)?;
