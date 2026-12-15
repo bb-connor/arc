@@ -7,35 +7,21 @@
 
 use std::path::Path;
 
-use chio_core::crypto::{
-    parse_pinned_key_file, parse_pk1_key_list, AuthorityRole, DisjointRoleKeys, PublicKey,
-};
+use chio_core::crypto::{parse_pk1_key_list, AuthorityRole, DisjointRoleKeys, PublicKey};
 use chio_kernel::receipt_store::TrustedKernelKeys;
 
 use crate::CliError;
 
-/// A pin file is a short key list.
-const PINNED_KEY_FILE_MAX_BYTES: usize = 64 * 1024;
-
-/// The keys pinned by the file `flag` names, enrolled under `role`. An
-/// unreadable, malformed, empty or duplicated list is refused with an error
-/// that names the flag.
+/// The keys pinned by the file `flag` names, enrolled under `role` by the
+/// one pin-file loader. An unreadable, malformed, empty or duplicated list
+/// is refused with an error that names the flag.
 pub(crate) fn pinned_role_keys_from_file(
     path: &Path,
     flag: &str,
     role: AuthorityRole,
 ) -> Result<(Vec<PublicKey>, DisjointRoleKeys), CliError> {
-    let text =
-        crate::input::read_text_bounded(path, PINNED_KEY_FILE_MAX_BYTES).map_err(|error| {
-            CliError::policy_error(format!(
-                "{flag} {} could not be read: {error}",
-                path.display()
-            ))
-        })?;
-    let keys = parse_pinned_key_file(&text).map_err(|error| {
-        CliError::policy_error(format!("{flag} is not a pk1 pin file: {error}"))
-    })?;
-    enroll(keys, flag, role)
+    chio_control_plane::load_pinned_keys(path, role)
+        .map_err(|error| CliError::policy_error(format!("{flag}: {error}")))
 }
 
 fn enroll(
