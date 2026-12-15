@@ -5,7 +5,9 @@ use std::time::{Duration, Instant};
 use chio_core::capability::attenuation::scope_hash;
 use chio_core::capability::scope::{ChioScope, Operation, ToolGrant};
 use chio_core::capability::token::CapabilityToken;
-use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, Keypair, PublicKey, RoleSigner};
+use chio_core::crypto::{
+    AuthorityRole, DisjointRoleKeys, Keypair, PublicKey, RoleSigner, Signer as _,
+};
 use chio_core::receipt::body::ChioReceipt;
 use chio_kernel::receipt_store::{ReceiptTrustSource, TrustedKernelKeys};
 use chio_kernel::{

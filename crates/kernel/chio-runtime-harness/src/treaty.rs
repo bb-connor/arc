@@ -178,7 +178,7 @@ pub(crate) fn insert_runtime_loopback_treaty_context(
             signer: vendor_receipt.id(),
             subject: None,
         },
-        &keys.vendor_receipt,
+        keys.vendor_receipt.as_ref(),
     )
     .map_err(|error| {
         RuntimeLoopbackError::message(format!("Chio runtime loopback receipt signing: {error}"))
