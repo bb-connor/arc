@@ -118,7 +118,7 @@ fn nested_security_callbacks_preserve_the_effect_boundary() -> TestResult {
         kernel.set_security_pre_dispatch_policy(SecurityPreDispatchPolicy::Enforce);
         kernel.set_security_pre_dispatch_hook(Arc::new(Hook(fault)));
         let agent = make_keypair();
-        let cap = make_capability(
+        let cap = make_pinned_capability(
             &kernel,
             &agent,
             make_scope(vec![make_grant("security-dispatch-server", "inspect")]),
@@ -152,7 +152,10 @@ fn nested_security_callbacks_preserve_the_effect_boundary() -> TestResult {
             None,
         );
         match fault {
-            Fault::None => assert_eq!(result?.verdict, Verdict::Allow),
+            Fault::None => {
+                let response = result?;
+                assert_eq!(response.verdict, Verdict::Allow, "{:?}", response.reason);
+            }
             Fault::Record | Fault::Release => {
                 let expected_step = if matches!(fault, Fault::Record) {
                     crate::ReceiptDeliveryStep::SecurityOutcome
@@ -212,7 +215,7 @@ fn rejection_with_warning_logging_does_not_call_hook_name() -> TestResult {
     let mut kernel = make_kernel(make_config());
     kernel.set_security_pre_dispatch_hook(Arc::new(Hook(Fault::Reject)));
     let agent = make_keypair();
-    let cap = make_capability(
+    let cap = make_pinned_capability(
         &kernel,
         &agent,
         make_scope(vec![make_grant("srv", "tool")]),

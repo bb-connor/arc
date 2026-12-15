@@ -1,4 +1,5 @@
 use super::*;
+use crate::admission_operation::{AdmissionRecoveryError, AdmissionRecoveryFailureKind};
 
 fn quoted_payment(
     name: &str,
@@ -19,18 +20,22 @@ fn quoted_payment(
     let verified = origin.verify(&fixture.kernel, &fixture.request)?;
 
     // The standard payment profile must not admit governed quotes.
-    assert!(origin
-        .enrollment
-        .enroll_budgeted_local(
-            &fixture.kernel,
-            origin.snapshot.clone(),
-            &origin.policy,
-            &fixture.request,
-            &verified,
-            &origin.subject,
-            true
-        )
-        .is_err());
+    let budgeted = origin.enrollment.enroll_budgeted_local(
+        &fixture.kernel,
+        origin.snapshot.clone(),
+        &origin.policy,
+        &fixture.request,
+        &verified,
+        &origin.subject,
+        true,
+    );
+    assert!(
+        matches!(&budgeted, Err(KernelError::AdmissionRecovery(failure))
+        if matches!(failure.as_ref(), AdmissionRecoveryError::Item {
+            kind: AdmissionRecoveryFailureKind::ContractChanged,
+            detail,
+        } if detail == "durable admission signing identity changed"))
+    );
     match (name, units, currency) {
         ("review-payment-quote-five", 5, "USD") => {
             origin.enrollment.enroll_quoted_local(
@@ -75,7 +80,14 @@ fn quoted_payment(
                     intent,
                 )
             };
-            assert!(enroll(&crossed).is_err());
+            let crossed_enrollment = enroll(&crossed);
+            assert!(
+                matches!(&crossed_enrollment, Err(KernelError::AdmissionRecovery(failure))
+                if matches!(failure.as_ref(), AdmissionRecoveryError::Item {
+                    kind: AdmissionRecoveryFailureKind::ContractChanged,
+                    detail,
+                } if detail == "durable admission signing identity changed"))
+            );
             enroll(&expected)?;
         }
         _ => return Err("unexpected payment quote fixture".into()),
@@ -91,18 +103,22 @@ fn review_payment_quote_five_ceiling_cannot_cover_ten_exposure() -> TestResult {
     fixture.request.governed_intent = Some(expected.clone());
     let origin = &fixture.origin;
     let verified = origin.verify(&fixture.kernel, &fixture.request)?;
-    assert!(origin
-        .enrollment
-        .enroll_quoted_local(
-            &fixture.kernel,
-            origin.snapshot.clone(),
-            &origin.policy,
-            &fixture.request,
-            &verified,
-            &origin.subject,
-            &expected
-        )
-        .is_err());
+    let quoted = origin.enrollment.enroll_quoted_local(
+        &fixture.kernel,
+        origin.snapshot.clone(),
+        &origin.policy,
+        &fixture.request,
+        &verified,
+        &origin.subject,
+        &expected,
+    );
+    assert!(
+        matches!(&quoted, Err(KernelError::AdmissionRecovery(failure))
+        if matches!(failure.as_ref(), AdmissionRecoveryError::Item {
+            kind: AdmissionRecoveryFailureKind::ContractChanged,
+            detail,
+        } if detail == "durable admission signing identity changed"))
+    );
     let error =
         authorize_quote_five_without_dispatch(&fixture.kernel, &fixture.request, origin, &verified)
             .err()

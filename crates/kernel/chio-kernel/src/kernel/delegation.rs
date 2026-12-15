@@ -128,7 +128,7 @@ mod tests {
             grants: vec![ToolGrant {
                 server_id: "srv".to_string(),
                 tool_name: "tool".to_string(),
-                operations: vec![Operation::Invoke],
+                operations: vec![Operation::Invoke, Operation::Delegate],
                 constraints: vec![],
                 max_invocations: None,
                 max_cost_per_invocation: None,

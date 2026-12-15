@@ -59,8 +59,10 @@ pub enum IdentityCredentialFamily {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum IdentityProofFamily {
-    #[serde(rename = "ed25519-signature-2020")]
-    Ed25519Signature2020,
+    /// The native Agent Passport proof: an ML-DSA-87 `ChioSignature` over the
+    /// signing wrapper of the credential body.
+    #[serde(rename = "chio-signature")]
+    ChioSignature,
     #[serde(rename = "dc+sd-jwt")]
     DcSdJwt,
     #[serde(rename = "jwt_vc_json")]

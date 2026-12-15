@@ -3,7 +3,7 @@
 // Source:     spec/schemas/chio-wire/v1/**/*.schema.json
 // Tool:       json-schema-to-typescript 15.0.4 (see xtask/codegen-tools.lock.toml)
 // Pin file:   sdks/typescript/scripts/package.json
-// Schema SHA: 27ea113e1bf777880f063c4a41f4bc4cb625820b48cea8d7f46c04503426074f
+// Schema SHA: 031eea4e0d1a2acd3d995fc8d54730e2c0970a7637218b0ab428f9c567b173a3
 //
 // The schema-sha above is sha256 of `<rel-path>\0<bytes>\0` for every
 // schema in lex order. It changes whenever any schema under
@@ -849,38 +849,6 @@ export namespace Capability_AggregateInvocationBudget {
 }
 
 // -----------------------------------------------------------------------------
-// Source: spec/schemas/chio-wire/v1/capability/call-chain-continuation.schema.json
-export namespace Capability_CallChainContinuation {
-  export interface ChioCallChainContinuationSignedBody {
-    audience?: {
-      serverId: string;
-      toolName: string;
-    };
-    chainId: string;
-    currentSubject: string;
-    delegationLinkHash?: string;
-    delegatorSubject: string;
-    expiresAt: number;
-    governedIntentHash?: string;
-    issuedAt: number;
-    nonce: string;
-    originSubject: string;
-    parentCapabilityId?: string;
-    parentReceiptHash?: string;
-    parentReceiptId?: string;
-    parentRequestId: string;
-    parentSessionAnchor?: {
-      sessionAnchorHash: string;
-      sessionAnchorId: string;
-    };
-    schema: "chio.call_chain_continuation.v1";
-    signer: string;
-    subject: string;
-    tokenId: string;
-  }
-}
-
-// -----------------------------------------------------------------------------
 // Source: spec/schemas/chio-wire/v1/capability/capabilities.schema.json
 export namespace Capability_Capabilities {
   /**
@@ -1216,22 +1184,6 @@ export namespace Capability_GovernedApprovalToken {
     expires_at: number;
     decision: "approved" | "denied";
     signature: GovernedApprovalSignature;
-  }
-}
-
-// -----------------------------------------------------------------------------
-// Source: spec/schemas/chio-wire/v1/capability/governed-upstream-call-chain-proof.schema.json
-export namespace Capability_GovernedUpstreamCallChainProof {
-  export interface ChioGovernedUpstreamCallChainProofSignedBody {
-    chainId: string;
-    delegatorSubject: string;
-    expiresAt: number;
-    issuedAt: number;
-    originSubject: string;
-    parentReceiptId: string;
-    parentRequestId: string;
-    signer: string;
-    subject: string;
   }
 }
 
@@ -5815,7 +5767,7 @@ export namespace Export_BundleVerifyReport {
   export interface ChioBundleVerifyReport {
     schema: "chio.bundle-verify-report.v1";
     /**
-     * The kernel key that signed the export envelope, in `PublicKey::to_hex` form.
+     * The kernel key that signed the export envelope, in pk1. text.
      */
     envelope_signer: string;
     manifest_sha256: string;
@@ -6020,66 +5972,6 @@ export namespace Federation_FederatedDelegationPolicy {
 }
 
 // -----------------------------------------------------------------------------
-// Source: spec/schemas/chio-wire/v1/federation/federation-activation-exchange.schema.json
-export namespace Federation_FederationActivationExchange {
-  export interface ChioFederationActivationExchangeSignedBody {
-    activationRef: {
-      artifactId: string;
-      kind: string;
-      operatorId: string;
-      schema: string;
-      sha256: string;
-      uri: string;
-    };
-    delegationControl: {
-      attenuationRequired: boolean;
-      delegateOperatorId: string;
-      delegatorOperatorId: string;
-      maxHops: number;
-      visibilityOnlyUntilLocalActivation: boolean;
-    };
-    exchangeId: string;
-    expiresAt: number;
-    governingCharterRef: {
-      artifactId: string;
-      kind: string;
-      operatorId: string;
-      schema: string;
-      sha256: string;
-      uri: string;
-    };
-    importControl: {
-      allowVisibilityWithoutRuntimeTrust: boolean;
-      explicitLocalActivationRequired: boolean;
-      manualReviewRequired: boolean;
-      prohibitAmbientRuntimeAdmission: boolean;
-      rejectStaleInputs: boolean;
-    };
-    issuedAt: number;
-    listingId: string;
-    listingRef: {
-      artifactId: string;
-      kind: string;
-      operatorId: string;
-      schema: string;
-      sha256: string;
-      uri: string;
-    };
-    note: string;
-    schema: "chio.federation-activation-exchange.v1";
-    scope: {
-      allowedActorKinds: string[];
-      allowedAdmissionClasses: string[];
-      namespace: string;
-      policyReference: string;
-      subjectOperatorId: string;
-    };
-    sourceOperatorId: string;
-    targetOperatorId: string;
-  }
-}
-
-// -----------------------------------------------------------------------------
 // Source: spec/schemas/chio-wire/v1/federation/federation-kernel-handshake.schema.json
 export namespace Federation_FederationKernelHandshake {
   export interface ChioFederationKernelHandshakeSignedBody {
@@ -6167,125 +6059,6 @@ export namespace Federation_FederationPolicy {
 }
 
 // -----------------------------------------------------------------------------
-// Source: spec/schemas/chio-wire/v1/federation/federation-qualification-matrix.schema.json
-export namespace Federation_FederationQualificationMatrix {
-  export interface ChioFederationQualificationMatrixSignedBody {
-    cases: {
-      expectedOutcome: string;
-      id: string;
-      name: string;
-      notes: string;
-      observedOutcome: string;
-      requirementIds: string[];
-      scenario: string;
-    }[];
-    exchangeRef: string;
-    profileId: string;
-    quorumReportRef: string;
-    reputationClearingRef: string;
-    schema: "chio.federation-qualification-matrix.v1";
-  }
-}
-
-// -----------------------------------------------------------------------------
-// Source: spec/schemas/chio-wire/v1/federation/federation-quorum-report.schema.json
-export namespace Federation_FederationQuorumReport {
-  export interface ChioFederationQuorumReportSignedBody {
-    antiEclipsePolicy: {
-      maxUpstreamHops: number;
-      minimumDistinctOperators: number;
-      requireIndexerObservation: boolean;
-      requireOriginPublisher: boolean;
-    };
-    finalState: string;
-    generatedAt: number;
-    listingId: string;
-    maxReplicaAgeSecs: number;
-    namespace: string;
-    note: string;
-    originOperatorId: string;
-    publishers: {
-      freshness: {
-        ageSecs: number;
-        generatedAt: number;
-        maxAgeSecs: number;
-        state: string;
-        validUntil: number;
-      };
-      observedAt: number;
-      observedListingSha256: string;
-      publisher: {
-        operatorId: string;
-        operatorName: string;
-        registryUrl: string;
-        role: string;
-        upstreamRegistryUrls?: string[];
-      };
-      reportRef: {
-        artifactId: string;
-        kind: string;
-        operatorId: string;
-        schema: string;
-        sha256: string;
-        uri: string;
-      };
-      upstreamHopCount: number;
-    }[];
-    quorumThreshold: number;
-    reportId: string;
-    schema: "chio.federation-quorum-report.v1";
-  }
-}
-
-// -----------------------------------------------------------------------------
-// Source: spec/schemas/chio-wire/v1/federation/federation-reputation-clearing.schema.json
-export namespace Federation_FederationReputationClearing {
-  export interface ChioFederationReputationClearingSignedBody {
-    acceptedInputIds: string[];
-    admissionPolicyRef: string;
-    clearingId: string;
-    continuity: {
-      continuityId: string;
-    };
-    effectiveAdmissionClass: string;
-    generatedAt: number;
-    inputs: {
-      artifactRef: {
-        artifactId: string;
-        kind: string;
-        operatorId: string;
-        schema: string;
-        sha256: string;
-        uri: string;
-      };
-      blocking: boolean;
-      expiresAt: number;
-      issuerIndependenceGroupId: string;
-      issuerOperatorId: string;
-      kind: string;
-      note: string;
-      publishedAt: number;
-      subjectKey: string;
-      weightBps: number;
-    }[];
-    localWeightingPolicyRef: string;
-    namespace: string;
-    note: string;
-    participatingOperatorIds: string[];
-    rejectedInputIds: string[];
-    schema: "chio.federation-reputation-clearing.v1";
-    subjectKey: string;
-    sybilControl: {
-      localWeightingRequired: boolean;
-      maximumInputsPerIssuer: number;
-      minimumIndependentIssuers: number;
-      negativeEventCorroborationRequired: boolean;
-      oracleCapBps: number;
-    };
-  }
-}
-
-// -----------------------------------------------------------------------------
 // Source: spec/schemas/chio-wire/v1/federation/governance-receipt-body.schema.json
 export namespace Federation_GovernanceReceiptBody {
   export interface ChioGovernanceReceiptV1SignedBody {
@@ -6298,21 +6071,6 @@ export namespace Federation_GovernanceReceiptBody {
     schema: "chio.governance-receipt.v1";
     stepSha256: string;
     workflowId: string;
-  }
-}
-
-// -----------------------------------------------------------------------------
-// Source: spec/schemas/chio-wire/v1/federation/transport-iroh-peer-directory-bundle.schema.json
-export namespace Federation_TransportIrohPeerDirectoryBundle {
-  export interface ChioFederationTransportIrohPeerDirectoryBundleSignedBody {
-    directorySha256: string;
-    expiresAtUnixMs: number;
-    issuedAtUnixMs: number;
-    issuer: string;
-    keyId: string;
-    previousVersionSha256: null | string;
-    schema: "chio.federation.transport.iroh.peer-directory-bundle.v1";
-    version: number;
   }
 }
 
@@ -8370,138 +8128,6 @@ export namespace Fiscal_FiscalScheduleBody {
 }
 
 // -----------------------------------------------------------------------------
-// Source: spec/schemas/chio-wire/v1/frost/dkg-package.schema.json
-export namespace Frost_DkgPackage {
-  export interface ChioFrostDkgPackageSignedBody {
-    ceremonyId: string;
-    keyEpoch: number;
-    packageDigest: string;
-    participantSetDigest: string;
-    round: string;
-    schema: "chio.frost.dkg-package.v1";
-    senderParticipantId: string;
-    transportKeyId: string;
-  }
-}
-
-// -----------------------------------------------------------------------------
-// Source: spec/schemas/chio-wire/v1/frost/frost-authorization-slot-checkpoint-body.schema.json
-export namespace Frost_FrostAuthorizationSlotCheckpointBody {
-  export interface ChioFrostAuthorizationSlotCheckpointV1SignedBody {
-    actionDigest: string;
-    aggregateSignatureDigest?: string;
-    anchorId: string;
-    anchorKeyId: string;
-    authorizationBlobDigest?: string;
-    authorizationId: string;
-    availabilityReceipt?: string;
-    clockHighWater: number;
-    domain: string;
-    keyEpoch: number;
-    ladderActionClass: string;
-    predecessorDigest?: string;
-    resourceFence: number;
-    resourceId: string;
-    resourceVersion: number;
-    rosterDigest: string;
-    schema: "chio.frost.authorization-slot-checkpoint.v1";
-    scopeId: string;
-    sessionId: string;
-    signingMessageDigest: string;
-    slotId: string;
-    slotVersion: number;
-    state: string;
-  }
-}
-
-// -----------------------------------------------------------------------------
-// Source: spec/schemas/chio-wire/v1/frost/frost-dkg-round2-sealed-body.schema.json
-export namespace Frost_FrostDkgRound2SealedBody {
-  export interface ChioFrostDkgRound2SealedV1SignedBody {
-    ciphertext: string;
-    metadata: {
-      ceremonyId: string;
-      keyEpoch: number;
-      participantSetDigest: string;
-      recipientParticipantId: string;
-      recipientSealingKeyId: string;
-      round: number;
-      schema: string;
-      senderEphemeralPublicKey: number[];
-      senderParticipantId: string;
-      suite: string;
-      transportKeyId: string;
-    };
-  }
-}
-
-// -----------------------------------------------------------------------------
-// Source: spec/schemas/chio-wire/v1/frost/frost-epoch-checkpoint-body.schema.json
-export namespace Frost_FrostEpochCheckpointBody {
-  export interface ChioFrostEpochCheckpointV1SignedBody {
-    activationFence: number;
-    activeRosterDigest: string;
-    activeRosterId: string;
-    anchorId: string;
-    anchorKeyId: string;
-    checkpointSequence: number;
-    clockHighWater: number;
-    groupPublicKeyDigest: string;
-    keyEpoch: number;
-    predecessorDigest?: string;
-    rotationAuthorizationDigest?: string;
-    schema: "chio.frost.epoch-checkpoint.v1";
-    scopeId: string;
-  }
-}
-
-// -----------------------------------------------------------------------------
-// Source: spec/schemas/chio-wire/v1/frost/frost-roster-body.schema.json
-export namespace Frost_FrostRosterBody {
-  export interface ChioFrostRosterV1SignedBody {
-    allowedDomains: string[];
-    authorityScope: string;
-    ceremonyTranscriptDigest: string;
-    groupPublicKey: string;
-    keyEpoch: number;
-    keyOrigin: string;
-    participantCount: number;
-    participants: {
-      participantId: string;
-      verificationShare: string;
-    }[];
-    predecessorRosterDigest?: string;
-    rosterAuthorityKeyId: string;
-    rosterId: string;
-    schema: "chio.frost.roster.v1";
-    scopeId: string;
-    suiteId: string;
-    threshold: number;
-    validFrom: number;
-    validUntil: number;
-  }
-}
-
-// -----------------------------------------------------------------------------
-// Source: spec/schemas/chio-wire/v1/iroh/revocation-signer-endorsement.schema.json
-export namespace Iroh_RevocationSignerEndorsement {
-  export interface ChioIrohRevocationSignerEndorsementSignedBody {
-    kernel_id: string;
-    oracle_public_key: string;
-    signer_id: string;
-  }
-}
-
-// -----------------------------------------------------------------------------
-// Source: spec/schemas/chio-wire/v1/iroh/transport-endorsement.schema.json
-export namespace Iroh_TransportEndorsement {
-  export interface ChioIrohTransportEndorsementSignedBody {
-    kernel_id: string;
-    transport_endpoint_id: string;
-  }
-}
-
-// -----------------------------------------------------------------------------
 // Source: spec/schemas/chio-wire/v1/jsonrpc/notification.schema.json
 export namespace Jsonrpc_Notification {
   /**
@@ -9281,13 +8907,12 @@ export namespace Kernel_CheckpointStatement {
     batch_end_seq: number;
     batch_start_seq: number;
     chain_root?: string;
-    checkpoint_seq?: number;
+    checkpoint_seq: number;
     issued_at: number;
-    kernel_key: string;
     merkle_root: string;
-    previous_checkpoint_sha256?: null | string;
+    previous_checkpoint_sha256?: string;
     schema: "chio.checkpoint_statement.v1";
-    smuggled?: string;
+    signer: string;
     tree_size: number;
   }
 }
@@ -9643,29 +9268,6 @@ export namespace Kernel_OperationExecutionNonceBody {
 }
 
 // -----------------------------------------------------------------------------
-// Source: spec/schemas/chio-wire/v1/kernel/request-lineage-record.schema.json
-export namespace Kernel_RequestLineageRecord {
-  export interface ChioRequestLineageRecordSignedBody {
-    capabilityId: string;
-    continuationTokenId: string;
-    evidenceClass: string;
-    intentHash: string;
-    issuerKey: string;
-    lineageMode: string;
-    operationKind: string;
-    parentRequestId: string;
-    requestId: string;
-    schema: "chio.request_lineage_record.v1";
-    sessionAnchor: {
-      sessionAnchorHash: string;
-      sessionAnchorId: string;
-    };
-    startedAt: number;
-    subjectKey: string;
-  }
-}
-
-// -----------------------------------------------------------------------------
 // Source: spec/schemas/chio-wire/v1/kernel/session-anchor.schema.json
 export namespace Kernel_SessionAnchor {
   export interface ChioSessionAnchorSignedBody {
@@ -9725,7 +9327,6 @@ export namespace Kernel_SessionAnchor {
 export namespace Kernel_SessionComplianceCertificate {
   export interface ChioSessionComplianceCertificateSignedBody {
     all_signatures_valid: boolean;
-    crypto_floor: string;
     issued_at: number;
     policy_hash: string;
     receipt_count: number;
@@ -10154,12 +9755,12 @@ export namespace Kernel_ToolCallResponse {
      */
     bbs_projection_version?: "chio.bbs-projection.receipt.v1";
     /**
-     * Kernel public key (for verification without out-of-band lookup). Supports Ed25519, uncompressed SEC1 P-256/P-384, and algorithm-coupled classical plus ML-DSA-65 hybrid envelopes accepted by `PublicKey::from_hex`.
+     * Kernel ML-DSA-87 public key in pk1. text (for verification without out-of-band lookup).
      */
     kernel_key: string;
     bbs_signature?: BbsReceiptSignature;
     /**
-     * Hex-encoded signature over canonical JSON of ChioReceiptSigningBody { id, body: ChioReceiptIdInput, bbs_signature? }. Supports Ed25519, byte-aligned DER P-256/P-384, and algorithm-coupled classical plus ML-DSA-65 hybrid envelopes; cryptographic DER validity is checked by the verifier.
+     * ML-DSA-87 signature in sig1. text over canonical JSON of ChioReceiptSigningBody { id, body: ChioReceiptIdInput, bbs_signature? }.
      */
     signature: string;
   };
@@ -18979,23 +18580,6 @@ export namespace Pheromone_PheromonePeerDirectoryBundleBody {
 }
 
 // -----------------------------------------------------------------------------
-// Source: spec/schemas/chio-wire/v1/pheromone/pheromone-query-report-body.schema.json
-export namespace Pheromone_PheromoneQueryReportBody {
-  export interface ChioPheromoneQueryReportV1SignedBody {
-    accepted: boolean;
-    concentration: {
-      distinctOriginPairs: number;
-      evaluatedAtUnixMs: number;
-      reputationEpoch: number;
-      subjectClass: string;
-      subjectClassNamespace: string;
-      totalStrength: number;
-    };
-    schema: "chio.pheromone.query-report.v1";
-  }
-}
-
-// -----------------------------------------------------------------------------
 // Source: spec/schemas/chio-wire/v1/pheromone/pheromone-relay-alert-assurance-archive-package-manifest-body.schema.json
 export namespace Pheromone_PheromoneRelayAlertAssuranceArchivePackageManifestBody {
   export interface ChioPheromoneRelayAlertAssuranceArchivePackageManifestV1SignedBody {
@@ -19451,26 +19035,6 @@ export namespace Provenance_Context {
 }
 
 // -----------------------------------------------------------------------------
-// Source: spec/schemas/chio-wire/v1/provenance/provenance-stamp.schema.json
-export namespace Provenance_ProvenanceStamp {
-  export interface ChioProvenanceStampSignedBody {
-    api_version: string;
-    principal: {
-      account_id: string;
-      assumed_role_session_arn: null;
-      caller_arn: string;
-      kind: string;
-    };
-    provider: string;
-    received_at: {
-      nanos_since_epoch: number;
-      secs_since_epoch: number;
-    };
-    request_id: string;
-  }
-}
-
-// -----------------------------------------------------------------------------
 // Source: spec/schemas/chio-wire/v1/provenance/stamp.schema.json
 export namespace Provenance_Stamp {
   /**
@@ -19720,30 +19284,6 @@ export namespace Receipt_AdmissionMetadata {
         record_sha256: Digest;
       };
     };
-  }
-}
-
-// -----------------------------------------------------------------------------
-// Source: spec/schemas/chio-wire/v1/receipt/ag-ui-receipt.schema.json
-export namespace Receipt_AgUiReceipt {
-  export interface ChioAgUiReceiptSignedBody {
-    agent_id: string;
-    allowed: boolean;
-    capability_id: string;
-    classification: string;
-    denial_reason?: string;
-    event_id: string;
-    event_type: string;
-    id: string;
-    kernel_key: string;
-    payload_hash: string;
-    session_id?: string;
-    target?: {
-      component_id?: string;
-      component_type: string;
-    };
-    timestamp: number;
-    transport: string;
   }
 }
 
@@ -20876,28 +20416,6 @@ export namespace Receipt_ReceiptBody {
             swarm_evidence_sha256: string;
             treaty_evidence_sha256: string;
           };
-          pheromone_advisory?: {
-            accepted: boolean;
-            distinctOriginPairs: number;
-            evaluatedAtUnixMs: number;
-            observeOnly: boolean;
-            reputationEpoch: number;
-            sourceReportSha256: string;
-            subjectClass: string;
-            subjectClassNamespace: string;
-            totalStrength: number;
-          };
-          pheromone_policy_decision?: {
-            decision: string;
-            enforced: boolean;
-            peerWeightsSha256: string;
-            policyId: string;
-            policySha256: string;
-            queryReportSha256: string;
-            reasonCode: string;
-            reputationEpoch: number;
-            schema: string;
-          };
           step_index?: number;
           trust_bundle_sha256?: string;
           verification_context_sha256?: string;
@@ -21296,12 +20814,12 @@ export namespace Receipt_Record {
      */
     bbs_projection_version?: "chio.bbs-projection.receipt.v1";
     /**
-     * Kernel public key (for verification without out-of-band lookup). Supports Ed25519, uncompressed SEC1 P-256/P-384, and algorithm-coupled classical plus ML-DSA-65 hybrid envelopes accepted by `PublicKey::from_hex`.
+     * Kernel ML-DSA-87 public key in pk1. text (for verification without out-of-band lookup).
      */
     kernel_key: string;
     bbs_signature?: BbsReceiptSignature;
     /**
-     * Hex-encoded signature over canonical JSON of ChioReceiptSigningBody { id, body: ChioReceiptIdInput, bbs_signature? }. Supports Ed25519, byte-aligned DER P-256/P-384, and algorithm-coupled classical plus ML-DSA-65 hybrid envelopes; cryptographic DER validity is checked by the verifier.
+     * ML-DSA-87 signature in sig1. text over canonical JSON of ChioReceiptSigningBody { id, body: ChioReceiptIdInput, bbs_signature? }.
      */
     signature: string;
   };
@@ -21448,11 +20966,11 @@ export namespace Receipt_SettlementClosure {
       | [RailRef, RailRef, RailRef, RailRef, RailRef, RailRef, RailRef, RailRef];
     observed_at: number;
     /**
-     * Self-describing public key encoding (`PublicKey::to_hex`): bare Ed25519 hex, `p256:`, `p384:` or `hybrid:`.
+     * ML-DSA-87 public key in pk1. text.
      */
     kernel_key: string;
     /**
-     * Self-describing signature encoding: bare Ed25519 hex, `p256:` or `p384:` DER hex, or the hybrid form.
+     * ML-DSA-87 signature in sig1. text.
      */
     signature: string;
   }
@@ -24217,12 +23735,12 @@ export namespace Recovery_CommandResult {
      */
     bbs_projection_version?: "chio.bbs-projection.receipt.v1";
     /**
-     * Kernel public key (for verification without out-of-band lookup). Supports Ed25519, uncompressed SEC1 P-256/P-384, and algorithm-coupled classical plus ML-DSA-65 hybrid envelopes accepted by `PublicKey::from_hex`.
+     * Kernel ML-DSA-87 public key in pk1. text (for verification without out-of-band lookup).
      */
     kernel_key: string;
     bbs_signature?: BbsReceiptSignature;
     /**
-     * Hex-encoded signature over canonical JSON of ChioReceiptSigningBody { id, body: ChioReceiptIdInput, bbs_signature? }. Supports Ed25519, byte-aligned DER P-256/P-384, and algorithm-coupled classical plus ML-DSA-65 hybrid envelopes; cryptographic DER validity is checked by the verifier.
+     * ML-DSA-87 signature in sig1. text over canonical JSON of ChioReceiptSigningBody { id, body: ChioReceiptIdInput, bbs_signature? }.
      */
     signature: string;
   };
@@ -66183,11 +65701,11 @@ export namespace RootAuthority_IdpKeySnapshot {
     keys: Jwk[];
     observed_at: number;
     /**
-     * Self-describing public key encoding (`PublicKey::to_hex`): bare Ed25519 hex, `p256:`, `p384:` or `hybrid:`.
+     * ML-DSA-87 public key in pk1. text.
      */
     exchange_key: string;
     /**
-     * Self-describing signature encoding: bare Ed25519 hex, `p256:` or `p384:` DER hex, or the hybrid form.
+     * ML-DSA-87 signature in sig1. text.
      */
     signature: string;
   }
@@ -66215,7 +65733,7 @@ export namespace RootAuthority_RevocationRequest {
      */
     target_capability_id: string;
     /**
-     * Self-describing public key encoding (`PublicKey::to_hex`): bare Ed25519 hex, `p256:`, `p384:` or `hybrid:`.
+     * ML-DSA-87 public key in pk1. text.
      */
     revoker_key: string;
     /**
@@ -66225,7 +65743,7 @@ export namespace RootAuthority_RevocationRequest {
     reason: string;
     issued_at: number;
     /**
-     * Self-describing signature encoding: bare Ed25519 hex, `p256:` or `p384:` DER hex, or the hybrid form.
+     * ML-DSA-87 signature in sig1. text.
      */
     signature: string;
   }
@@ -66529,7 +66047,7 @@ export namespace RootAuthority_RootPolicy {
     valid_from: number;
     valid_until: number;
     /**
-     * Self-describing signature encoding: bare Ed25519 hex, `p256:` or `p384:` DER hex, or the hybrid form.
+     * ML-DSA-87 signature in sig1. text.
      */
     signature: string;
   }
@@ -66892,10 +66410,12 @@ export namespace RootAuthority_VerifierTrust {
   export interface ChioVerifierTrust {
     schema: "chio.verifier-trust.v1";
     /**
+     * Pinned kernels. Each pairs the Receipt key that signs a kernel's receipts and export envelopes with the Checkpoint key, if any, that signs its checkpoints. An inclusion proof binds a receipt only to a checkpoint of the same kernel. Receipt keys are unique.
+     *
      * @minItems 1
      * @maxItems 64
      */
-    kernel_keys: [string, ...string[]];
+    kernels: [PinnedKernel, ...PinnedKernel[]];
     /**
      * Keys that may sign anchored roots.
      *
@@ -66924,14 +66444,10 @@ export namespace RootAuthority_VerifierTrust {
      */
     pep_keys?: {
       /**
-       * Self-describing public key encoding (`PublicKey::to_hex`): bare Ed25519 hex, `p256:`, `p384:` or `hybrid:`.
+       * ML-DSA-87 public key in pk1. text.
        */
       [k: string]: string;
     };
-    /**
-     * @maxItems 64
-     */
-    checkpoint_keys?: string[];
     checkpoint_trust_anchor?: CheckpointTrustAnchorBinding;
     /**
      * @maxItems 5
@@ -66961,6 +66477,16 @@ export namespace RootAuthority_VerifierTrust {
           "identity_root" | "delegation_chain" | "decision" | "content" | "settlement",
           "identity_root" | "delegation_chain" | "decision" | "content" | "settlement"
         ];
+  }
+  export interface PinnedKernel {
+    /**
+     * ML-DSA-87 public key in pk1. text.
+     */
+    receipt: string;
+    /**
+     * ML-DSA-87 public key in pk1. text.
+     */
+    checkpoint?: string;
   }
   /**
    * The checkpoint publication binding the verifier accepts as a trust anchor. Absent: publication claims stay transparency previews.
@@ -67065,52 +66591,6 @@ export namespace Runtime_RevocationFreshnessProofSignature {
     schema: "chio.runtime.revocation-freshness-proof-signature.v1";
     sequence: number;
     subjectCapabilityDigest?: string;
-  }
-}
-
-// -----------------------------------------------------------------------------
-// Source: spec/schemas/chio-wire/v1/runtime/runtime-peer-weights-body.schema.json
-export namespace Runtime_RuntimePeerWeightsBody {
-  export interface ChioRuntimePeerWeightsV1SignedBody {
-    expiresAtUnixMs: number;
-    issuedAtUnixMs: number;
-    keyId: string;
-    reputationEpoch: number;
-    schema: "chio.runtime.peer-weights.v1";
-    verifierId: string;
-    weights: {
-      peerKernelId: string;
-      weight: number;
-    }[];
-  }
-}
-
-// -----------------------------------------------------------------------------
-// Source: spec/schemas/chio-wire/v1/runtime/runtime-pheromone-policy-body.schema.json
-export namespace Runtime_RuntimePheromonePolicyBody {
-  export interface ChioRuntimePheromonePolicyV1SignedBody {
-    allowedReputationEpochs: number[];
-    expiresAtUnixMs: number;
-    issuedAtUnixMs: number;
-    keyId: string;
-    maxQueryReportAgeMs: number;
-    minDistinctOriginPairs: number;
-    mode: string;
-    peerWeightsSha256: string;
-    policyId: string;
-    policyVersion: number;
-    rules: {
-      actionClassId: string;
-      direction: string;
-      effect: string;
-      ruleId: string;
-      subjectClass: string;
-      subjectClassNamespace: string;
-      thresholdTotalStrength: number;
-    }[];
-    runtimeTrustBundleSha256: string;
-    schema: "chio.runtime.pheromone-policy.v1";
-    verifierId: string;
   }
 }
 
@@ -67570,6 +67050,38 @@ export namespace RuntimeAttestation_VerifierDescriptor {
     signingKeyFingerprints: string[];
     verifier: string;
     verifierFamily: string;
+  }
+}
+
+// -----------------------------------------------------------------------------
+// Source: spec/schemas/chio-wire/v1/seal/seal-key-delegation.schema.json
+export namespace Seal_SealKeyDelegation {
+  /**
+   * A cold-root SLH-DSA-SHA2-256s seal over the signing wrapper of a seal-key delegation or revocation body. A checkpoint_seal statement names one key log and the first log position it covers; a release_seal statement names neither. A revoke carries delegation_body_digest, the 0x-prefixed SHA-256 of the granting statement's signing wrapper. The seal is not a role signature: the cold root has no role.
+   */
+  export interface ChioSealKeyDelegationV1SealedStatement {
+    body: {
+      [k: string]: unknown;
+    };
+    seal: string;
+  }
+}
+
+// -----------------------------------------------------------------------------
+// Source: spec/schemas/chio-wire/v1/seal/seal-operator-enrolment.schema.json
+export namespace Seal_SealOperatorEnrolment {
+  /**
+   * A cold-root SLH-DSA-SHA2-256s seal over the signing wrapper of an operator-key enrolment or revocation body. It enrols, out of log, the bootstrap key (KeyLogPolicy.bootstrap_key, binding key_log_bootstrap) for one derived key-log id: 0x and lowercase hex SHA-256("chio.key-log.log-id.v1" || 0x00 || canonical Genesis body without log_id). It is not the KeyLogOperator checkpoint key. It has no tree position and creates no log leaf. The seal is not a role signature: the cold root has no role.
+   */
+  export interface ChioSealOperatorEnrolmentV1SealedStatement {
+    body: {
+      schema: "chio.seal.operator-enrolment.v1";
+      action: "enrol" | "revoke";
+      log_id: string;
+      operator_key: string;
+      issued_at: number;
+    };
+    seal: string;
   }
 }
 
@@ -75281,24 +74793,6 @@ export namespace Security_SignedToolManifestV1 {
 }
 
 // -----------------------------------------------------------------------------
-// Source: spec/schemas/chio-wire/v1/security/signed-watermark-envelope.schema.json
-export namespace Security_SignedWatermarkEnvelope {
-  export interface ChioSignedWatermarkEnvelopeSignedBody {
-    application_id: string;
-    encoding: string;
-    expires_at_unix_ms: number;
-    issued_at_unix_ms: number;
-    key_id: string;
-    marker_ref: string;
-    sequence: number;
-    session_id: string;
-    source_receipt_id: string;
-    tenant_id: string;
-    tool_id: string;
-  }
-}
-
-// -----------------------------------------------------------------------------
 // Source: spec/schemas/chio-wire/v1/security/tool-flow-declaration.schema.json
 export namespace Security_ToolFlowDeclaration {
   export type FlowIdentifier = string;
@@ -75483,8 +74977,7 @@ export namespace Security_TripwireObservationReceiptBodyV1 {
       | "credential_artifact"
       | "file_marker"
       | "browser_cookie"
-      | "internal_hostname"
-      | "signed_watermark";
+      | "internal_hostname";
     artifact_id_hash: Digest;
     artifact_version_hash: Digest;
     observation_hash: Digest;
@@ -77511,531 +77004,6 @@ export namespace Underwriting_PolicyInput {
       supportedReasons: string[];
       version: string;
     };
-  }
-}
-
-// -----------------------------------------------------------------------------
-// Source: spec/schemas/chio-wire/v1/web3/web3-settlement-proof-bundle-body.schema.json
-export namespace Web3_Web3SettlementProofBundleBody {
-  export interface ChioWeb3SettlementProofBundleV1SignedBody {
-    bundle_id: string;
-    chain_id: string;
-    chain_snapshot: {
-      beneficiary_identity_binding: {
-        certificate: {
-          chain_scope: string[];
-          chio_identity: string;
-          chio_public_key: string;
-          expires_at: number;
-          issued_at: number;
-          nonce: string;
-          purpose: string[];
-          schema: string;
-          settlement_address: string;
-        };
-        signature: string;
-      };
-      block: {
-        block_hash: string;
-        block_number: number;
-        transaction_hashes: string[];
-      };
-      bond: {
-        bond_vault_contract: string;
-        bond_vault_runtime_codehash: string;
-        minimum_required_amount: {
-          currency: string;
-          units: number;
-        };
-        posted_amount: {
-          currency: string;
-          units: number;
-        };
-      };
-      chain_id: string;
-      escrow: {
-        beneficiary_address: string;
-        escrow_contract: string;
-        escrow_id: string;
-        escrow_runtime_codehash: string;
-        locked_amount: {
-          currency: string;
-          units: number;
-        };
-        refund_event?: {
-          amount: {
-            currency: string;
-            units: number;
-          };
-          block: {
-            block_hash: string;
-            block_number: number;
-            transaction_hashes: string[];
-          };
-          escrow_id: string;
-          refund_tx_hash: string;
-        };
-        refunded: boolean;
-        release_event?: {
-          amount: {
-            currency: string;
-            units: number;
-          };
-          block: {
-            block_hash: string;
-            block_number: number;
-            transaction_hashes: string[];
-          };
-          escrow_id: string;
-          partial: boolean;
-          receipt_hash: string;
-          release_tx_hash: string;
-          remaining_amount: {
-            currency: string;
-            units: number;
-          };
-        };
-        released_amount: {
-          currency: string;
-          units: number;
-        };
-        settlement_token_address: string;
-      };
-      identity_registry_address: string;
-      identity_registry_operator?: {
-        active: boolean;
-        block_hash: string;
-        block_number: number;
-        identity_registry_contract: string;
-        operator_address: string;
-        operator_epoch: number;
-        operator_key_hash: string;
-        settlement_key: string;
-      };
-      identity_registry_runtime_codehash: string;
-      latest_block_number: number;
-      max_block_lag: number;
-      observed_block_number: number;
-      registry_root: string;
-      root_registry_address: string;
-      root_registry_runtime_codehash: string;
-    };
-    collateral_position_ref?: string;
-    commerce_order_id: string;
-    deployment_provenance: {
-      approval_hash: string;
-      bond_vault_contract: string;
-      bond_vault_runtime_codehash: string;
-      chain_id: string;
-      contract_package_id: string;
-      create2_factory: string;
-      escrow_contract: string;
-      escrow_runtime_codehash: string;
-      identity_registry_address: string;
-      identity_registry_runtime_codehash: string;
-      provenance_id: string;
-      reviewed_manifest_hash: string;
-      root_registry_address: string;
-      root_registry_runtime_codehash: string;
-      salt_namespace: string;
-      settlement_token_address: string;
-    };
-    dispute_posture: string;
-    dispute_snapshot: {
-      chain_event_blocks?: {
-        block_hash: string;
-        block_number: number;
-        transaction_hashes: string[];
-      }[];
-      chain_event_tx_hashes: string[];
-      challenge_window_secs: number;
-      dispute_id: string;
-      linked_receipt_ids: string[];
-      observed_at: number;
-      open_dispute_count: number;
-      posture: string;
-      schema: string;
-      window_closed_at: number;
-    };
-    guarantee_decision_ref?: string;
-    observed_confirmations: number;
-    order_binding: {
-      beneficiary_address: string;
-      chain_id: string;
-      commerce_order_id: string;
-      custody_provider_id: string;
-      escrow_id: string;
-      settlement_amount: {
-        currency: string;
-        units: number;
-      };
-      settlement_rail_id: string;
-      settlement_reference: string;
-      settlement_tx_hash: string;
-      transaction_passport_id: string;
-    };
-    public_witness?: {
-      anchor_tx_hash: string;
-      anchored_checkpoint_seq: number;
-      anchored_merkle_root: string;
-      body_hash: string;
-      bond_vault_contract: string;
-      bond_vault_runtime_codehash: string;
-      chain_id: string;
-      escrow_contract: string;
-      escrow_runtime_codehash: string;
-      identity_registry_address: string;
-      identity_registry_operator?: {
-        active: boolean;
-        block_hash: string;
-        block_number: number;
-        identity_registry_contract: string;
-        operator_address: string;
-        operator_epoch: number;
-        operator_key_hash: string;
-        settlement_key: string;
-      };
-      identity_registry_runtime_codehash: string;
-      mode: string;
-      observed_at: number;
-      registry_root: string;
-      root_registry_address: string;
-      root_registry_runtime_codehash: string;
-      settlement_token_address: string;
-      witness_id: string;
-    };
-    required_confirmations: number;
-    schema: "chio.web3-settlement-proof-bundle.v1";
-    settlement_receipt: {
-      dispatch: {
-        beneficiary_address: string;
-        bond?: {
-          body: {
-            bondId: string;
-            expiresAt: number;
-            issuedAt: number;
-            lifecycleState: string;
-            report: {
-              disposition: string;
-              exposure: {
-                actionableReceipts: number;
-                activeDecisions: number;
-                currencies: string[];
-                failedSettlementReceipts: number;
-                matchingDecisions: number;
-                matchingReceipts: number;
-                mixedCurrencyBook: boolean;
-                pendingSettlementReceipts: number;
-                returnedDecisions: number;
-                returnedReceipts: number;
-                supersededDecisions: number;
-                truncatedDecisions: boolean;
-                truncatedReceipts: boolean;
-              };
-              filters: {
-                agentSubject: string;
-                decisionLimit: number;
-                receiptLimit: number;
-              };
-              generatedAt: number;
-              latestFacilityId: string;
-              prerequisites: {
-                activeFacilityMet: boolean;
-                activeFacilityRequired: boolean;
-                certificationMet: boolean;
-                certificationRequired: boolean;
-                currencyCoherent: boolean;
-                runtimeAssuranceMet: boolean;
-              };
-              schema: string;
-              scorecard: {
-                anomalyCount: number;
-                band: string;
-                confidence: string;
-                currencies: string[];
-                matchingDecisions: number;
-                matchingReceipts: number;
-                mixedCurrencyBook: boolean;
-                overallScore: number;
-                probationary: boolean;
-                returnedDecisions: number;
-                returnedReceipts: number;
-              };
-              supportBoundary: {
-                autonomyGatingSupported: boolean;
-                externalEscrowExecutionSupported: boolean;
-                reserveAccountingAuthoritative: boolean;
-              };
-            };
-            schema: string;
-          };
-          signature: string;
-          signerKey: string;
-        };
-        bond_vault_contract: string;
-        capital_instruction: {
-          body: {
-            action: string;
-            amount: {
-              currency: string;
-              units: number;
-            };
-            authorityChain: {
-              approvedAt: number;
-              authorityProof: {
-                body: {
-                  approvedAt: number;
-                  expiresAt: number;
-                  principalId: string;
-                  role: string;
-                  schema: string;
-                };
-                signature: string;
-                signerKey: string;
-              };
-              expiresAt: number;
-              note: string;
-              principalId: string;
-              role: string;
-            }[];
-            completionFlowRowId: string;
-            counterpartyId: string;
-            counterpartyRole: string;
-            description: string;
-            evidenceRefs: {
-              kind: string;
-              locator: string;
-              observedAt: number;
-              referenceId: string;
-            }[];
-            executionWindow: {
-              notAfter: number;
-              notBefore: number;
-            };
-            governedReceiptId: string;
-            instructionId: string;
-            intendedState: string;
-            issuedAt: number;
-            ownerRole: string;
-            query: {
-              agentSubject: string;
-              bondLimit: number;
-              facilityLimit: number;
-              lossEventLimit: number;
-              receiptLimit: number;
-            };
-            rail: {
-              custodyProviderId: string;
-              destinationAccountRef: string;
-              jurisdiction: string;
-              kind: string;
-              railId: string;
-              sourceAccountRef: string;
-            };
-            reconciledState: string;
-            schema: string;
-            sourceId: string;
-            sourceKind: string;
-            subjectKey: string;
-            supportBoundary: {
-              automaticDispatchSupported: boolean;
-              capitalBookAuthoritative: boolean;
-              custodyNeutralInstructionSupported: boolean;
-              externalExecutionAuthoritative: boolean;
-            };
-          };
-          signature: string;
-          signerKey: string;
-        };
-        chain_id: string;
-        contract_package_id: string;
-        dispatch_id: string;
-        escrow_contract: string;
-        escrow_id: string;
-        issued_at: number;
-        note: string;
-        operator_key_hash: string;
-        schema: string;
-        settlement_amount: {
-          currency: string;
-          units: number;
-        };
-        settlement_path: string;
-        settlement_token_address: string;
-        support_boundary: {
-          anchor_proof_required: boolean;
-          custody_boundary_explicit: boolean;
-          oracle_evidence_required_for_fx: boolean;
-          real_dispatch_supported: boolean;
-          reversal_supported: boolean;
-        };
-        trust_profile_id: string;
-      };
-      execution_receipt_id: string;
-      failure_reason?: string;
-      identity_registry_evidence?: {
-        active: boolean;
-        block_hash: string;
-        block_number: number;
-        chain_id: string;
-        identity_registry_contract: string;
-        observed_at: number;
-        operator_address: string;
-        operator_epoch: number;
-        operator_key_hash: string;
-        registered_at: number;
-        settlement_key: string;
-      };
-      issued_at: number;
-      lifecycle_state: string;
-      note: string;
-      observed_execution: {
-        amount: {
-          currency: string;
-          units: number;
-        };
-        externalReferenceId: string;
-        observedAt: number;
-      };
-      oracle_evidence?: {
-        authority: string;
-        base: string;
-        cache_age_seconds: number;
-        converted_cost_units: number;
-        feed_address: string;
-        grant_currency: string;
-        max_age_seconds: number;
-        oracle_public_key: string;
-        original_cost_units: number;
-        original_currency: string;
-        quote: string;
-        rate_denominator: number;
-        rate_numerator: number;
-        schema: string;
-        signature: string;
-        source: string;
-        updated_at: number;
-      };
-      reconciled_anchor_proof?: {
-        chain_anchor: {
-          anchored_checkpoint_seq: number;
-          anchored_merkle_root: string;
-          block_hash: string;
-          block_number: number;
-          chain_id: string;
-          contract_address: string;
-          operator_address: string;
-          operator_epoch: number;
-          operator_key_hash: string;
-          tx_hash: string;
-        };
-        checkpoint_statement: {
-          batch_end_seq: number;
-          batch_start_seq: number;
-          checkpoint_seq: number;
-          issued_at: number;
-          kernel_key: string;
-          merkle_root: string;
-          schema: string;
-          signature: string;
-          tree_size: number;
-        };
-        key_binding_certificate: {
-          certificate: {
-            chain_scope: string[];
-            chio_identity: string;
-            chio_public_key: string;
-            expires_at: number;
-            issued_at: number;
-            nonce: string;
-            purpose: string[];
-            schema: string;
-            settlement_address: string;
-          };
-          signature: string;
-        };
-        receipt: {
-          action: {
-            parameter_hash: string;
-            parameters: {
-              amount: number;
-              currency: string;
-              to: string;
-            };
-          };
-          boundary_class: string;
-          capability_id: string;
-          content_hash: string;
-          decision: {
-            verdict: string;
-          };
-          id: string;
-          kernel_key: string;
-          metadata: {
-            chio_receipt_signing_nonce: string;
-            financial: {
-              budget_remaining: number;
-              budget_total: number;
-              cost_charged: number;
-              currency: string;
-              delegation_depth: number;
-              grant_index: number;
-              oracle_evidence: {
-                authority: string;
-                base: string;
-                cache_age_seconds: number;
-                converted_cost_units: number;
-                feed_address: string;
-                grant_currency: string;
-                max_age_seconds: number;
-                oracle_public_key?: string;
-                original_cost_units: number;
-                original_currency: string;
-                quote: string;
-                rate_denominator: number;
-                rate_numerator: number;
-                schema: string;
-                signature?: string;
-                source: string;
-                updated_at: number;
-              };
-              payment_reference: string;
-              root_budget_holder: string;
-              settlement_status: string;
-            };
-          };
-          policy_hash: string;
-          receipt_kind: string;
-          redaction_mode: string;
-          signature: string;
-          timestamp: number;
-          tool_name: string;
-          tool_origin: string;
-          tool_server: string;
-          trust_level: string;
-        };
-        receipt_inclusion: {
-          checkpoint_seq: number;
-          merkle_root: string;
-          proof: {
-            audit_path: {}[];
-            leaf_index: number;
-            tree_size: number;
-          };
-        };
-        schema: string;
-      };
-      reversal_of?: string;
-      schema: string;
-      settled_amount: {
-        currency: string;
-        units: number;
-      };
-      settlement_reference: string;
-    };
-    sla_remedy_ref?: string;
-    slash_authority_ref?: string;
-    transaction_passport_id: string;
   }
 }
 

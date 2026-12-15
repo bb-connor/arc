@@ -633,19 +633,23 @@ where
     })
 }
 
-fn derive_federated_agent_keypair(
+/// The stable agent subject for an authenticated federated principal: a
+/// public-key-only child of the dedicated identity federation Subject seed.
+/// No signer and no seed bytes leave the keyring.
+fn derive_federated_agent_public_key(
     seed_path: &FsPath,
     federated_principal: &str,
-) -> Result<Keypair, CliError> {
-    let master_key = load_or_create_authority_keypair(seed_path)?;
-    let mut hasher = Sha256::new();
-    hasher.update(IDENTITY_FEDERATION_DERIVATION_LABEL);
-    hasher.update([0u8]);
-    hasher.update(master_key.seed_bytes());
-    hasher.update([0u8]);
-    hasher.update(federated_principal.as_bytes());
-    let digest = hasher.finalize();
-    let mut seed = [0u8; 32];
-    seed.copy_from_slice(&digest);
-    Ok(Keypair::from_seed(&seed))
+) -> Result<PublicKey, CliError> {
+    let parent = chio_control_plane::load_role_seed(
+        seed_path,
+        chio_control_plane::SeedBinding::Role(chio_core::crypto::AuthorityRole::Subject),
+    )?;
+    let label = std::str::from_utf8(IDENTITY_FEDERATION_DERIVATION_LABEL).map_err(|_| {
+        CliError::cli_other_error("identity federation label is not UTF-8".to_string())
+    })?;
+    parent
+        .derive_subject_public_key(label, federated_principal)
+        .map_err(|error| {
+            CliError::cli_other_error(format!("identity federation key derivation: {error}"))
+        })
 }
