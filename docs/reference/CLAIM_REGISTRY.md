@@ -38,7 +38,7 @@ and does not license claim wording.
 
 | Assumption ID | Status | Allowed wording | Evidence |
 | --- | --- | --- | --- |
-| `ASSUME-ED25519` | approved_with_scope | Concrete signature soundness depends on the audited ML-DSA-87 implementation contract (SLH-DSA-SHA2-256s for release manifests, the sealed archive and the cold root). | `audited_assumption` |
+| `ASSUME-ML-DSA-87` | approved_with_scope | Concrete signature soundness depends on the audited ML-DSA-87 implementation contract (SLH-DSA-SHA2-256s for release manifests, the sealed archive and the cold root). | `audited_assumption` |
 | `ASSUME-SHA256` | approved_with_scope | Concrete receipt/checkpoint collision resistance depends on the audited SHA-256 contract. | `audited_assumption` |
 | `ASSUME-CANONICAL-JSON` | approved_with_scope | Signed payload stability depends on byte-for-byte production agreement with the mechanized UTF-8 projection; float rendering and float-bearing compound receipt fields remain outside the modeled domain. | `audited_assumption` |
 | `ASSUME-OS-CLOCK` | approved_with_scope | Time-window proofs rely on the injected deployment clock meeting the operator's accepted tolerance. | `audited_assumption` |
