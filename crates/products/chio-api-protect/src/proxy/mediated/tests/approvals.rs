@@ -119,7 +119,10 @@ impl ApprovalHarness {
                 self.directory.path().join("revocations.db"),
             )?);
         let evidence_path = self.directory.path().join("receipts.db");
-        let evidence = Arc::new(chio_store_sqlite::SqliteReceiptStore::open(&evidence_path)?);
+        let evidence = Arc::new(chio_store_sqlite::SqliteReceiptStore::open(
+            &evidence_path,
+            crate::proxy::test_custody::signers().receipt_trust()?,
+        )?);
         let policy_hash = chio_core_types::sha256_hex(policy.as_bytes());
         let mut kernel = build_mediation_kernel(
             &crate::proxy::test_custody::signers_with_capability(&self.signer),
