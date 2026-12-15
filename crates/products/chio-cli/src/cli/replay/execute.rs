@@ -542,31 +542,10 @@ capabilities: {}
         path
     }
 
-    /// Fresh kernel role seed files under `dir`, with their enrolled keys.
-    fn kernel_roles(dir: &std::path::Path) -> crate::KernelRoleSeedFiles {
-        use chio_core::crypto::AuthorityRole;
-        use chio_keyring::seed_file::SeedBinding;
-        let write = |role: AuthorityRole| {
-            let path = dir.join(format!("kernel-{}.seed", role.as_str()));
-            let seed = chio_keyring::write_new_seed_file(&path, SeedBinding::Role(role))
-                .expect("write kernel role seed");
-            (Some(path), Some(seed.public_key()))
-        };
-        let (receipt_seed_file, receipt_key) = write(AuthorityRole::Receipt);
-        let (dispatch_seed_file, dispatch_key) = write(AuthorityRole::Dispatch);
-        let (capability_seed_file, capability_key) = write(AuthorityRole::Capability);
-        crate::KernelRoleSeedFiles {
-            receipt_seed_file,
-            receipt_key,
-            dispatch_seed_file,
-            dispatch_key,
-            capability_seed_file,
-            capability_key,
-        }
-    }
-
     fn traffic_args(ndjson_path: PathBuf, tenant_pubkey: PathBuf) -> TrafficArgs {
-        let kernel_roles = kernel_roles(ndjson_path.parent().expect("capture directory"));
+        let kernel_roles = crate::KernelRoleSeedFiles::fresh_for_tests(
+            ndjson_path.parent().expect("capture directory"),
+        );
         TrafficArgs {
             from: ndjson_path,
             schema: "chio-tee-frame.v1".to_string(),

@@ -2055,7 +2055,10 @@ pub(crate) mod tests {
         let distinct = parse_keyring_public_key(&startup.config.bootstrap_public_key).test_unwrap();
         for pins in [&startup.ledger.pins, &recovered.ledger.pins] {
             pins.require_distinct(&distinct).test_unwrap();
-            assert!(pins.require_distinct(pin).is_err());
+            assert!(matches!(
+                pins.require_distinct(pin),
+                Err(error) if error.to_string().contains("migration signers must be distinct from all key-log keys")
+            ));
         }
     }
 
@@ -2065,7 +2068,14 @@ pub(crate) mod tests {
         let mut config: KeyringRuntimeConfig = serde_json::from_value(value).test_unwrap();
         config.migration_ledger().test_unwrap();
         config.operator_public_key.push('=');
-        assert!(config.migration_ledger().is_err());
+        let parser = chio_core::PublicKey::from_text(&config.operator_public_key)
+            .err()
+            .test_unwrap()
+            .to_string();
+        assert!(matches!(
+            config.migration_ledger(),
+            Err(error) if error.to_string().contains(&parser)
+        ));
     }
 
     #[test]

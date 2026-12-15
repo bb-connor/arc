@@ -3,7 +3,7 @@ use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
-use chio_core::crypto::{Keypair, PublicKey};
+use chio_core::crypto::PublicKey;
 use chio_kernel::admission_operation::{
     DurableAdmissionMode, OriginalAdmissionAuthorities, StoreMutationFence,
 };
@@ -1360,6 +1360,130 @@ mod tests {
     }
 
     #[cfg(unix)]
+    #[test]
+    fn unchecked_relocation_validates_identity_before_any_import_mutation(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let temp = private_tempdir()?;
+        let original = temp.path().join("original");
+        fs::create_dir(&original)?;
+        fs::set_permissions(&original, fs::Permissions::from_mode(0o700))?;
+        let database = original.join("authority.db");
+        let receipt = crate::test_keys::durable_kernel_keypair();
+        let receipt_key = receipt.public_key();
+        drop(DurableAdmissionRuntime::open(&database, &receipt_key)?);
+        let inputs = crate::kernel_builder::tests::inputs(receipt)?;
+        let bindings: Arc<dyn DurableAuthorityBindings> =
+            Arc::new(FixedBindings(inputs.authorities.clone()));
+        let originals = chio_kernel::test_support::RetainedTestOrigins::new();
+        let custody = || DurableAdmissionCustody::file_backed(bindings.clone(), originals.clone());
+        let kernel = dpop_authority_tests::kernel_from_inputs(
+            inputs,
+            Arc::new(chio_security_types::clock::SystemClock),
+        )?;
+        DurableAdmissionRuntime::export_relocation(&database, &kernel, custody())?;
+        let copy_identity = |copied: &Path| -> Result<(), CliError> {
+            fs::copy(
+                durable_admission_kernel_identity_path(&database)?,
+                durable_admission_kernel_identity_path(copied)?,
+            )?;
+            Ok(())
+        };
+        for variant in ["missing", "directory", "symlink", "broad", "malformed"] {
+            let destination = temp.path().join(variant);
+            fs::create_dir(&destination)?;
+            fs::set_permissions(&destination, fs::Permissions::from_mode(0o700))?;
+            let copied = destination.join("authority.db");
+            fs::copy(&database, &copied)?;
+            // The Receipt identity binding travels with the database; a
+            // missing, replaced or unsafe binding refuses the import.
+            let binding = durable_admission_kernel_identity_path(&copied)?;
+            match variant {
+                "missing" => {}
+                "directory" => fs::create_dir(&binding)?,
+                "symlink" => symlink(durable_admission_kernel_identity_path(&database)?, &binding)?,
+                "broad" | "malformed" => {
+                    copy_identity(&copied)?;
+                    if variant == "broad" {
+                        fs::set_permissions(&binding, fs::Permissions::from_mode(0o644))?;
+                    } else {
+                        fs::write(&binding, b"bad binding")?;
+                    }
+                }
+                _ => unreachable!(),
+            }
+            let before = fs::read(&copied)?;
+            let refused =
+                match DurableAdmissionRuntime::import_relocation(&copied, &kernel, custody()) {
+                    Ok(_) => return Err(format!("{variant} relocation was accepted").into()),
+                    Err(error) => error,
+                };
+            let expected = match variant {
+                "missing" => None,
+                "directory" | "symlink" => Some("authority seed must be a regular file"),
+                "broad" => Some("authority seed must be singly linked with mode 0600 or stricter"),
+                _ => Some("durable admission requires the enrolled Receipt identity"),
+            };
+            match expected {
+                None => assert!(
+                    matches!(&refused, CliError::Io(error) if error.kind() == std::io::ErrorKind::NotFound),
+                    "{variant}: {refused}"
+                ),
+                Some(message) => assert!(
+                    refused.to_string().contains(message),
+                    "{variant}: {refused}"
+                ),
+            }
+            assert!(fs::read(&copied)? == before, "{variant} mutated authority");
+            assert!(
+                !durable_admission_lock_root(&copied)?.exists(),
+                "{variant} created locks"
+            );
+        }
+        for variant in ["missing-database", "directory-database", "symlink-database"] {
+            let destination = temp.path().join(variant);
+            fs::create_dir(&destination)?;
+            fs::set_permissions(&destination, fs::Permissions::from_mode(0o700))?;
+            let copied = destination.join("authority.db");
+            copy_identity(&copied)?;
+            match variant {
+                "missing-database" => {}
+                "directory-database" => fs::create_dir(&copied)?,
+                "symlink-database" => symlink(&database, &copied)?,
+                _ => unreachable!(),
+            }
+            let original_bytes = fs::read(&database)?;
+            match DurableAdmissionRuntime::import_relocation(&copied, &kernel, custody()) {
+                Ok(_) => return Err(format!("{variant} relocation was accepted").into()),
+                Err(CliError::Io(error)) if variant == "missing-database" => {
+                    assert_eq!(error.kind(), std::io::ErrorKind::NotFound, "{variant}")
+                }
+                Err(error) => assert!(
+                    variant != "missing-database"
+                        && error
+                            .to_string()
+                            .contains("relocated authority must be a regular file"),
+                    "{variant}: {error}"
+                ),
+            }
+            assert!(fs::read(&database)? == original_bytes);
+            assert!(!durable_admission_lock_root(&copied)?.exists());
+        }
+        let destination = temp.path().join("valid");
+        fs::create_dir(&destination)?;
+        fs::set_permissions(&destination, fs::Permissions::from_mode(0o700))?;
+        let copied = destination.join("authority.db");
+        fs::copy(&database, &copied)?;
+        copy_identity(&copied)?;
+        let imported = DurableAdmissionRuntime::import_relocation(&copied, &kernel, custody())?;
+        assert_eq!(
+            DurableAdmissionRuntime::import_relocation(&copied, &kernel, custody())?,
+            imported
+        );
+        drop(DurableAdmissionRuntime::open(&copied, &receipt_key)?);
+        Ok(())
+    }
+
     #[test]
     fn durable_admission_rejects_split_local_participant_databases() -> Result<(), CliError> {
         let revocations = Path::new("revocations.sqlite3");

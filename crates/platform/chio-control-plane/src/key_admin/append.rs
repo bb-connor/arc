@@ -2,7 +2,7 @@
 //! assemble its detached authorizations and append it as the single writer.
 use std::collections::BTreeSet;
 
-use chio_core_types::crypto::{AuthorityRole, RoleSigner};
+use chio_core_types::crypto::{AuthorityRole, RoleSigner, Signer};
 use chio_keyring::{
     ActiveKeyAuthorization, BootstrapAuthorization, KeyEnterpriseReceiptStage,
     KeyLogAuthorizations, KeyLogOperation, KeyLogPolicy, NewKeyProofOfPossession,
@@ -40,12 +40,12 @@ pub fn append_prepared_event(
     }
     let body = &prepared.body;
     match (&body.operation, store.load_state().map_err(keyring_error)?) {
-        (KeyLogOperation::Genesis, None) => {
+        (KeyLogOperation::Genesis { .. }, None) => {
             policy
                 .verify_genesis_enrolment(body)
                 .map_err(keyring_error)?;
         }
-        (KeyLogOperation::Genesis, Some(_)) => {
+        (KeyLogOperation::Genesis { .. }, Some(_)) => {
             return Err(CliError::cli_other_error(
                 "the key log already has a Genesis",
             ));

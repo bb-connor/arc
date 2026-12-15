@@ -51,11 +51,13 @@ fn require_bound_identity(identity_path: &Path, receipt: &PublicKey) -> Result<(
     let expected = receipt.to_text();
     let actual = crate::read_private_signing_custody(&binding, expected.len())?;
     if actual.as_slice() != expected.as_bytes() {
-        return Err(CliError::cli_other_error(
-            "original caller history requires the bound durable identity",
-        ));
+        return Err(unbound_identity());
     }
     Ok(())
+}
+
+fn unbound_identity() -> CliError {
+    CliError::cli_other_error("original caller history requires the bound durable identity")
 }
 
 impl DurableAdmissionRuntime {
@@ -191,18 +193,20 @@ mod tests {
         let path = temp.path().join("remote.db");
         let binding = durable_admission_kernel_identity_path(&path)?;
         let original = crate::test_keys::public_key(61);
-        assert!(require_bound_identity(&path, &original).is_err());
+        let missing = |result: Result<(), CliError>| matches!(result, Err(CliError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound);
+        let unbound = |result: Result<(), CliError>| matches!(result, Err(error) if error.to_string() == unbound_identity().to_string());
+        assert!(missing(require_bound_identity(&path, &original)));
         assert!(!binding.try_exists()?);
 
         let other = crate::test_keys::public_key(62).to_text();
         write_durable_admission_kernel_identity(&binding, &other)?;
-        assert!(require_bound_identity(&path, &original).is_err());
+        assert!(unbound(require_bound_identity(&path, &original)));
         assert_eq!(fs::read_to_string(&binding)?, other);
 
         write_durable_admission_kernel_identity(&binding, &original.to_text())?;
         require_bound_identity(&path, &original)?;
         fs::remove_file(&binding)?;
-        assert!(require_bound_identity(&path, &original).is_err());
+        assert!(missing(require_bound_identity(&path, &original)));
         assert!(!binding.try_exists()?);
         Ok(())
     }

@@ -266,7 +266,7 @@ fn named_previous_key(operation: &KeyLogOperation) -> Option<&KeyId> {
         | KeyLogOperation::Recover {
             previous_key_id, ..
         } => Some(previous_key_id),
-        KeyLogOperation::Genesis
+        KeyLogOperation::Genesis { .. }
         | KeyLogOperation::Retire
         | KeyLogOperation::Revoke
         | KeyLogOperation::Suspend { .. } => None,

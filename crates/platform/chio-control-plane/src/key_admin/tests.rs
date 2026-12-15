@@ -120,8 +120,18 @@ fn each_operation_takes_only_its_own_slots() -> Outcome {
         witness_roster_id: chio_keyring::WitnessRosterId::new("roster")?,
         witness_roster_binding: Hash::from_bytes([1; 32]),
     };
-    assert!(slot_allowed(&KeyLogOperation::Genesis, Bootstrap));
-    assert!(!slot_allowed(&KeyLogOperation::Genesis, NewKey));
+    assert!(slot_allowed(
+        &KeyLogOperation::Genesis {
+            role: AuthorityRole::Receipt
+        },
+        Bootstrap
+    ));
+    assert!(!slot_allowed(
+        &KeyLogOperation::Genesis {
+            role: AuthorityRole::Receipt
+        },
+        NewKey
+    ));
     assert!(slot_allowed(&rotate, OldKey) && slot_allowed(&rotate, NewKey));
     assert!(!slot_allowed(&rotate, ActiveKey) && !slot_allowed(&rotate, Recovery));
     assert!(slot_allowed(&KeyLogOperation::Retire, ActiveKey));
@@ -150,7 +160,12 @@ fn prepared_events_round_trip_and_are_never_overwritten() -> Outcome {
 #[test]
 fn detached_authorizations_round_trip_with_the_recovery_authorizer() -> Outcome {
     let keypair = Keypair::from_seed(&[6; 32]);
-    let event = body(KeyLogOperation::Genesis, keypair.public_key())?;
+    let event = body(
+        KeyLogOperation::Genesis {
+            role: AuthorityRole::Receipt,
+        },
+        keypair.public_key(),
+    )?;
     let signed = chio_keyring::BootstrapAuthorization::sign(&event, &keypair)?;
     let authorization = DetachedAuthorization {
         schema: DETACHED_AUTHORIZATION_SCHEMA.to_string(),
@@ -257,7 +272,9 @@ mod activation {
             authority_id: AuthorityId::new("authority.key-admin")?,
             key_id: old.public_key().id(),
             public_key: old.public_key(),
-            operation: KeyLogOperation::Genesis,
+            operation: KeyLogOperation::Genesis {
+                role: AuthorityRole::Receipt,
+            },
             effective_at: 1_000,
             verify_until: None,
             reason: None,
@@ -386,6 +403,105 @@ mod activation {
         // A commit replayed twice is not one the log made.
         let doubled = vec![commits[0].clone(), commits[0].clone()];
         assert!(replay_activation_commits(&log.policy, &events, &checkpoints, doubled).is_err());
+        Ok(())
+    }
+
+    /// A Retire of the rotated-out key, prepared at the log's current tip.
+    fn prepared_retire(log: &Log) -> Result<super::PreparedEvent, Box<dyn std::error::Error>> {
+        let (prepared, _) = super::prepare_event(
+            Some(&log.store),
+            &log.policy,
+            super::EventRequest::Retire {
+                key_id: Keypair::from_seed(&[2; 32]).public_key().id(),
+            },
+            3_000,
+        )?;
+        Ok(prepared)
+    }
+
+    fn operator() -> RoleSigner {
+        signer(AuthorityRole::KeyLogOperator, 10)
+    }
+
+    #[test]
+    fn submit_without_its_authorization_refuses_and_leaves_the_log_unchanged() -> Outcome {
+        let log = activated_log()?;
+        let before = log.store.load_events()?;
+        let prepared = prepared_retire(&log)?;
+        let Err(error) =
+            super::append_prepared_event(&log.store, &log.policy, &operator(), &prepared, &[])
+        else {
+            return Err("an event without its authorization was appended".into());
+        };
+        assert_eq!(
+            error.to_string(),
+            super::keyring_error(chio_keyring::KeyringError::InvalidAuthorizationSet).to_string()
+        );
+        assert_eq!(log.store.load_events()?, before);
+        Ok(())
+    }
+
+    #[test]
+    fn submit_with_a_wrong_slot_authorization_refuses_and_leaves_the_log_unchanged() -> Outcome {
+        let log = activated_log()?;
+        let before = log.store.load_events()?;
+        let prepared = prepared_retire(&log)?;
+        let wrong_slot = super::DetachedAuthorization {
+            schema: super::DETACHED_AUTHORIZATION_SCHEMA.to_string(),
+            event_body_hash: prepared.event_body_hash,
+            slot: super::AuthorizeSlot::Bootstrap,
+            authorizer_key_id: Keypair::from_seed(&[1; 32]).public_key().id(),
+            authorizer_id: None,
+            signature: chio_core_types::crypto::Signature::from_bytes(
+                &[0; chio_core_types::crypto::SIGNATURE_LEN],
+            )?,
+        };
+        let Err(error) = super::append_prepared_event(
+            &log.store,
+            &log.policy,
+            &operator(),
+            &prepared,
+            &[wrong_slot],
+        ) else {
+            return Err("a wrong-slot authorization was accepted".into());
+        };
+        assert_eq!(
+            error.to_string(),
+            super::CliError::cli_other_error(
+                "an authorization fills a slot this operation does not take"
+            )
+            .to_string()
+        );
+        assert_eq!(log.store.load_events()?, before);
+        Ok(())
+    }
+
+    #[test]
+    fn submit_of_a_stale_event_refuses_and_leaves_the_log_unchanged() -> Outcome {
+        let log = activated_log()?;
+        let before = log.store.load_events()?;
+        // The rotation was prepared at sequence 1; the log has moved past it.
+        let rotation = before[1].body.clone();
+        let stale = super::PreparedEvent {
+            schema: super::PREPARED_EVENT_SCHEMA.to_string(),
+            role: log.policy.role(),
+            configuration_binding: log.store.configuration_binding()?,
+            event_body_hash: rotation.body_digest()?,
+            body: rotation,
+        };
+        let Err(error) =
+            super::append_prepared_event(&log.store, &log.policy, &operator(), &stale, &[])
+        else {
+            return Err("a stale event was appended".into());
+        };
+        assert_eq!(
+            error.to_string(),
+            CliError::cli_other_error(
+                "prepared event is stale: the log has moved; prepare it again"
+            )
+            .to_string()
+        );
+        assert_eq!(log.store.load_events()?, before);
         Ok(())
     }
 }
